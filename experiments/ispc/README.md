@@ -88,3 +88,9 @@ resulting object into the `reclu` library.
   strict DGER (the scalar is hard-wired to -1 and the signature differs), and
   the inner per-column step is an axpy (`y -= a * x`) rather than a Level-1
   DAXPY (`y += a * x`).
+- ISPC emits fused multiply-add (`fnmadd`) for the update, so results can
+  differ from the non-FMA scalar C++ path by a rounding ulp. The factorization
+  stays correct (reconstruction error is at the roundoff level), but a
+  mathematically singular matrix may not produce an *exactly* zero pivot under
+  FMA. The singular-detection test therefore uses a structurally zero column
+  rather than relying on exact cancellation.

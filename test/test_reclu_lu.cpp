@@ -108,10 +108,14 @@ int main() {
         check_factor("3x3 identity", m, n, lda, Aorig, work, ipiv);
     }
 
-    /* Singular: column 1 equals column 0 -> zero pivot at step 2. */
+    /* Singular: column 1 is entirely zero, so the step-2 pivot is exactly zero
+     * regardless of how the trailing update rounds. (A cancellation case such
+     * as col1 == col0 only cancels to an exact zero without FMA contraction;
+     * the FMA-based ISPC kernel leaves a ~1e-16 residual, which is correct but
+     * would not be flagged as a zero pivot.) */
     {
         constexpr int m = 3, n = 3, lda = 3;
-        std::array<double, 9> A{1, 2, 3,  1, 2, 3,  0, 1, 0};
+        std::array<double, 9> A{1, 2, 3,  0, 0, 0,  4, 5, 6};
         std::array<int, 3> ipiv{};
         int info = -99;
         reclu_lu(m, n, A.data(), lda, ipiv.data(), &info);
