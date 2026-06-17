@@ -6,7 +6,6 @@ program lu_bench
     use reclu, only: reclu_lu, reclu_lu_flops
     implicit none
 
-    integer, parameter :: default_sizes(*) = [10, 20, 50, 100, 200, 500, 1000]
     real(dp), parameter :: default_min_time = 0.5_dp
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
@@ -148,8 +147,7 @@ contains
         end do
 
         if (npos == 0) then
-            allocate(sizes(size(default_sizes)))
-            sizes = default_sizes
+            call build_sizes(8, 500, 16, sizes)
         else if (npos == 3) then
             call build_sizes(positional(1), positional(2), positional(3), sizes)
         else
@@ -205,9 +203,9 @@ contains
     end subroutine
 
     subroutine print_usage()
-        write(*, '(A)') "Usage: lu_bench [--min-time SECONDS] [START STOP STEP]"
+        write(*, '(A)') "Usage: bench_lu [--min-time SECONDS] [START STOP STEP]"
         write(*, '(A)') "Sizes use Python range semantics: START, START+STEP, ..., STOP excluded."
-        write(*, '(A)') "Defaults: sizes = 10 20 50 100 200 500 1000, min-time = 0.5 s"
+        write(*, '(A)') "Defaults: sizes = 8 500 16 (i.e. 8, 24, 40, ..., 496), min-time = 0.5 s"
     end subroutine
 
     subroutine fail(message)
