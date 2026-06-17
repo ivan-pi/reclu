@@ -1,9 +1,8 @@
 name: ISPC kernels
 
 # Builds reclu with the experimental ISPC update kernels (RECLU_USE_ISPC=ON)
-# and runs the test suite. ISPC comes from Homebrew. Both macOS ISAs are
-# covered to exercise ISPC's re-targeting: Intel (avx2) and Apple Silicon
-# (neon).
+# and runs the test suite. ISPC is installed from Homebrew (macOS) or the
+# Ubuntu universe repository (Linux).
 
 on:
   push:
@@ -19,16 +18,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-13        # Intel
-            target: avx2-i64x4
+          - os: ubuntu-latest   # x86-64
+            target: avx2-i32x8
           - os: macos-14        # Apple Silicon
             target: neon-i32x4
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ISPC
+      - name: Install ISPC (macOS)
+        if: runner.os == 'macOS'
         run: brew install ispc
+
+      - name: Install ISPC (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y ispc
 
       - name: Configure
         run: >
