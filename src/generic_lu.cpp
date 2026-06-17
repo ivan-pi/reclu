@@ -57,10 +57,14 @@ inline void swap_rows(const MatrixView A, int k, int kp) {
  * Akk is the (already pivoted) diagonal element. For pivots at or above the
  * safe minimum we multiply by the reciprocal; for tiny/denormal pivots we
  * divide directly, to avoid overflow (matches LAPACK DGETF2). */
-inline void scale_column(const MatrixView A, int k, double Akk, double sfmin) {
+inline void scale_column(const MatrixView A, int k, double Akk) {
 
     const int m = A.rows;
     double *__restrict colk = A.col(k);
+
+    /* Smallest safe number such that 1/sfmin does not overflow
+     * (compile-time constant; LAPACK computes this via DLAMCH('S')). */
+    constexpr double sfmin = std::numeric_limits<double>::min();
 
     if (std::fabs(Akk) >= sfmin) {
         const double Akkinv = 1.0 / Akk;
@@ -122,10 +126,6 @@ void reclu_lu(int m, int n, double *Aptr, int lda, int *ipiv, int *info) {
         return;
     }
 
-    /* Smallest safe number such that 1/sfmin does not overflow
-     * (LAPACK DLAMCH('S')). */
-    const double sfmin = std::numeric_limits<double>::min();
-
     const MatrixView A{Aptr, lda, m, n};
     const int minmn = m < n ? m : n;
 
@@ -145,7 +145,7 @@ void reclu_lu(int m, int n, double *Aptr, int lda, int *ipiv, int *info) {
             }
 
             if (k < m - 1) {
-                scale_column(A, k, Akk, sfmin);
+                scale_column(A, k, Akk);
             }
 
         } else if (*info == 0) {
