@@ -3,11 +3,14 @@ program rank1_update
     implicit none
 
     integer, parameter :: sizes(*) = [5, 10, 20, 50, 100, 200, 500]
+    real(dp), parameter :: check_tol = 1.0e-12_dp
 
-    real(dp), allocatable :: A(:,:), x(:), y(:)
+    real(dp), allocatable :: A(:,:), A_ref(:,:), x(:), y(:)
     real(dp) :: alpha
     integer  :: n, k, i
 
+#ifdef RECLU_BENCH_HAS_BLAS
+    ! BLAS DGER external binding used by dger_blas.
     interface
         subroutine dger(m, n, alpha, x, incx, y, incy, a, lda)
             import :: dp
@@ -16,9 +19,10 @@ program rank1_update
             real(dp), intent(inout) :: a(lda,*)
         end subroutine
     end interface
+#endif
 
     abstract interface
-        subroutine dger_t(alpha, a, x, y)
+        subroutine rank1_update_kernel(alpha, a, x, y)
             import :: dp
             real(dp), intent(in)    :: alpha, x(:), y(:)
             real(dp), intent(inout) :: a(:,:)
@@ -28,21 +32,45 @@ program rank1_update
     alpha = 1.0_dp
 
     ! --- Correctness check on 3x4 ---
-    allocate(A(3,4), x(3), y(4))
-    x = [1, 2, 3]; y = [1, 2, 3, 4]
-    print '(A)', "Correctness check (3x4):"
-    A = 0; call dger_blas(alpha,A,x,y);    print '(4(F8.3))', (A(i,:), i=1,3)
-    A = 0; call dger_dc(alpha,A,x,y);      print '(4(F8.3))', (A(i,:), i=1,3)
-    A = 0; call dger_arr(alpha,A,x,y);     print '(4(F8.3))', (A(i,:), i=1,3)
-    A = 0; call dger_mm(alpha,A,x,y);      print '(4(F8.3))', (A(i,:), i=1,3)
-    A = 0; call dger_reshape(alpha,A,x,y); print '(4(F8.3))', (A(i,:), i=1,3)
-    deallocate(A, x, y)
-    print '()'
+    allocate(A(3,4), A_ref(3,4), x(3), y(4))
+    x = [1.0_dp, 2.0_dp, 3.0_dp]
+    y = [1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp]
+
+    A_ref = 0.0_dp
+    call dger_dc(alpha, A_ref, x, y)
+#ifdef RECLU_BENCH_HAS_BLAS
+    A = 0.0_dp
+    call dger_blas(alpha, A, x, y)
+    call assert_close("dger_blas", A, A_ref, check_tol)
+#endif
+    A = 0.0_dp
+    call dger_dc(alpha, A, x, y)
+    call assert_close("dger_dc", A, A_ref, check_tol)
+
+    A = 0.0_dp
+    call dger_arr(alpha, A, x, y)
+    call assert_close("dger_arr", A, A_ref, check_tol)
+
+    A = 0.0_dp
+    call dger_mm(alpha, A, x, y)
+    call assert_close("dger_mm", A, A_ref, check_tol)
+
+    A = 0.0_dp
+    call dger_reshape(alpha, A, x, y)
+    call assert_close("dger_reshape", A, A_ref, check_tol)
+
+    deallocate(A, A_ref, x, y)
 
     ! --- Benchmark sweep ---
+#ifdef RECLU_BENCH_HAS_BLAS
     print '(A6, 5(A14))', "n", "dger_blas", "dger_dc", "dger_arr", "dger_mm", "dger_reshape"
     print '(A6, 5(A14))', " ", "(GFLOP/s)", "(GFLOP/s)", "(GFLOP/s)", "(GFLOP/s)", "(GFLOP/s)"
     print '(A)', repeat("-", 76)
+#else
+    print '(A6, 4(A14))', "n", "dger_dc", "dger_arr", "dger_mm", "dger_reshape"
+    print '(A6, 4(A14))', " ", "(GFLOP/s)", "(GFLOP/s)", "(GFLOP/s)", "(GFLOP/s)"
+    print '(A)', repeat("-", 62)
+#endif
 
     do k = 1, size(sizes)
         n = sizes(k)
@@ -53,7 +81,9 @@ program rank1_update
         end do
 
         write(*, '(I6)', advance='no') n
+#ifdef RECLU_BENCH_HAS_BLAS
         call bench(dger_blas,    alpha, A, x, y)
+#endif
         call bench(dger_dc,      alpha, A, x, y)
         call bench(dger_arr,     alpha, A, x, y)
         call bench(dger_mm,      alpha, A, x, y)
@@ -68,7 +98,7 @@ contains
     ! Double the number of reps until 500 ms of wall time is accumulated,
     ! then report average GFLOP/s (2 flops per element: one multiply, one add).
     subroutine bench(routine, alpha, a, x, y)
-        procedure(dger_t) :: routine
+        procedure(rank1_update_kernel) :: routine
         real(dp), intent(in)    :: alpha, x(:), y(:)
         real(dp), intent(inout) :: a(:,:)
 
@@ -93,6 +123,19 @@ contains
         write(*, '(F14.3)', advance='no') gflops
     end subroutine
 
+    subroutine assert_close(name, got, expected, tol)
+        character(*), intent(in) :: name
+        real(dp), intent(in) :: got(:,:), expected(:,:), tol
+        real(dp) :: err
+
+        err = maxval(abs(got - expected))
+        if (err > tol) then
+            write(*, '(A,1X,A,1X,ES12.5)') "Correctness check failed for", trim(name), err
+            error stop 1
+        end if
+    end subroutine
+
+#ifdef RECLU_BENCH_HAS_BLAS
     ! BLAS DGER wrapper: adapts assumed-shape interface to BLAS calling convention.
     ! contiguous guarantees no copy is made at the dger call; if the actual
     ! arguments are non-contiguous the compiler copies once at this call site.
@@ -102,6 +145,7 @@ contains
         real(dp), intent(inout), contiguous :: a(:,:)
         call dger(size(a,1), size(a,2), alpha, x, 1, y, 1, a, size(a,1))
     end subroutine
+#endif
 
     ! do concurrent loops
     subroutine dger_dc(alpha, a, x, y)
@@ -121,8 +165,15 @@ contains
                       * spread(y, 1, size(a,1))
     end subroutine
 
-    ! matmul via pointer reshape (avoids temporary allocation)
+    ! Wrapper used for procedure-argument compatibility in bench().
     subroutine dger_mm(alpha, a, x, y)
+        real(dp), intent(in)    :: alpha, x(:), y(:)
+        real(dp), intent(inout) :: a(:,:)
+        call dger_mm_target(alpha, a, x, y)
+    end subroutine
+
+    ! matmul via pointer reshape (avoids temporary allocation)
+    subroutine dger_mm_target(alpha, a, x, y)
         real(dp), intent(in)           :: alpha
         real(dp), intent(in),   target :: x(:), y(:)
         real(dp), intent(inout)        :: a(:,:)
