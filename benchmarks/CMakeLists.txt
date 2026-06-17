@@ -28,9 +28,9 @@ else()
 endif()
 
 # Pivot search: maxloc(abs(a)), i.e. the BLAS IDAMAX operation.
-add_executable(idamax idamax.F90)
+add_executable(idamax_bench idamax_bench.F90)
 
 if(BLAS_FOUND)
-    target_link_libraries(idamax PRIVATE BLAS::BLAS)
-    target_compile_definitions(idamax PRIVATE RECLU_BENCH_HAS_BLAS=1)
+    target_link_libraries(idamax_bench PRIVATE BLAS::BLAS)
+    target_compile_definitions(idamax_bench PRIVATE RECLU_BENCH_HAS_BLAS=1)
 endif()

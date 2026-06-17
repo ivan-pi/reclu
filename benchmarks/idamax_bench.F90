@@ -10,8 +10,12 @@ program idamax_bench
     use iso_fortran_env, only: dp => real64, int64
     implicit none
 
-    integer, parameter :: sizes(*) = [10, 100, 1000, 10000, 100000, &
-                                      1000000, 10000000]
+    ! The pivot search is dominated by the small sizes: an LU factorization
+    ! recurses by splitting into blocks, so the panel handed to the search stays
+    ! small (roughly 1..1000) and large N never reach this kernel. The large-N,
+    ! memory-bound regime is interesting in its own right but belongs in a
+    ! separate benchmark.
+    integer, parameter :: sizes(*) = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]
 
     real(dp), allocatable :: a(:)
     integer  :: n, k
@@ -56,9 +60,10 @@ program idamax_bench
     end block
 
     ! --- Benchmark sweep ---
-    ! One result per line: n, kernel name, Gelem/s (billion elements scanned
-    ! per second). The search is memory bound, so this tracks the achieved
-    ! streaming bandwidth: n elements * 8 bytes = throughput in Gelem/s * 8 GB/s.
+    ! One result per line: n, kernel name, Gelem/s (billion elements scanned per
+    ! second). At these sizes the panel fits in cache, so the rate is set by
+    ! per-call overhead and how well the scan vectorizes rather than by memory
+    ! bandwidth.
     write(*, '(A9, 2X, A, T30, A)') "n", "kernel", "Gelem/s"
     write(*, '(A)') repeat('-', 40)
 
