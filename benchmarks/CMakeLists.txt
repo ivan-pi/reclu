@@ -3,6 +3,8 @@ cmake_minimum_required(VERSION 3.15)
 enable_language(Fortran)
 
 add_executable(rank1_update rank1_update_kernels.F90 rank1_update.F90)
+add_executable(lu_bench lu_bench.F90)
+target_link_libraries(lu_bench PRIVATE reclu_fortran)
 
 find_package(BLAS)
 if(BLAS_FOUND)
@@ -42,7 +44,7 @@ endif()
 if(CMAKE_CXX_COMPILER_ID)
     target_sources(idamax_bench PRIVATE find_pivot_avx2.cpp)
     target_compile_definitions(idamax_bench PRIVATE RECLU_BENCH_HAS_AVX2=1)
-    
+
     include(CheckCXXCompilerFlag)
     check_cxx_compiler_flag("-mavx2" HAS_MAVX2)
     if(HAS_MAVX2)
@@ -51,4 +53,10 @@ if(CMAKE_CXX_COMPILER_ID)
     message(STATUS "idamax_bench: including C++ AVX2 kernel (find_pivot_avx2)")
 else()
     message(STATUS "idamax_bench: no C++ compiler, skipping C++ AVX2 kernel")
+endif()
+
+find_package(LAPACK)
+if(LAPACK_FOUND)
+    target_link_libraries(lu_bench PRIVATE ${LAPACK_LIBRARIES})
+    target_compile_definitions(lu_bench PRIVATE RECLU_BENCH_HAS_LAPACK=1)
 endif()

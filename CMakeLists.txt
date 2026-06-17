@@ -75,11 +75,6 @@ if(RECLU_USE_ISPC)
                    "JBS=${RECLU_ISPC_JBS})")
 endif()
 
-# --- Benchmarks --------------------------------------------------------------
-if(RECLU_BUILD_BENCHMARKS)
-    add_subdirectory(benchmarks)
-endif()
-
 # --- Fortran library ---------------------------------------------------------
 # The Fortran port lives in its own target so a missing Fortran compiler never
 # breaks the C++ build. Sources use the .F90 extension so the compiler runs the
@@ -109,6 +104,11 @@ if(RECLU_BUILD_FORTRAN)
         message(STATUS "No Fortran compiler found; skipping the Fortran library")
         set(RECLU_BUILD_FORTRAN OFF)
     endif()
+endif()
+
+# --- Benchmarks --------------------------------------------------------------
+if(RECLU_BUILD_BENCHMARKS)
+    add_subdirectory(benchmarks)
 endif()
 
 # --- Tests -------------------------------------------------------------------
