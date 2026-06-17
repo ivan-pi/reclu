@@ -4,7 +4,7 @@ program test_find_pivot
     !! and 0 for an empty array. Adapted from a standalone driver.
     use iso_fortran_env, only: dp => real64
     use find_pivot, only: find_pivot_proc, find_pivot_maxloc, &
-        find_pivot_runmax, find_pivot_cmp
+        find_pivot_runmax, find_pivot_reclu, find_pivot_cmp, find_pivot_chunk3
 #ifdef RECLU_BENCH_HAS_BLAS
     use find_pivot, only: find_pivot_idamax
 #endif
@@ -12,7 +12,9 @@ program test_find_pivot
 
     call test(find_pivot_maxloc, "find_pivot_maxloc")
     call test(find_pivot_runmax, "find_pivot_runmax")
+    call test(find_pivot_reclu,  "find_pivot_reclu")
     call test(find_pivot_cmp,    "find_pivot_cmp")
+    call test(find_pivot_chunk3, "find_pivot_chunk3")
 #ifdef RECLU_BENCH_HAS_BLAS
     call test(find_pivot_idamax, "find_pivot_idamax")
 #endif

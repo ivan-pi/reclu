@@ -11,19 +11,39 @@
 # second field equals the wanted kernel name (this also drops the header, the
 # dashed rule, and the blank separator lines). No pre-processing step needed.
 #
+# The data file is a positional argument; the image name is that file with its
+# extension replaced by .png (idamax.dat -> idamax.png).
+#
 # Usage:
 #   ./benchmarks/idamax_bench > idamax.dat
-#   gnuplot -e "datafile='idamax.dat'" benchmarks/plot_idamax.gp   # -> idamax.png
+#   gnuplot -c benchmarks/plot_idamax.gp idamax.dat            # -> idamax.png
 #
 #   # interactive window instead of a PNG:
-#   gnuplot -p -e "datafile='idamax.dat'; interactive=1" benchmarks/plot_idamax.gp
+#   gnuplot -p -e "interactive=1" -c benchmarks/plot_idamax.gp idamax.dat
 
-if (!exists("datafile")) datafile = "idamax.dat"
-if (!exists("outfile"))  outfile  = "idamax.png"
+if (!exists("ARGC") || ARGC < 1) {
+    print "usage: gnuplot [-p -e \"interactive=1\"] -c \\"
+    print "           benchmarks/plot_idamax.gp <results-file>"
+    exit
+}
+datafile = ARG1
+
+# Output image = input name with its extension swapped for .png. Scan back to
+# the last '.', but stop at a '/' so an extensionless path with a dotted parent
+# directory is left intact.
+if (!exists("outfile")) {
+    i = strlen(datafile)
+    while (i > 0 && datafile[i:i] ne '.' && datafile[i:i] ne '/') { i = i - 1 }
+    if (i > 0 && datafile[i:i] eq '.') {
+        outfile = datafile[1:i-1] . '.png'
+    } else {
+        outfile = datafile . '.png'
+    }
+}
 
 # Strategies in plotting order. Edit this list (and ycol/ylabel below) to reuse
 # the script for another driver, e.g. rank1_update's GFLOP/s table.
-strategies = "idamax maxloc loop_runmax loop_cmp"
+strategies = "idamax maxloc loop_runmax reclu loop_cmp chunk3"
 ycol   = 3
 ylabel = "throughput (Gelem/s)"
 

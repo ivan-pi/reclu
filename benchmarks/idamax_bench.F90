@@ -10,7 +10,7 @@ program idamax_bench
     !!     explicit scalar loop is much faster there.
     use iso_fortran_env, only: dp => real64, int64
     use find_pivot, only: find_pivot_proc, find_pivot_maxloc, &
-        find_pivot_runmax, find_pivot_cmp
+        find_pivot_runmax, find_pivot_reclu, find_pivot_cmp, find_pivot_chunk3
 #ifdef RECLU_BENCH_HAS_BLAS
     use find_pivot, only: find_pivot_idamax
 #endif
@@ -54,7 +54,9 @@ program idamax_bench
 #endif
         call report(n, "maxloc",      bench(find_pivot_maxloc, n, a))
         call report(n, "loop_runmax", bench(find_pivot_runmax, n, a))
+        call report(n, "reclu",       bench(find_pivot_reclu,  n, a))
         call report(n, "loop_cmp",    bench(find_pivot_cmp,    n, a))
+        call report(n, "chunk3",      bench(find_pivot_chunk3, n, a))
         print '()'
 
         deallocate(a)
