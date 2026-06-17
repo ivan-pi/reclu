@@ -2,7 +2,8 @@ cmake_minimum_required(VERSION 3.15)
 
 enable_language(Fortran)
 
-add_executable(bench_dger rank1_update_kernels.F90 bench_dger.F90)
+add_executable(bench_dger ../src/reclu_rank1_update_kernels.F90 bench_dger.F90)
+target_link_libraries(bench_dger PRIVATE reclu)
 add_executable(bench_lu bench_lu.F90)
 target_link_libraries(bench_lu PRIVATE reclu_fortran)
 
@@ -22,19 +23,18 @@ if(NOT CMAKE_CXX_COMPILER_ID)
     endif()
 endif()
 if(CMAKE_CXX_COMPILER_ID)
-    target_sources(bench_dger PRIVATE dger_neon.cpp)
     target_compile_definitions(bench_dger PRIVATE RECLU_BENCH_HAS_DGER_C=1)
-    message(STATUS "bench_dger: including C/NEON kernel (dger_c)")
+    message(STATUS "bench_dger: dger_c available (via reclu library)")
 else()
-    message(STATUS "bench_dger: no C++ compiler, skipping C/NEON kernel")
+    message(STATUS "bench_dger: no C++ compiler, dger_c not available")
 endif()
 
 # Pivot search: maxloc(abs(a)), i.e. the BLAS IDAMAX operation. The kernels
 # live in the reusable find_pivot module; bench_idamax times them and
 # test/test_find_pivot (in the main test suite) pins their correctness.
-add_executable(bench_idamax bench_idamax.F90 find_pivot.F90)
-# find_pivot.F90 pulls in find_pivot_chunk.inc from this directory.
-target_include_directories(bench_idamax PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_executable(bench_idamax bench_idamax.F90 ../src/reclu_pivot_kernels.F90)
+# reclu_pivot_kernels.F90 pulls in find_pivot_chunk.inc from src/.
+target_include_directories(bench_idamax PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
 if(BLAS_FOUND)
     target_link_libraries(bench_idamax PRIVATE BLAS::BLAS)

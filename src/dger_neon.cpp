@@ -42,7 +42,7 @@ template<int JBS>
 static void dger_kernel(
     int m, int n, double alpha,
     const double * __restrict__ x,
-    const double * __restrict__ y,
+    const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
     if (alpha == 0.0) return;
@@ -55,7 +55,7 @@ static void dger_kernel(
         float64x2_t ay[JBS];
         #pragma GCC unroll JBS
         for (int jj = 0; jj < JBS; jj++)
-            ay[jj] = vmulq_f64(v_alpha, vdupq_n_f64(y[j + jj]));
+            ay[jj] = vmulq_f64(v_alpha, vdupq_n_f64(y[(j + jj) * incy]));
 
         int i = 0;
         for (; i + 1 < m; i += 2) {
@@ -69,21 +69,29 @@ static void dger_kernel(
         }
         for (; i < m; i++)
             for (int jj = 0; jj < JBS; jj++)
-                matA(i, j + jj) += (alpha * y[j + jj]) * x[i];
+                matA(i, j + jj) += (alpha * y[(j + jj) * incy]) * x[i];
     }
 #endif
 
     for (; j < n; j++)
-        daxpy_c(m, alpha * y[j], x, &matA(0, j));
+        daxpy_c(m, alpha * y[j * incy], x, &matA(0, j));
 }
 
 #undef matA
 
+// Rank-1 update  A += alpha * x * y^T  (the BLAS DGER operation).
+//
+// x is contiguous (length m, incx == 1): it feeds the vectorized column
+// loads, so a non-unit stride there would need a gather and is not supported
+// -- in an LU factorization x is the pivot column, which is contiguous.
+// y (length n) is consumed only as broadcast scalars, so a non-unit stride
+// incy is just an index scaling with no SIMD cost; the LU trailing update
+// passes the pivot row with incy = lda to avoid copying it contiguous.
 extern "C"
 void dger_c(int m, int n, double alpha,
     const double * __restrict__ x,
-    const double * __restrict__ y,
+    const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
-    dger_kernel<4>(m, n, alpha, x, y, A, lda);
+    dger_kernel<4>(m, n, alpha, x, y, incy, A, lda);
 }

@@ -1,10 +1,10 @@
 program bench_dger
     use iso_fortran_env, only: dp => real64, int64
-    use rank1_update_kernels, only: rank1_update_kernel, dger_nested, dger_col, &
+    use reclu_rank1_update_kernels, only: rank1_update_kernel, dger_nested, dger_col, &
         dger_dc, dger_forall, dger_arr, dger_elem, dger_pack, dger_ptr_matmul, &
         dger_reshape
 #ifdef RECLU_BENCH_HAS_DGER_C
-    use rank1_update_kernels, only: dger_c
+    use reclu_rank1_update_kernels, only: dger_c
 #endif
     implicit none
 

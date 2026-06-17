@@ -1,4 +1,4 @@
-module rank1_update_kernels
+module reclu_rank1_update_kernels
     use iso_fortran_env, only: dp => real64
     implicit none
     private
@@ -6,9 +6,7 @@ module rank1_update_kernels
     public :: rank1_update_kernel
     public :: dger_nested, dger_col, dger_dc, dger_forall
     public :: dger_arr, dger_elem, dger_pack, dger_ptr_matmul, dger_reshape
-#ifdef RECLU_BENCH_HAS_DGER_C
     public :: dger_c
-#endif
 
     abstract interface
         subroutine rank1_update_kernel(alpha, a, x, y)
@@ -20,23 +18,23 @@ module rank1_update_kernels
 
 contains
 
-#ifdef RECLU_BENCH_HAS_DGER_C
     subroutine dger_c(alpha, a, x, y)
         real(dp), intent(in)    :: alpha, x(:), y(:)
         real(dp), intent(inout) :: a(:,:)
         interface
-            subroutine dger_c_ext(m, n, alpha, x, y, a, lda) bind(c, name="dger_c")
+            subroutine dger_c_ext(m, n, alpha, x, y, incy, a, lda) bind(c, name="dger_c")
                 use, intrinsic :: iso_c_binding
                 import :: dp
-                integer(c_int), value :: m, n, lda
+                integer(c_int), value :: m, n, incy, lda
                 real(c_double), value :: alpha
                 real(c_double), intent(in)    :: x(*), y(*)
                 real(c_double), intent(inout) :: a(lda,*)
             end subroutine
         end interface
-        call dger_c_ext(size(a,1), size(a,2), alpha, x, y, a, size(a,1))
+        ! Passing assumed-shape x and y to assumed-size dummies causes the
+        ! Fortran runtime to make contiguous copies, so incy = 1 is correct.
+        call dger_c_ext(size(a,1), size(a,2), alpha, x, y, 1, a, size(a,1))
     end subroutine
-#endif
 
     ! Classic j-i nested loops
     subroutine dger_nested(alpha, a, x, y)
@@ -138,4 +136,4 @@ contains
         end associate
     end subroutine
 
-end module
+end module reclu_rank1_update_kernels
