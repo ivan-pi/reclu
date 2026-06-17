@@ -1,4 +1,4 @@
-# reclu
+# reclu — recursive LU factorization
 
 [![CI](https://github.com/ivan-pi/reclu/actions/workflows/ci.yml/badge.svg)](https://github.com/ivan-pi/reclu/actions/workflows/ci.yml)
 
