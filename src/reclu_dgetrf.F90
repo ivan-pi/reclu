@@ -7,9 +7,9 @@
 ! source changes in the host application.
 !
 ! Preprocessor switches (define at build time):
-!   EXPORT_DGETF2   export the routine under the LAPACK name `dgetf2`
-!                   (otherwise exported as `reclu_dgetrf`)
-#if EXPORT_DGETF2
+!   RECLU_EXPORT_DGETF2   export the routine under the LAPACK name `dgetf2`
+!                         (otherwise exported as `reclu_dgetrf`)
+#if RECLU_EXPORT_DGETF2
 subroutine dgetf2(m, n, a, lda, ipiv, info)
 #else
 subroutine reclu_dgetrf(m, n, a, lda, ipiv, info)
@@ -26,7 +26,6 @@ subroutine reclu_dgetrf(m, n, a, lda, ipiv, info)
 
     integer :: minmn
 
-    info = 0
     minmn = min(m,n)
 
     call reclu_lu(m, n, a, lda, ipiv(1:minmn), info)

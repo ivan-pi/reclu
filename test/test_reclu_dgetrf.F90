@@ -6,14 +6,14 @@
 ! by the reclu external wrapper.
 !
 ! When RECLU_EXPORT_DGETF2 is ON the wrapper is compiled under the name
-! `dgetf2` instead of `reclu_dgetrf`; the EXPORT_DGETF2 preprocessor flag
+! `dgetf2` instead of `reclu_dgetrf`; the RECLU_EXPORT_DGETF2 preprocessor flag
 ! selects the matching call site.
 program test_reclu_dgetrf
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     implicit none
 
-#if EXPORT_DGETF2
+#if RECLU_EXPORT_DGETF2
     external :: dgetf2, dgetrs
 #else
     external :: reclu_dgetrf, dgetrs
@@ -32,7 +32,7 @@ program test_reclu_dgetrf
     x_ref = [1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp]
     b = matmul(A, x_ref)
 
-#if EXPORT_DGETF2
+#if RECLU_EXPORT_DGETF2
     call dgetf2(n, n, A, n, ipiv, info)
     if (info /= 0) then
         write(*,'(A,I0)') 'dgetf2 failed, info=', info
