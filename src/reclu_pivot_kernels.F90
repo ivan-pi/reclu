@@ -1,4 +1,4 @@
-module find_pivot
+module reclu_pivot_kernels
     !! Pivot-search kernels for an LU factorization: each returns the 1-based
     !! index of the entry of largest magnitude in a(1:n) -- the BLAS IDAMAX
     !! operation -- or 0 when n < 1.
@@ -161,4 +161,4 @@ contains
     end function
 #endif
 
-end module
+end module reclu_pivot_kernels
