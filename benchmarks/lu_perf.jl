@@ -12,18 +12,23 @@
 #     cmake -B build -DBUILD_SHARED_LIBS=ON
 #     cmake --build build --config Release
 #
-# Julia dependencies:
+# Install the Julia dependencies:
 #
-#     import Pkg; Pkg.add(["BenchmarkTools", "RecursiveFactorization"])
+#     julia -e 'import Pkg; Pkg.add(["BenchmarkTools", "RecursiveFactorization"])'
 #
-# Run:
+# Run, saving the table for plotting:
 #
-#     julia benchmarks/lu_perf.jl
+#     julia benchmarks/lu_perf.jl > lu.dat
+#     gnuplot -c benchmarks/plot_bench_lu.gp lu.dat   # set `strategies` to match
+#
+# The columns match the Fortran bench_lu output (n, lda, variant, GFLOP/s, ...)
+# so plot_bench_lu.gp reuses it directly; just list the variant names below in
+# that script's `strategies`.
 #
 # The reclu library is found automatically under ../build; set RECLU_LIB to a
 # specific shared-library path to override (e.g. to compare compiler builds).
 
-using BenchmarkTools, Random, LinearAlgebra, Libdl, RecursiveFactorization
+using BenchmarkTools, Random, LinearAlgebra, Libdl, Printf, RecursiveFactorization
 
 BenchmarkTools.DEFAULT_PARAMETERS.seconds = 0.5
 BLAS.set_num_threads(1)   # single thread is fairer/quieter at these small sizes
@@ -61,17 +66,19 @@ function luflop(m, n = m; innerflop = 2)
     end
 end
 
+# Variant names must be single tokens: plot_bench_lu.gp selects rows with
+# `awk '$3==k'`, so spaces in a name would split into separate columns.
 algs = ["reclu"                  => reclu_lu!,
-        "LAPACK getrf"           => lu!,
+        "getrf"                  => lu!,
         "RecursiveFactorization" => RecursiveFactorization.lu!]
 
-println("# GFLOP/s per algorithm")
-println("# n  ", join(first.(algs), "  "))
+# Columns: n, lda, variant, GFLOP/s, time(s) -- matching the Fortran bench_lu
+# table so benchmarks/plot_bench_lu.gp (which reads columns 1 and 4) reuses it.
+@printf("# %5s %6s  %-24s %10s  %12s\n", "n", "lda", "variant", "GFLOP/s", "time(s)")
 for n in 4:8:500
     A = rand(MersenneTwister(123), n, n)
-    gflops = map(algs) do (_, f)
+    for (name, f) in algs
         bt = @belapsed $f(B) setup=(B = copy($A))
-        luflop(n) / bt / 1e9
+        @printf("%7d %6d  %-24s %10.3f  %12.4E\n", n, n, name, luflop(n) / bt / 1e9, bt)
     end
-    println(rpad(n, 4), "  ", join(round.(gflops; digits = 3), "  "))
 end
