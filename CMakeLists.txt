@@ -136,5 +136,18 @@ if(RECLU_BUILD_TESTS)
             target_compile_definitions(test_find_pivot PRIVATE RECLU_BENCH_HAS_BLAS=1)
         endif()
         add_test(NAME find_pivot COMMAND test_find_pivot)
+
+        # LAPACK-dependent tests: factorisation comparison and solve verification.
+        find_package(LAPACK)
+        if(LAPACK_FOUND)
+            add_executable(test_reclu_fortran_lapack
+                test/test_reclu_fortran_lapack.f90)
+            target_link_libraries(test_reclu_fortran_lapack PRIVATE
+                reclu_fortran ${LAPACK_LIBRARIES})
+            add_test(NAME reclu_fortran_lapack COMMAND test_reclu_fortran_lapack)
+        else()
+            message(STATUS
+                "LAPACK not found; skipping test_reclu_fortran_lapack")
+        endif()
     endif()
 endif()
