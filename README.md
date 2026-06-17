@@ -6,7 +6,8 @@ A compact **LU factorization with partial pivoting**, provided as a Fortran
 library with a matching C/C++ implementation. The project is a port and study
 of the approach used in
 [RecursiveFactorization.jl](https://github.com/JuliaLinearAlgebra/RecursiveFactorization.jl),
-which in turn builds on the recursive algorithm described by Toledo (1997).
+which in turn builds on the recursive algorithm described by
+[Toledo (1997)](https://doi.org/10.1137/S0895479896297744).
 
 The public interface follows LAPACK's `DGETF2`/`DGETRF` — same arguments,
 pivoting, and outputs, with Fortran (1-based) `ipiv` indexing — so the routines
@@ -16,8 +17,8 @@ can serve as drop-in replacements. The core kernel resembles the reference
 ## Features
 
 - **Fortran library** (`reclu::fortran`) — the primary interface — including an
-  optional drop-in `DGETRF`/`DGETF2` replacement that can be slotted ahead of
-  LAPACK on the link line.
+  optional drop-in `DGETRF`/`DGETF2` replacement: place it *before* LAPACK on
+  the link line and the linker keeps reclu's symbol (first definition wins).
 - **C++ library** (`reclu`) with a stable C ABI (`reclu_lu`).
 - Vectorization-friendly kernels (`#pragma omp simd`, `do concurrent`) with no
   required external dependencies.
