@@ -24,7 +24,10 @@
 #endif
 
 // y := y - a * x   over the trailing columns, blocked JBS columns at a time.
-// Each column is a unit stride-1 span of length `len`.
+// This is the rank-1 update of the trailing block (A22 -= x * y^T), realized
+// as a blocked sweep of per-column axpy operations. It is *not* a strict BLAS
+// DGER: the scalar is fixed at -1 and the signature is column-range based
+// rather than the (m, n, alpha, x, incx, y, incy, A, lda) BLAS form.
 //
 //   k    last completed pivot index (columns k+1..nn-1 are updated)
 //   nn   number of columns of the host matrix
@@ -33,7 +36,7 @@
 //   y    trailing block base A(k+1, 0), column stride ldy
 //   ldy  leading dimension (column stride) of y and a
 //   len  number of rows updated (= m - k - 1)
-inline void daxpy_blocked_ispc(
+inline void rank1_update_ispc(
         uniform int k,
         uniform int nn,
         const uniform double a[],
@@ -72,7 +75,7 @@ inline void daxpy_blocked_ispc(
         }
     }
 
-    // Remainder: fewer than JBS columns left -> plain rank-1 daxpy each.
+    // Remainder: fewer than JBS columns left -> one per-column axpy each.
     for (; j < nn; j++) {
         uniform double atmp = a[j * ldy];
         foreach (i = 0 ... len) {
@@ -110,7 +113,7 @@ export void update_ispc(
 
     uniform int len = m - k - 1;
 
-    daxpy_blocked_ispc(k, n, c, &b[k+1], &A[ida(k+1,0)], lda, len);
+    rank1_update_ispc(k, n, c, &b[k+1], &A[ida(k+1,0)], lda, len);
 
 #undef ida
 }

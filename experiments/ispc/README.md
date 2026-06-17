@@ -22,7 +22,7 @@ the update differs.
 ### Column blocking (JBS)
 
 The update is still a sequence of rank-1 (BLAS-2) updates, but rather than
-sweeping one trailing column at a time, `daxpy_blocked_ispc` processes `JBS`
+sweeping one trailing column at a time, `rank1_update_ispc` processes `JBS`
 columns per pass. Within a `foreach` over the rows it loads the pivot-column
 value `x[i]` once and reuses it across the `JBS` columns, issuing `JBS`
 independent `fnmadd` chains. That keeps more work in flight (latency hiding) and
@@ -79,7 +79,12 @@ resulting object into the `reclu` library.
 - `update_ispc` is declared `export`, so it has C linkage; `generic_lu.cpp`
   declares the prototype directly rather than relying on the ispc-generated
   header.
-- The `assume(...)` hints in `daxpy_blocked_ispc` encode invariants that always
+- The `assume(...)` hints in `rank1_update_ispc` encode invariants that always
   hold at the call site (the trailing block is non-empty), letting ISPC drop
   bounds and remainder handling. They are only valid because `update_trailing`
   is called exclusively for `k < min(m,n) - 1`.
+- The kernel is named `rank1_update` rather than after a BLAS routine on
+  purpose: it computes `A22 -= x * y^T`, which resembles DGER but is not a
+  strict DGER (the scalar is hard-wired to -1 and the signature differs), and
+  the inner per-column step is an axpy (`y -= a * x`) rather than a Level-1
+  DAXPY (`y += a * x`).
