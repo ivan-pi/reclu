@@ -2,12 +2,16 @@
 #
 # Cross-platform LU-factorization throughput benchmark for reclu.
 #
-# Times reclu's `reclu_lu` (the stable C ABI from the `reclu` C++ library)
-# against Julia's LAPACK `lu!` and RecursiveFactorization.jl -- the
-# implementation reclu is a port of -- over a sweep of square matrix sizes,
-# reporting GFLOP/s via BenchmarkTools' `@belapsed`.
+# Compares, over a sweep of square matrix sizes (GFLOP/s via BenchmarkTools'
+# `@belapsed`):
 #
-# Build the shared library (ccall needs a *shared*, not static, library):
+#   reclu                  reclu's Fortran drop-in (reclu_dgetrf_), if built
+#   reclu_cxx              reclu's C++ implementation (reclu_lu, the C ABI)
+#   dgetrf                 a vendor LAPACK's reference DGETRF, if available
+#   LinearAlgebra          Julia's LinearAlgebra.lu! (its default LAPACK backend)
+#   RecursiveFactorization RecursiveFactorization.jl -- what reclu is a port of
+#
+# Build the shared libraries (ccall needs *shared*, not static, libraries):
 #
 #     cmake -B build -DBUILD_SHARED_LIBS=ON
 #     cmake --build build --config Release
@@ -19,36 +23,47 @@
 # Run, saving the table for plotting:
 #
 #     julia benchmarks/lu_perf.jl > lu.dat
-#     gnuplot -c benchmarks/plot_bench_lu.gp lu.dat   # set `strategies` to match
+#     gnuplot -c benchmarks/plot_bench_lu.gp lu.dat
 #
 # The columns match the Fortran bench_lu output (n, lda, variant, GFLOP/s, ...)
-# so plot_bench_lu.gp reuses it directly; just list the variant names below in
-# that script's `strategies`.
+# and the variant names line up too, so benchmarks/plot_bench_lu.gp reuses it.
 #
-# The reclu library is found automatically under ../build; set RECLU_LIB to a
-# specific shared-library path to override (e.g. to compare compiler builds).
+# Environment overrides (all optional):
+#   RECLU_LIB           path to the reclu C++ shared library
+#   RECLU_FORTRAN_LIB   path to the reclu Fortran shared library
+#   LAPACK_LIB          path to a vendor LAPACK with a `dgetrf_` symbol
+#                       (defaults to Apple Accelerate on macOS)
+#   LAPACK_NAME         label for that vendor variant (default "dgetrf")
+# Libraries are otherwise found automatically under ../build.
 
 using BenchmarkTools, Random, LinearAlgebra, Libdl, Printf, RecursiveFactorization
 
 BenchmarkTools.DEFAULT_PARAMETERS.seconds = 0.5
 BLAS.set_num_threads(1)   # single thread is fairer/quieter at these small sizes
 
-# Locate the reclu shared library. find_library appends the platform extension
-# (.so/.dylib/.dll) and tolerates the "lib" prefix that MSVC drops.
-const LIBRECLU = let explicit = get(ENV, "RECLU_LIB", "")
+# Locate a shared library by name (find_library appends the platform extension
+# .so/.dylib/.dll and tolerates the "lib" prefix that MSVC drops) or via an
+# explicit path in `envvar`. Returns nothing if not found.
+function find_lib(names, envvar)
+    explicit = get(ENV, envvar, "")
     if !isempty(explicit)
-        isfile(explicit) || error("RECLU_LIB='$explicit' does not exist")
-        explicit
-    else
-        dirs = [joinpath(@__DIR__, "..", "build", sub) for sub in ("", "Release", "Debug")]
-        lib = Libdl.find_library(["libreclu", "reclu"], dirs)
-        isempty(lib) && error("reclu library not found; build with " *
-                              "-DBUILD_SHARED_LIBS=ON or set RECLU_LIB")
-        lib
+        isfile(explicit) || error("$envvar='$explicit' does not exist")
+        return explicit
     end
+    dirs = [joinpath(@__DIR__, "..", "build", sub) for sub in ("", "Release", "Debug")]
+    lib = Libdl.find_library(names, dirs)
+    return isempty(lib) ? nothing : lib
 end
 
-# void reclu_lu(int m, int n, double *A, int lda, int *ipiv, int *info);
+const LIBRECLU = let lib = find_lib(["libreclu", "reclu"], "RECLU_LIB")
+    lib === nothing && error("reclu C++ library not found; build with " *
+                             "-DBUILD_SHARED_LIBS=ON or set RECLU_LIB")
+    lib
+end
+const LIBRECLU_F = find_lib(["libreclu_fortran", "reclu_fortran"], "RECLU_FORTRAN_LIB")
+
+# C++ reclu: void reclu_lu(int m, int n, double *A, int lda, int *ipiv, int *info)
+# -- C ABI, scalars passed by value.
 function reclu_lu!(A::Matrix{Float64})
     m, n = size(A)
     ipiv = Vector{Cint}(undef, min(m, n))
@@ -59,6 +74,38 @@ function reclu_lu!(A::Matrix{Float64})
     return A
 end
 
+# Build a closure for a LAPACK-style DGETRF (Fortran ABI: scalars by reference).
+# Used for both a vendor LAPACK's `dgetrf_` and reclu's Fortran drop-in
+# `reclu_dgetrf_`. Returns nothing if the library or symbol is unavailable.
+function getrf_wrapper(lib, sym)
+    lib === nothing && return nothing
+    fptr = try
+        Libdl.dlsym(Libdl.dlopen(lib), sym)
+    catch
+        return nothing
+    end
+    return function (A::Matrix{Float64})
+        m, n = size(A)
+        ipiv = Vector{Cint}(undef, min(m, n))
+        info = Ref{Cint}(0)
+        ccall(fptr, Cvoid,
+              (Ref{Cint}, Ref{Cint}, Ptr{Float64}, Ref{Cint}, Ptr{Cint}, Ref{Cint}),
+              m, n, A, max(1, m), ipiv, info)
+        return A
+    end
+end
+
+# A vendor LAPACK exporting `dgetrf_`: explicit LAPACK_LIB, else Apple Accelerate.
+function vendor_lapack_lib()
+    lib = get(ENV, "LAPACK_LIB", "")
+    isempty(lib) || return lib
+    if Sys.isapple()
+        acc = "/System/Library/Frameworks/Accelerate.framework/Versions/Current/Accelerate"
+        ispath(acc) && return acc
+    end
+    return nothing
+end
+
 # Flop count for an m-by-n unblocked LU factorization (SciML convention).
 function luflop(m, n = m; innerflop = 2)
     sum(1:min(m, n)) do k
@@ -66,11 +113,20 @@ function luflop(m, n = m; innerflop = 2)
     end
 end
 
-# Variant names must be single tokens: plot_bench_lu.gp selects rows with
-# `awk '$3==k'`, so spaces in a name would split into separate columns.
-algs = ["reclu"                  => reclu_lu!,
-        "getrf"                  => lu!,
-        "RecursiveFactorization" => RecursiveFactorization.lu!]
+# Variant names must be single tokens (plot_bench_lu.gp selects rows with
+# `awk '$3==k'`) and match the Fortran bench_lu names where they overlap.
+algs = Pair{String, Function}[]
+let f = getrf_wrapper(LIBRECLU_F, :reclu_dgetrf_)      # reclu Fortran drop-in
+    f === nothing || push!(algs, "reclu" => f)
+end
+push!(algs, "reclu_cxx" => reclu_lu!)                  # reclu C++ (C ABI)
+let f = getrf_wrapper(vendor_lapack_lib(), :dgetrf_)   # vendor reference DGETRF
+    f === nothing || push!(algs, get(ENV, "LAPACK_NAME", "dgetrf") => f)
+end
+push!(algs, "LinearAlgebra" => lu!)                    # Julia's default backend
+push!(algs, "RecursiveFactorization" => RecursiveFactorization.lu!)
+
+@info "Benchmarking variants" variants = first.(algs) LIBRECLU LIBRECLU_F
 
 # Columns: n, lda, variant, GFLOP/s, time(s) -- matching the Fortran bench_lu
 # table so benchmarks/plot_bench_lu.gp (which reads columns 1 and 4) reuses it.
