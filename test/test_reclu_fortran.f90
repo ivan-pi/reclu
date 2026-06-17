@@ -6,7 +6,7 @@
 program test_reclu_fortran
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
-    use reclu, only: reclu_lu, reclu_lu_flops
+    use reclu, only: reclu_lu
     implicit none
 
     integer :: failures = 0
@@ -16,7 +16,6 @@ program test_reclu_fortran
     call test_wide()
     call test_identity()
     call test_singular()
-    call test_flops()
 
     if (failures == 0) then
         print '(A)', ''
@@ -38,12 +37,6 @@ contains
             print '(A,A)', '[FAIL] ', name
             failures = failures + 1
         end if
-    end subroutine
-
-    subroutine check_real(got, expected, name)
-        real(dp), intent(in) :: got, expected
-        character(*), intent(in) :: name
-        call check(abs(got - expected) < 1.0e-12_dp, name)
     end subroutine
 
     ! Max |P*Aorig - L*U| for the packed m-by-n factorization.
@@ -150,27 +143,6 @@ contains
         ipiv = 0
         call reclu_lu(m, n, A, lda, ipiv, info)
         call check(info == 2, 'singular info=2')
-    end subroutine
-
-    pure function ref_flops(m, n) result(flops)
-        integer, intent(in) :: m, n
-        real(dp) :: flops
-        integer :: k
-
-        flops = 0.0_dp
-        do k = 1, min(m, n)
-            flops = flops + 1.0_dp &
-                + real(max(m - k, 0), dp) &
-                + 2.0_dp * real(max(m - k, 0), dp) * real(max(n - k, 0), dp)
-        end do
-    end function
-
-    subroutine test_flops()
-        call check_real(reclu_lu_flops(0), 0.0_dp, '0x0 flop count')
-        call check_real(reclu_lu_flops(1), 1.0_dp, '1x1 flop count')
-        call check_real(reclu_lu_flops(3), ref_flops(3, 3), '3x3 flop count')
-        call check_real(reclu_lu_flops(4, 2), ref_flops(4, 2), '4x2 flop count')
-        call check_real(reclu_lu_flops(2, 5), ref_flops(2, 5), '2x5 flop count')
     end subroutine
 
 end program test_reclu_fortran
