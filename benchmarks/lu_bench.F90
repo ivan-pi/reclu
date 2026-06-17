@@ -19,7 +19,7 @@ program lu_bench
             import :: dp
             integer,  intent(in)    :: m, n, lda
             real(dp), intent(inout) :: a(lda,n)
-            integer,  intent(out)   :: ipiv(*)
+            integer,  intent(inout) :: ipiv(*)
             integer,  intent(out)   :: info
         end subroutine
     end interface
@@ -30,7 +30,7 @@ program lu_bench
             import :: dp
             integer,  intent(in)    :: m, n, lda
             real(dp), intent(inout) :: a(lda,n)
-            integer,  intent(out)   :: ipiv(*)
+            integer,  intent(inout) :: ipiv(*)
             integer,  intent(out)   :: info
         end subroutine
     end interface
