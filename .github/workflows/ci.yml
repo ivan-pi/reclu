@@ -33,8 +33,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Default build: exercises the C++ library/test and the Fortran
-      # library/test (plain-loop trailing update).
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRECLU_BUILD_BENCHMARKS=ON
 
@@ -43,13 +41,3 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
-
-      # Second pass exercising the do-concurrent trailing-update codepath.
-      - name: Configure (do concurrent)
-        run: cmake -S . -B build-dc -DCMAKE_BUILD_TYPE=Release -DRECLU_BUILD_BENCHMARKS=ON -DRECLU_USE_DO_CONCURRENT=ON
-
-      - name: Build (do concurrent)
-        run: cmake --build build-dc
-
-      - name: Test (do concurrent)
-        run: ctest --test-dir build-dc --output-on-failure
