@@ -49,7 +49,6 @@ set title "LU factorization: reclu vs LAPACK dgetrf"
 set xlabel "n (matrix size)"
 set ylabel ylabel
 set logscale x 10
-set xtics (10, 20, 50, 100, 200, 500, 1000)
 set grid xtics ytics
 # kernel names contain underscores; noenhanced stops them becoming subscripts
 set key top left noenhanced
