@@ -26,3 +26,11 @@ if(CMAKE_CXX_COMPILER_ID)
 else()
     message(STATUS "rank1_update: no C++ compiler, skipping C/NEON kernel")
 endif()
+
+# Pivot search: maxloc(abs(a)), i.e. the BLAS IDAMAX operation.
+add_executable(idamax idamax.F90)
+
+if(BLAS_FOUND)
+    target_link_libraries(idamax PRIVATE BLAS::BLAS)
+    target_compile_definitions(idamax PRIVATE RECLU_BENCH_HAS_BLAS=1)
+endif()
