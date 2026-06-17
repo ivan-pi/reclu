@@ -10,10 +10,11 @@
 module reclu
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
+    use, intrinsic :: iso_c_binding,   only: c_int, c_double
     implicit none
     private
 
-    public :: reclu_lu, reclu_lu_flops
+    public :: reclu_lu, reclu_lu_cxx, reclu_lu_flops
 
 contains
 
@@ -119,6 +120,27 @@ contains
         end subroutine
 
     end subroutine reclu_lu
+
+    ! Wrapper around the C++ reclu_lu (C ABI) matching the same interface.
+    subroutine reclu_lu_cxx(m, n, a, lda, ipiv, info)
+        integer,  intent(in)    :: m, n, lda
+        real(dp), intent(inout) :: a(lda, n)
+        integer,  intent(inout) :: ipiv(*)
+        integer,  intent(out)   :: info
+
+        interface
+            subroutine reclu_lu_impl(m, n, a, lda, ipiv, info) &
+                    bind(c, name='reclu_lu')
+                import :: c_int, c_double
+                integer(c_int), value         :: m, n, lda
+                real(c_double), intent(inout) :: a(*)
+                integer(c_int), intent(inout) :: ipiv(*)
+                integer(c_int), intent(out)   :: info
+            end subroutine
+        end interface
+
+        call reclu_lu_impl(m, n, a, lda, ipiv, info)
+    end subroutine
 
     ! Estimated flop count for the unblocked LU factorisation implemented here.
     !
