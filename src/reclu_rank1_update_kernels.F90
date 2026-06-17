@@ -31,7 +31,8 @@ contains
                 real(c_double), intent(inout) :: a(lda,*)
             end subroutine
         end interface
-        ! x and y are passed contiguous here, so incy = 1.
+        ! Passing assumed-shape x and y to assumed-size dummies causes the
+        ! Fortran runtime to make contiguous copies, so incy = 1 is correct.
         call dger_c_ext(size(a,1), size(a,2), alpha, x, y, 1, a, size(a,1))
     end subroutine
 

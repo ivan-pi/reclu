@@ -71,7 +71,7 @@ contains
             integer, intent(in) :: m, n, lda, k
             real(dp), intent(in) :: A(lda,n)
             integer :: kp
-            ! find_pivot_chunk16 keeps maxloc's tie-breaking (first occurrence).
+            ! Reference: kp = k - 1 + maxloc(abs(A(k:m, k)), dim=1)
             kp = k - 1 + find_pivot_chunk16(A(k:m, k), m - k + 1)
         end function
 
@@ -119,7 +119,6 @@ contains
 #endif
         end subroutine
 
-#if ! RECLU_USE_DGER_C
         subroutine rank1_update(m, n, A, lda, b, c, k)
             integer, intent(in) :: m, n, lda, k
             real(dp), intent(inout) :: A(lda,n)
@@ -142,7 +141,6 @@ contains
             end do
 #endif
         end subroutine
-#endif
 
     end subroutine reclu_lu
 
