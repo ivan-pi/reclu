@@ -7,10 +7,8 @@
 ! source changes in the host application.
 !
 ! Preprocessor switches (define at build time):
-!   FAKE_DGETF2        export the routine under the name `dgetf2`
-!                      (otherwise it is exported as `my_dgetrf`)
-!   USE_EXTERNAL_LAPACK forward to the real `dgetrf` instead of factoring here
-!                      (useful as an A/B baseline)
+!   FAKE_DGETF2   export the routine under the name `dgetf2`
+!                 (otherwise it is exported as `my_dgetrf`)
 #if FAKE_DGETF2
 subroutine dgetf2(m, n, a, lda, ipiv, info)
 #else
@@ -26,10 +24,6 @@ subroutine my_dgetrf(m, n, a, lda, ipiv, info)
     integer, intent(out) :: ipiv(*)
     integer, intent(out) :: info
 
-#if USE_EXTERNAL_LAPACK
-    external dgetrf
-    call dgetrf(m, n, a, lda, ipiv, info)
-#else
     integer :: minmn, i
 
     info = 0
@@ -40,6 +34,5 @@ subroutine my_dgetrf(m, n, a, lda, ipiv, info)
     end do
 
     call reclu_lu(m, n, a, lda, ipiv(1:minmn), info)
-#endif
 
 end subroutine

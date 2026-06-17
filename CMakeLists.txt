@@ -11,8 +11,7 @@ option(RECLU_BUILD_FORTRAN "Build the Fortran reclu module/library" ON)
 # Switches forwarded to the Fortran preprocessor (see src/reclu_dgetrf.F90 and
 # src/reclu.F90).
 option(RECLU_FAKE_DGETF2 "Export the Fortran drop-in under the name dgetf2" OFF)
-option(RECLU_USE_EXTERNAL_LAPACK "Forward the Fortran drop-in to the real dgetrf" OFF)
-option(RECLU_USE_AVX2_KERNELS "Dispatch the trailing update to external C kernels" OFF)
+option(RECLU_USE_DO_CONCURRENT "Use do concurrent for the trailing-submatrix update" OFF)
 
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
@@ -95,11 +94,8 @@ if(RECLU_BUILD_FORTRAN)
         if(RECLU_FAKE_DGETF2)
             target_compile_definitions(reclu_fortran PRIVATE FAKE_DGETF2=1)
         endif()
-        if(RECLU_USE_EXTERNAL_LAPACK)
-            target_compile_definitions(reclu_fortran PRIVATE USE_EXTERNAL_LAPACK=1)
-        endif()
-        if(RECLU_USE_AVX2_KERNELS)
-            target_compile_definitions(reclu_fortran PRIVATE USE_AVX2_KERNELS=1)
+        if(RECLU_USE_DO_CONCURRENT)
+            target_compile_definitions(reclu_fortran PRIVATE USE_DO_CONCURRENT=1)
         endif()
     else()
         message(STATUS "No Fortran compiler found; skipping the Fortran library")

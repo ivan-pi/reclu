@@ -2,13 +2,8 @@
 !
 ! This is the Fortran counterpart of the C++ reclu_lu routine in
 ! src/generic_lu.cpp: it computes  A = P * L * U  in place, producing the
-! same factors, pivots and info as the LAPACK DGETF2 / DGETRF2 reference.
+! same factors, pivots and info as the LAPACK DGETF2 / DGETRF reference.
 ! Outputs follow Fortran (1-based) indexing.
-!
-! The trailing-submatrix rank-1 update is the hot loop. By default it runs
-! through the Fortran kernel `update_trailing`; defining USE_AVX2_KERNELS at
-! preprocessing time instead dispatches to hand-written C kernels (declared
-! in the interface block below, supplied by the caller's build).
 module reclu
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
@@ -57,16 +52,16 @@ contains
 
         outer: do k = 1, minmn
 
-            kp = find_pivot(m, n, A, lda, k)
+            kp = find_pivot_row(m, n, A, lda, k)
             ipiv(k) = kp
 
             if (A(kp,k) /= 0.0_dp) then
                 if (k /= kp) then
                     ! interchange
-                    call rowswp(n, A, lda, k, kp)
+                    call swap_rows(n, A, lda, k, kp)
                 end if
                 akkinv = 1.0_dp/A(k,k)
-                call dscal(m, n, A, lda, akkinv, k)
+                call scale_column(m, n, A, lda, akkinv, k)
             else if (info == 0) then
                 info = k
             end if
@@ -85,7 +80,7 @@ contains
 
     contains
 
-        subroutine rowswp(n, A, lda, k, kp)
+        subroutine swap_rows(n, A, lda, k, kp)
             integer, intent(in) :: n, lda, k, kp
             real(dp), intent(inout) :: A(lda,n)
             integer :: i
@@ -97,14 +92,14 @@ contains
             end do
         end subroutine
 
-        pure function find_pivot(m, n, A, lda, k) result(kp)
+        pure function find_pivot_row(m, n, A, lda, k) result(kp)
             integer, intent(in) :: m, n, lda, k
             real(dp), intent(in) :: A(lda,n)
             integer :: kp
             kp = k - 1 + maxloc(abs(A(k:m, k)), dim=1)
         end function
 
-        subroutine dscal(m, n, A, lda, alpha, k)
+        subroutine scale_column(m, n, A, lda, alpha, k)
             integer, intent(in) :: m, n, lda, k
             real(dp), intent(inout) :: A(lda,n)
             real(dp), value :: alpha
@@ -126,15 +121,15 @@ contains
             real(dp), intent(inout) :: A(lda,n)
             real(dp), intent(in) :: b(m), c(:)
             integer :: i, j
-#if defined(__INTEL_COMPILER) || defined(__GFORTRAN__)
+#if USE_DO_CONCURRENT
+            do concurrent(j = k+1:n, i = k+1:m)
+                A(i,j) = A(i,j) - b(i) * c(j)
+            end do
+#else
             do j = k+1, n
                 do i = k+1, m
                     A(i,j) = A(i,j) - A(i,k)*A(k,j)
                 end do
-            end do
-#else
-            do concurrent(j = k+1:n, i = k+1:m)
-                A(i,j) = A(i,j) - b(i) * c(j)
             end do
 #endif
         end subroutine
