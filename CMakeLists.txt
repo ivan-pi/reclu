@@ -14,7 +14,7 @@ option(RECLU_BUILD_FORTRAN "Build the Fortran reclu module/library" ON)
 option(RECLU_FAKE_DGETF2 "Export the Fortran drop-in under the name dgetf2" OFF)
 # `do concurrent` here only asserts loop independence to aid vectorization;
 # it does NOT request multi-threading or GPU offload.
-option(RECLU_USE_DO_CONCURRENT "Use do concurrent for the trailing-submatrix update" OFF)
+option(RECLU_USE_DO_CONCURRENT "Use do concurrent for the trailing-submatrix update" ON)
 
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
