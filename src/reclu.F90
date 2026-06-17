@@ -77,9 +77,15 @@ contains
             real(dp), intent(inout) :: A(lda,n)
             real(dp), value :: alpha
             integer :: i
+#if USE_DO_CONCURRENT
             do concurrent(i = k+1:m)
                 A(i,k) = A(i,k)*alpha
             end do
+#else
+            do i = k+1, m
+                A(i,k) = A(i,k)*alpha
+            end do
+#endif
         end subroutine
 
         subroutine update_trailing(m, n, A, lda, k)
