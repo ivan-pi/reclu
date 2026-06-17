@@ -3,8 +3,9 @@ cmake_minimum_required(VERSION 3.15)
 enable_language(Fortran)
 
 add_executable(bench_dger rank1_update_kernels.F90 bench_dger.F90)
-add_executable(bench_lu bench_lu.F90)
-target_link_libraries(bench_lu PRIVATE reclu_fortran)
+add_executable(bench_lu bench_lu.F90 reclu_cxx_binding.F90)
+target_link_libraries(bench_lu PRIVATE reclu_fortran reclu)
+target_compile_definitions(bench_lu PRIVATE RECLU_BENCH_HAS_CPP=1)
 
 find_package(BLAS)
 if(BLAS_FOUND)

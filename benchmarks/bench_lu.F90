@@ -4,6 +4,9 @@
 program lu_bench
     use iso_fortran_env, only: dp => real64, int64
     use reclu, only: reclu_lu, reclu_lu_flops
+#ifdef RECLU_BENCH_HAS_CPP
+    use reclu_cxx, only: reclu_lu_cxx
+#endif
     implicit none
 
     real(dp), parameter :: default_min_time = 0.5_dp
@@ -47,6 +50,9 @@ program lu_bench
         lda = n
 
         call report(n, lda, "reclu", bench(reclu_lu, n, n, lda))
+#ifdef RECLU_BENCH_HAS_CPP
+        call report(n, lda, "reclu_cxx", bench(reclu_lu_cxx, n, n, lda))
+#endif
 #ifdef RECLU_BENCH_HAS_LAPACK
         call report(n, lda, "dgetrf", bench(dgetrf, n, n, lda, initial_reps=3))
 #endif
