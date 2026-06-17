@@ -9,9 +9,12 @@ extern "C" {
  *
  * Computes  A = P * L * U  in place, where P is a permutation matrix,
  * L is unit lower triangular (m-by-min(m,n)) and U is upper triangular
- * (min(m,n)-by-n). The result is identical to the LAPACK DGETRF2 / DGETF2
- * reference (same factors, pivots and info); outputs use Fortran (1-based)
- * indexing.
+ * (min(m,n)-by-n). It mirrors the LAPACK DGETF2 / DGETRF reference
+ * algorithm (same pivoting and outputs); with floating-point contraction
+ * enabled (e.g. fused multiply-add, the default on many targets) the trailing
+ * update rounds differently from the non-FMA reference, so results can differ
+ * by a rounding unit and exact-zero singularity detection is not guaranteed
+ * for near-singular inputs. Outputs use Fortran (1-based) indexing.
  *
  *   m     number of rows of A                       (m >= 0)
  *   n     number of columns of A                    (n >= 0)
