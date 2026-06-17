@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up gfortran (and matching gcc/g++)
+        uses: fortran-lang/setup-fortran@v1
+        with:
+          compiler: gcc
+
+      # Default build: exercises the C++ library/test and the Fortran
+      # library/test (plain-loop trailing update).
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      # Second pass exercising the do-concurrent trailing-update codepath.
+      - name: Configure (do concurrent)
+        run: cmake -S . -B build-dc -DCMAKE_BUILD_TYPE=Release -DRECLU_USE_DO_CONCURRENT=ON
+
+      - name: Build (do concurrent)
+        run: cmake --build build-dc
+
+      - name: Test (do concurrent)
+        run: ctest --test-dir build-dc --output-on-failure
