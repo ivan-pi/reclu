@@ -15,6 +15,9 @@ program idamax_bench
 #ifdef RECLU_BENCH_HAS_BLAS
     use find_pivot, only: find_pivot_idamax
 #endif
+#ifdef RECLU_BENCH_HAS_AVX2
+    use find_pivot, only: find_pivot_avx2
+#endif
     implicit none
 
     ! The pivot search is dominated by the small sizes: an LU factorization
@@ -60,6 +63,9 @@ program idamax_bench
         call report(n, "chunk8",      bench(find_pivot_chunk8,  n, a))
         call report(n, "chunk16",     bench(find_pivot_chunk16, n, a))
         call report(n, "chunk32",     bench(find_pivot_chunk32, n, a))
+#ifdef RECLU_BENCH_HAS_AVX2
+        call report(n, "avx2",        bench(find_pivot_avx2,    n, a))
+#endif
         print '()'
 
         deallocate(a)
