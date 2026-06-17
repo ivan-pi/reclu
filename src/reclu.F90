@@ -20,31 +20,6 @@ contains
         integer, intent(inout) :: ipiv(*)
         integer, intent(inout) :: info
 
-#if USE_AVX2_KERNELS
-        interface
-            subroutine update_naive(m,n,A,lda,k) bind(c)
-                use, intrinsic :: iso_c_binding
-                integer(c_int), value :: m, n, lda, k
-                real(c_double), intent(inout) :: A(lda,n)
-            end subroutine
-            subroutine update_avx2(m,n,A,lda,k) bind(c)
-                use, intrinsic :: iso_c_binding
-                integer(c_int), value :: m, n, lda, k
-                real(c_double), intent(inout) :: A(lda,n)
-            end subroutine
-            subroutine update_avx2_blocked(m,n,A,lda,k) bind(c)
-                use, intrinsic :: iso_c_binding
-                integer(c_int), value :: m, n, lda, k
-                real(c_double), intent(inout) :: A(lda,n)
-            end subroutine
-            subroutine update_simd(m,n,A,lda,k) bind(c)
-                use, intrinsic :: iso_c_binding
-                integer(c_int), value :: m, n, lda, k
-                real(c_double), intent(inout) :: A(lda,n)
-            end subroutine
-        end interface
-#endif
-
         integer :: minmn, k, kp
         real(dp) :: akkinv
 
@@ -68,13 +43,7 @@ contains
 
             if (k == minmn) exit outer
 
-#if USE_AVX2_KERNELS
-            ! C and C++ kernels expect 0-based pivot index
-            call update_avx2_blocked(m, n, A, lda, k - 1)
-#else
-            ! Fortran version
             call update_trailing(m, n, A, lda, k)
-#endif
 
         end do outer
 
