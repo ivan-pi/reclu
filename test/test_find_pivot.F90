@@ -9,6 +9,9 @@ program test_find_pivot
 #ifdef RECLU_BENCH_HAS_BLAS
     use find_pivot, only: find_pivot_idamax
 #endif
+#ifdef RECLU_BENCH_HAS_AVX2
+    use find_pivot, only: find_pivot_avx2
+#endif
     implicit none
 
     call test(find_pivot_maxloc, "find_pivot_maxloc")
@@ -20,6 +23,9 @@ program test_find_pivot
     call test(find_pivot_chunk32, "find_pivot_chunk32")
 #ifdef RECLU_BENCH_HAS_BLAS
     call test(find_pivot_idamax, "find_pivot_idamax")
+#endif
+#ifdef RECLU_BENCH_HAS_AVX2
+    call test(find_pivot_avx2,   "find_pivot_avx2")
 #endif
 
     print '(A)', "All find_pivot tests passed."
