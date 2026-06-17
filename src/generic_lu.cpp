@@ -26,7 +26,7 @@ struct MatrixView {
 
 /* Index (0-based) of the largest magnitude entry in column k, searched over
  * rows k..rows-1 (the sub-diagonal block including the diagonal). */
-inline int find_pivot(const MatrixView A, int k) {
+inline int find_pivot_row(const MatrixView A, int k) {
 
     const int m = A.rows;
     int kp = k;
@@ -43,7 +43,7 @@ inline int find_pivot(const MatrixView A, int k) {
 }
 
 /* Swap rows k and kp across all columns. */
-inline void rowswap(const MatrixView A, int k, int kp) {
+inline void swap_rows(const MatrixView A, int k, int kp) {
 
     const int n = A.cols;
     for (int j = 0; j < n; j++) {
@@ -132,7 +132,7 @@ void reclu_lu(int m, int n, double *Aptr, int lda, int *ipiv, int *info) {
     for (int k = 0; k < minmn; k++) {
 
         /* Find pivot and record it (Fortran 1-based indexing). */
-        const int kp = find_pivot(A, k);
+        const int kp = find_pivot_row(A, k);
         ipiv[k] = kp + 1;
 
         /* Pivot value (read before the swap; afterwards it sits at (k,k)). */
@@ -141,7 +141,7 @@ void reclu_lu(int m, int n, double *Aptr, int lda, int *ipiv, int *info) {
         if (Akk != 0.0) {
 
             if (kp != k) {
-                rowswap(A, k, kp);
+                swap_rows(A, k, kp);
             }
 
             if (k < m - 1) {
