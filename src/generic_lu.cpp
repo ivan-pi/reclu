@@ -5,13 +5,15 @@
 
 namespace {
 
-/* Lightweight, non-owning view of a column-major matrix with leading
- * dimension lda. Cheap to pass by value (a pointer plus an int); all
- * accessors are inline, so A(i, j) compiles to the same address
+/* Lightweight, non-owning view of a column-major matrix: storage, leading
+ * dimension, and the logical row/column extents. Cheap to pass by value;
+ * all accessors are inline, so A(i, j) compiles to the same address
  * arithmetic the old `ida` macro produced. */
 struct MatrixView {
     double *data;
-    int lda;
+    int lda;   /* leading dimension (column stride) */
+    int rows;  /* number of rows    (m) */
+    int cols;  /* number of columns (n) */
 
     /* Column-major element access. The method is const (the view does not
      * change) but yields a mutable reference into the underlying storage. */
@@ -23,9 +25,10 @@ struct MatrixView {
 };
 
 /* Index (0-based) of the largest magnitude entry in column k, searched over
- * rows k..m-1 (the sub-diagonal block including the diagonal). */
-inline int find_pivot(const MatrixView A, int m, int k) {
+ * rows k..rows-1 (the sub-diagonal block including the diagonal). */
+inline int find_pivot(const MatrixView A, int k) {
 
+    const int m = A.rows;
     int kp = k;
     double pmax = std::fabs(A(k, k));
 
@@ -39,9 +42,10 @@ inline int find_pivot(const MatrixView A, int m, int k) {
     return kp;
 }
 
-/* Swap rows k and kp across all n columns. */
-inline void rowswap(const MatrixView A, int n, int k, int kp) {
+/* Swap rows k and kp across all columns. */
+inline void rowswap(const MatrixView A, int k, int kp) {
 
+    const int n = A.cols;
     for (int j = 0; j < n; j++) {
         const double tmp = A(k, j);
         A(k, j) = A(kp, j);
@@ -49,12 +53,13 @@ inline void rowswap(const MatrixView A, int n, int k, int kp) {
     }
 }
 
-/* Compute the multipliers in the sub-diagonal of column k (rows k+1..m-1).
+/* Compute the multipliers in the sub-diagonal of column k (rows k+1..rows-1).
  * Akk is the (already pivoted) diagonal element. For pivots at or above the
  * safe minimum we multiply by the reciprocal; for tiny/denormal pivots we
  * divide directly, to avoid overflow (matches LAPACK DGETF2). */
-inline void scale_column(const MatrixView A, int m, int k, double Akk, double sfmin) {
+inline void scale_column(const MatrixView A, int k, double Akk, double sfmin) {
 
+    const int m = A.rows;
     double *__restrict colk = A.col(k);
 
     if (std::fabs(Akk) >= sfmin) {
@@ -64,6 +69,7 @@ inline void scale_column(const MatrixView A, int m, int k, double Akk, double sf
             colk[i] *= Akkinv;
         }
     } else {
+        #pragma omp simd
         for (int i = k + 1; i < m; i++) {
             colk[i] /= Akk;
         }
@@ -71,12 +77,14 @@ inline void scale_column(const MatrixView A, int m, int k, double Akk, double sf
 }
 
 /* Rank-1 update of the trailing submatrix:
- *     A(i,j) -= A(i,k) * A(k,j)   for i,j in k+1..m-1, k+1..n-1.
+ *     A(i,j) -= A(i,k) * A(k,j)   for i,j in k+1..rows-1, k+1..cols-1.
  *
  * The pivot column is read once; each trailing column is a contiguous
  * stride-1 loop. Columns j > k never alias column k, so __restrict is safe. */
-inline void update_trailing(const MatrixView A, int m, int n, int k) {
+inline void update_trailing(const MatrixView A, int k) {
 
+    const int m = A.rows;
+    const int n = A.cols;
     const double *__restrict pivcol = A.col(k);
 
     for (int j = k + 1; j < n; j++) {
@@ -118,13 +126,13 @@ void reclu_lu(int m, int n, double *Aptr, int lda, int *ipiv, int *info) {
      * (LAPACK DLAMCH('S')). */
     const double sfmin = std::numeric_limits<double>::min();
 
-    const MatrixView A{Aptr, lda};
+    const MatrixView A{Aptr, lda, m, n};
     const int minmn = m < n ? m : n;
 
     for (int k = 0; k < minmn; k++) {
 
         /* Find pivot and record it (Fortran 1-based indexing). */
-        const int kp = find_pivot(A, m, k);
+        const int kp = find_pivot(A, k);
         ipiv[k] = kp + 1;
 
         /* Pivot value (read before the swap; afterwards it sits at (k,k)). */
@@ -133,11 +141,11 @@ void reclu_lu(int m, int n, double *Aptr, int lda, int *ipiv, int *info) {
         if (Akk != 0.0) {
 
             if (kp != k) {
-                rowswap(A, n, k, kp);
+                rowswap(A, k, kp);
             }
 
             if (k < m - 1) {
-                scale_column(A, m, k, Akk, sfmin);
+                scale_column(A, k, Akk, sfmin);
             }
 
         } else if (*info == 0) {
@@ -146,7 +154,7 @@ void reclu_lu(int m, int n, double *Aptr, int lda, int *ipiv, int *info) {
         }
 
         if (k < minmn - 1) {
-            update_trailing(A, m, n, k);
+            update_trailing(A, k);
         }
     }
 }
