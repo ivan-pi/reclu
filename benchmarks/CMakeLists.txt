@@ -41,7 +41,7 @@ if(BLAS_FOUND)
     target_compile_definitions(idamax_bench PRIVATE RECLU_BENCH_HAS_BLAS=1)
 endif()
 
-find_package(LAPACK QUIET)
+find_package(LAPACK)
 if(LAPACK_FOUND)
     target_link_libraries(lu_bench PRIVATE ${LAPACK_LIBRARIES})
     target_compile_definitions(lu_bench PRIVATE RECLU_BENCH_HAS_LAPACK=1)

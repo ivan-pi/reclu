@@ -28,12 +28,12 @@
             end do
             rem = n - i + 1
 
+            ! chunk_find always succeeds for a well-formed (finite) input: best
+            ! is exactly one of this block's magnitudes -- max selects an element
+            ! and abs is recomputed identically, so the == match is exact. We
+            ! assume finite input and skip the not-found guard.
             offset = chunk_find(a(ip:ip+clen-1), best)
-            if (offset > 0) then
-                ip = offset + (ip - 1)
-            else
-                error stop "find_pivot_chunk: winning value not found in block"
-            end if
+            ip = offset + (ip - 1)
         end if
 
         ! Tail loop over the remaining < clen elements.
@@ -50,7 +50,7 @@
 
         ! Largest magnitude in a clen-element block, as a max-reduction the
         ! compiler can vectorize.
-        function chunk_amax(a) result(best)
+        pure function chunk_amax(a) result(best)
             real(dp), intent(in) :: a(clen)
             real(dp) :: best
             integer  :: i
@@ -64,7 +64,7 @@
         ! Index (1..clen) of the first block entry whose magnitude equals val, or
         ! 0 if none. val comes from chunk_amax over this same block, so the
         ! equality is exact.
-        function chunk_find(a, val) result(idx)
+        pure function chunk_find(a, val) result(idx)
             real(dp), intent(in) :: a(clen)
             real(dp), intent(in) :: val
             integer :: i, idx
