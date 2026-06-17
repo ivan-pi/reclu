@@ -10,20 +10,28 @@ permissions:
 
 jobs:
   test:
-    name: ${{ matrix.os }}
+    name: ${{ matrix.os }} / ${{ matrix.fc }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            fc: gfortran
+            cc: gcc
+            cxx: g++
+          - os: macos-latest
+            fc: gfortran-15
+            cc: gcc-15
+            cxx: g++-15
+
+    env:
+      FC: ${{ matrix.fc }}
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
 
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up gfortran (and matching gcc/g++)
-        uses: fortran-lang/setup-fortran@v1
-        with:
-          compiler: gcc
 
       # Default build: exercises the C++ library/test and the Fortran
       # library/test (plain-loop trailing update).
