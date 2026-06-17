@@ -10,7 +10,6 @@ program rank1_update
     integer  :: n, k, i
 
 #ifdef RECLU_BENCH_HAS_BLAS
-    ! BLAS DGER external binding used by dger_blas.
     interface
         subroutine dger(m, n, alpha, x, incx, y, incy, a, lda)
             import :: dp
@@ -38,10 +37,11 @@ program rank1_update
 
     A_ref = 0.0_dp
     call dger_dc(alpha, A_ref, x, y)
+
 #ifdef RECLU_BENCH_HAS_BLAS
     A = 0.0_dp
-    call dger_blas(alpha, A, x, y)
-    call assert_close("dger_blas", A, A_ref, check_tol)
+    call dger(3, 4, alpha, x, 1, y, 1, A, 3)
+    call assert_close("dger", A, A_ref, check_tol)
 #endif
     A = 0.0_dp
     call dger_dc(alpha, A, x, y)
@@ -63,7 +63,7 @@ program rank1_update
 
     ! --- Benchmark sweep ---
 #ifdef RECLU_BENCH_HAS_BLAS
-    print '(A6, 5(A14))', "n", "dger_blas", "dger_dc", "dger_arr", "dger_mm", "dger_reshape"
+    print '(A6, 5(A14))', "n", "dger", "dger_dc", "dger_arr", "dger_mm", "dger_reshape"
     print '(A6, 5(A14))', " ", "(GFLOP/s)", "(GFLOP/s)", "(GFLOP/s)", "(GFLOP/s)", "(GFLOP/s)"
     print '(A)', repeat("-", 76)
 #else
@@ -82,7 +82,7 @@ program rank1_update
 
         write(*, '(I6)', advance='no') n
 #ifdef RECLU_BENCH_HAS_BLAS
-        call bench(dger_blas,    alpha, A, x, y)
+        call bench_blas(n, n, alpha, A, n, x, 1, y, 1)
 #endif
         call bench(dger_dc,      alpha, A, x, y)
         call bench(dger_arr,     alpha, A, x, y)
@@ -94,6 +94,36 @@ program rank1_update
     end do
 
 contains
+
+    ! Timing harness for BLAS dger: uses the full BLAS calling convention so
+    ! non-unit incx/incy can be passed without any intervening copy.
+#ifdef RECLU_BENCH_HAS_BLAS
+    subroutine bench_blas(m, n, alpha, a, lda, x, incx, y, incy)
+        integer,  intent(in)    :: m, n, incx, incy, lda
+        real(dp), intent(in)    :: alpha, x(*), y(*)
+        real(dp), intent(inout) :: a(lda,*)
+
+        integer(int64) :: t0, t1, rate
+        integer        :: reps, i
+        real(dp)       :: elapsed, gflops
+
+        reps = 1
+        do
+            a(1:m, 1:n) = 0.0_dp
+            call system_clock(t0, rate)
+            do i = 1, reps
+                call dger(m, n, alpha, x, incx, y, incy, a, lda)
+            end do
+            call system_clock(t1)
+            elapsed = real(t1 - t0, dp) / real(rate, dp)
+            if (elapsed >= 0.5_dp) exit
+            reps = reps * 2
+        end do
+
+        gflops = 2.0_dp * m * n * reps / (elapsed * 1.0e9_dp)
+        write(*, '(F14.3)', advance='no') gflops
+    end subroutine
+#endif
 
     ! Double the number of reps until 500 ms of wall time is accumulated,
     ! then report average GFLOP/s (2 flops per element: one multiply, one add).
@@ -135,18 +165,6 @@ contains
         end if
     end subroutine
 
-#ifdef RECLU_BENCH_HAS_BLAS
-    ! BLAS DGER wrapper: adapts assumed-shape interface to BLAS calling convention.
-    ! contiguous guarantees no copy is made at the dger call; if the actual
-    ! arguments are non-contiguous the compiler copies once at this call site.
-    subroutine dger_blas(alpha, a, x, y)
-        real(dp), intent(in)                :: alpha
-        real(dp), intent(in),    contiguous :: x(:), y(:)
-        real(dp), intent(inout), contiguous :: a(:,:)
-        call dger(size(a,1), size(a,2), alpha, x, 1, y, 1, a, size(a,1))
-    end subroutine
-#endif
-
     ! do concurrent loops
     subroutine dger_dc(alpha, a, x, y)
         real(dp), intent(in)    :: alpha, x(:), y(:)
@@ -165,15 +183,16 @@ contains
                       * spread(y, 1, size(a,1))
     end subroutine
 
-    ! Wrapper used for procedure-argument compatibility in bench().
+    ! Wrapper for procedure-argument compatibility; target attribute on
+    ! dummy arguments is not part of the abstract interface.
     subroutine dger_mm(alpha, a, x, y)
         real(dp), intent(in)    :: alpha, x(:), y(:)
         real(dp), intent(inout) :: a(:,:)
-        call dger_mm_target(alpha, a, x, y)
+        call dger_mm_impl(alpha, a, x, y)
     end subroutine
 
     ! matmul via pointer reshape (avoids temporary allocation)
-    subroutine dger_mm_target(alpha, a, x, y)
+    subroutine dger_mm_impl(alpha, a, x, y)
         real(dp), intent(in)           :: alpha
         real(dp), intent(in),   target :: x(:), y(:)
         real(dp), intent(inout)        :: a(:,:)
