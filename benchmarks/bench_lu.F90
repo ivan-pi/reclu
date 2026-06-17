@@ -205,7 +205,7 @@ contains
     end subroutine
 
     subroutine print_usage()
-        write(*, '(A)') "Usage: lu_bench [--min-time SECONDS] [START STOP STEP]"
+        write(*, '(A)') "Usage: bench_lu [--min-time SECONDS] [START STOP STEP]"
         write(*, '(A)') "Sizes use Python range semantics: START, START+STEP, ..., STOP excluded."
         write(*, '(A)') "Defaults: sizes = 10 20 50 100 200 500 1000, min-time = 0.5 s"
     end subroutine

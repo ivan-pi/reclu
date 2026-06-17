@@ -1,4 +1,4 @@
-# Plot rank1_update benchmark results: throughput (GFLOP/s) versus panel size n,
+# Plot bench_dger results: throughput (GFLOP/s) versus panel size n,
 # one line per kernel, with a logarithmic size axis.
 #
 # The benchmark table has the kernel name in column 2 and GFLOP/s in column 3:
@@ -12,18 +12,18 @@
 # dashed rule, and the blank separator lines). No pre-processing step needed.
 #
 # The data file is a positional argument; the image name is that file with its
-# extension replaced by .png (rank1.dat -> rank1.png).
+# extension replaced by .png (dger.dat -> dger.png).
 #
 # Usage:
-#   ./benchmarks/rank1_update_bench > rank1.dat
-#   gnuplot -c benchmarks/plot_rank1_update.gp rank1.dat       # -> rank1.png
+#   ./benchmarks/bench_dger > dger.dat
+#   gnuplot -c benchmarks/plot_bench_dger.gp dger.dat          # -> dger.png
 #
 #   # interactive window instead of a PNG:
-#   gnuplot -p -e "interactive=1" -c benchmarks/plot_rank1_update.gp rank1.dat
+#   gnuplot -p -e "interactive=1" -c benchmarks/plot_bench_dger.gp dger.dat
 
 if (!exists("ARGC") || ARGC < 1) {
     print "usage: gnuplot [-p -e \"interactive=1\"] -c \\"
-    print "           benchmarks/plot_rank1_update.gp <results-file>"
+    print "           benchmarks/plot_bench_dger.gp <results-file>"
     exit
 }
 datafile = ARG1

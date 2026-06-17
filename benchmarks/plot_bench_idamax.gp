@@ -1,4 +1,4 @@
-# Plot idamax_bench results: throughput (Gelem/s) versus panel size n, one line
+# Plot bench_idamax results: throughput (Gelem/s) versus panel size n, one line
 # per pivot-search strategy, with a logarithmic size axis.
 #
 # The benchmark table has the strategy name in column 2 and Gelem/s in column 3:
@@ -15,15 +15,15 @@
 # extension replaced by .png (idamax.dat -> idamax.png).
 #
 # Usage:
-#   ./benchmarks/idamax_bench > idamax.dat
-#   gnuplot -c benchmarks/plot_idamax.gp idamax.dat            # -> idamax.png
+#   ./benchmarks/bench_idamax > idamax.dat
+#   gnuplot -c benchmarks/plot_bench_idamax.gp idamax.dat      # -> idamax.png
 #
 #   # interactive window instead of a PNG:
-#   gnuplot -p -e "interactive=1" -c benchmarks/plot_idamax.gp idamax.dat
+#   gnuplot -p -e "interactive=1" -c benchmarks/plot_bench_idamax.gp idamax.dat
 
 if (!exists("ARGC") || ARGC < 1) {
     print "usage: gnuplot [-p -e \"interactive=1\"] -c \\"
-    print "           benchmarks/plot_idamax.gp <results-file>"
+    print "           benchmarks/plot_bench_idamax.gp <results-file>"
     exit
 }
 datafile = ARG1
@@ -41,8 +41,7 @@ if (!exists("outfile")) {
     }
 }
 
-# Strategies in plotting order. Edit this list (and ycol/ylabel below) to reuse
-# the script for another driver, e.g. rank1_update's GFLOP/s table.
+# Strategies in plotting order. Edit this list to add/remove strategies.
 strategies = "idamax maxloc loop_runmax reclu loop_cmp chunk8 chunk16 chunk32"
 ycol   = 3
 ylabel = "throughput (Gelem/s)"

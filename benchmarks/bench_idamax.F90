@@ -1,4 +1,4 @@
-program idamax_bench
+program bench_idamax
     !! Micro-benchmark for the pivot search maxloc(abs(a)) used by an LU
     !! factorization. In BLAS this is the IDAMAX function. The kernels live in
     !! the find_pivot module; here we time several spellings against each other

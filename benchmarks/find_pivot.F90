@@ -5,7 +5,7 @@ module find_pivot
     !!
     !! Ties are resolved towards the first occurrence, matching maxloc and the
     !! reference BLAS idamax. Several spellings are provided so the micro-
-    !! benchmark (idamax_bench) can compare how compilers vectorize them; their
+    !! benchmark (bench_idamax) can compare how compilers vectorize them; their
     !! shared semantics are pinned by test/test_find_pivot.F90.
     use iso_fortran_env, only: dp => real64
     implicit none
