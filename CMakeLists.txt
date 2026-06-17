@@ -28,5 +28,6 @@ if(RECLU_BUILD_TESTS)
     enable_testing()
     add_executable(test_reclu_lu test/test_reclu_lu.cpp)
     target_link_libraries(test_reclu_lu PRIVATE reclu)
+    target_compile_features(test_reclu_lu PRIVATE cxx_std_20) # std::span
     add_test(NAME reclu_lu COMMAND test_reclu_lu)
 endif()
