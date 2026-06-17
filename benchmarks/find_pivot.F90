@@ -12,7 +12,9 @@ module find_pivot
     private
 
     public :: find_pivot_proc
-    public :: find_pivot_maxloc, find_pivot_runmax, find_pivot_cmp
+    public :: find_pivot_maxloc, find_pivot_runmax, find_pivot_reclu, &
+        find_pivot_cmp
+    public :: find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
 #ifdef RECLU_BENCH_HAS_BLAS
     public :: find_pivot_idamax
 #endif
@@ -66,6 +68,32 @@ contains
         end do
     end function
 
+    ! Branchless-friendly variant after RecursiveFactorization.jl:
+    !   https://github.com/JuliaLinearAlgebra/RecursiveFactorization.jl/blob/6e2de52/src/lu.jl#L291
+    ! Like find_pivot_runmax, but the comparison is hoisted into a logical so the
+    ! loop body has no data-dependent branch -- some compilers turn the update
+    ! into a predicated (conditional-move) sequence. Fortran < 2023 has no
+    ! conditional expression, so the update itself is still written with an if.
+    pure integer function find_pivot_reclu(a, n) result(ip)
+        integer,  intent(in) :: n
+        real(dp), intent(in) :: a(n)
+        integer  :: i
+        real(dp) :: amax, absi
+        logical  :: isnewmax
+        ip = 0
+        if (n < 1) return
+        ip = 1
+        amax = abs(a(1))
+        do i = 2, n
+            absi = abs(a(i))
+            isnewmax = absi > amax
+            if (isnewmax) then
+                ip = i
+                amax = absi
+            end if
+        end do
+    end function
+
     ! Explicit loop comparing against abs(a(ip)) each time; recomputes the
     ! incumbent's magnitude but keeps no extra scalar.
     pure integer function find_pivot_cmp(a, n) result(ip)
@@ -78,6 +106,28 @@ contains
         do i = 2, n
             if (abs(a(i)) > abs(a(ip))) ip = i
         end do
+    end function
+
+    ! Chunked, SIMD-friendly search (runs well with gfortran): a vectorizable
+    ! max-reduction over fixed clen-element blocks (chunk_amax), rescanning only
+    ! the winning block for the index (chunk_find), with a scalar tail. The block
+    ! length is the only difference between chunk8/chunk16/chunk32 -- the body is
+    ! shared via find_pivot_chunk.inc so each is specialized on a compile-time-
+    ! constant clen. Impure (defensive error stop), which the non-pure
+    ! find_pivot_proc interface allows.
+    integer function find_pivot_chunk8(a, n) result(ip)
+        integer, parameter :: clen = 8
+#include "find_pivot_chunk.inc"
+    end function
+
+    integer function find_pivot_chunk16(a, n) result(ip)
+        integer, parameter :: clen = 16
+#include "find_pivot_chunk.inc"
+    end function
+
+    integer function find_pivot_chunk32(a, n) result(ip)
+        integer, parameter :: clen = 32
+#include "find_pivot_chunk.inc"
     end function
 
 #ifdef RECLU_BENCH_HAS_BLAS

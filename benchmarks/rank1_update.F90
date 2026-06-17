@@ -9,6 +9,11 @@ program rank1_update
     real(dp) :: alpha
     integer  :: n, k, i
 
+    ! Set by the timing helpers, read by `report` (host association) so the
+    ! iteration count and wall time behind each rate can be printed too.
+    integer  :: last_reps
+    real(dp) :: last_time
+
 #ifdef RECLU_BENCH_HAS_BLAS
     interface
         subroutine dger(m, n, alpha, x, incx, y, incy, a, lda)
@@ -71,9 +76,11 @@ program rank1_update
     print '()'
 
     ! --- Benchmark sweep ---
-    ! One result per line: n, kernel name, GFLOP/s
-    write(*, '(A6, 2X, A, T28, A)') "n", "kernel", "GFLOP/s"
-    write(*, '(A)') repeat('-', 38)
+    ! One result per line: n, kernel name, GFLOP/s, the auto-scaled iteration
+    ! count, and the total elapsed time.
+    write(*, '(A6, 2X, A, T28, A9, 2X, A12, 2X, A12)') &
+        "n", "kernel", "GFLOP/s", "iters", "time(s)"
+    write(*, '(A)') repeat('-', 64)
 
     do k = 1, size(sizes)
         n = sizes(k)
@@ -109,7 +116,8 @@ contains
         integer,          intent(in) :: n
         character(len=*), intent(in) :: name
         real(dp),         intent(in) :: gflops
-        write(*, '(I6, 2X, A, T28, F9.2)') n, name, gflops
+        write(*, '(I6, 2X, A, T28, F9.2, 2X, I12, 2X, ES12.3)') &
+            n, name, gflops, last_reps, last_time
     end subroutine
 
     real(dp) function bench(routine, alpha, a, x, y)
@@ -131,6 +139,8 @@ contains
             if (elapsed >= 0.5_dp) exit
             reps = reps * 2
         end do
+        last_reps = reps
+        last_time = elapsed
         bench = 2.0_dp * size(a,1) * size(a,2) * reps / (elapsed * 1.0e9_dp)
     end function
 
@@ -155,6 +165,8 @@ contains
             if (elapsed >= 0.5_dp) exit
             reps = reps * 2
         end do
+        last_reps = reps
+        last_time = elapsed
         bench_blas = 2.0_dp * m * n * reps / (elapsed * 1.0e9_dp)
     end function
 #endif
