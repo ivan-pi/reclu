@@ -1,0 +1,34 @@
+name: AVX kernels
+
+# Builds reclu with the experimental AVX2 update kernels (RECLU_USE_AVX=ON)
+# and runs the test suite on x86-64.
+
+on:
+  push:
+    branches: [main, 'claude/**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  avx:
+    name: ubuntu-latest (avx2)
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up gfortran (and matching gcc/g++)
+        uses: fortran-lang/setup-fortran@v1
+        with:
+          compiler: gcc
+
+      - name: Configure
+        run: >
+          cmake -B build
+          -DRECLU_USE_AVX=ON
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

@@ -15,6 +15,12 @@ option(RECLU_FAKE_DGETF2 "Export the Fortran drop-in under the name dgetf2" OFF)
 # it does NOT request multi-threading or GPU offload.
 option(RECLU_USE_DO_CONCURRENT "Use do concurrent for the trailing-submatrix update" OFF)
 
+# Experimental: replace the C++ `update_trailing` kernel with a hand-written
+# AVX2 kernel in experiments/avx/update_kernels.cpp. See that folder's README.
+option(RECLU_USE_AVX "Use the experimental AVX2 update kernels" OFF)
+set(RECLU_AVX_JBS "4" CACHE STRING
+    "Column block width (JBS) for the blocked AVX2 update kernel")
+
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
 option(RECLU_USE_ISPC "Use the experimental ISPC update kernels" OFF)
@@ -37,6 +43,46 @@ target_compile_features(reclu PUBLIC cxx_std_11)
 find_package(OpenMP QUIET)
 if(OpenMP_CXX_FOUND)
     target_link_libraries(reclu PUBLIC OpenMP::OpenMP_CXX)
+endif()
+
+# --- Experimental AVX2 kernels -----------------------------------------------
+if(RECLU_USE_AVX AND RECLU_USE_ISPC)
+    message(FATAL_ERROR
+        "RECLU_USE_AVX and RECLU_USE_ISPC are mutually exclusive experiments.")
+endif()
+
+if(RECLU_USE_AVX)
+    string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" RECLU_SYSTEM_PROCESSOR_LOWER)
+    if(NOT RECLU_SYSTEM_PROCESSOR_LOWER MATCHES "^(x86_64|amd64|x86)$")
+        message(FATAL_ERROR
+            "RECLU_USE_AVX requires an x86-family target with AVX2 support.")
+    endif()
+
+    include(CheckCXXCompilerFlag)
+    if(MSVC)
+        check_cxx_compiler_flag("/arch:AVX2" RECLU_HAVE_AVX2_FLAG)
+        if(NOT RECLU_HAVE_AVX2_FLAG)
+            message(FATAL_ERROR
+                "RECLU_USE_AVX is ON but this compiler does not accept /arch:AVX2.")
+        endif()
+        set(RECLU_AVX_COMPILE_OPTIONS /arch:AVX2)
+    else()
+        check_cxx_compiler_flag("-mavx2" RECLU_HAVE_AVX2_FLAG)
+        check_cxx_compiler_flag("-mfma" RECLU_HAVE_FMA_FLAG)
+        if(NOT RECLU_HAVE_AVX2_FLAG OR NOT RECLU_HAVE_FMA_FLAG)
+            message(FATAL_ERROR
+                "RECLU_USE_AVX is ON but this compiler does not accept -mavx2/-mfma.")
+        endif()
+        set(RECLU_AVX_COMPILE_OPTIONS -mavx2 -mfma)
+    endif()
+
+    target_sources(reclu PRIVATE experiments/avx/update_kernels.cpp)
+    target_compile_definitions(reclu PRIVATE RECLU_USE_AVX RECLU_AVX_JBS=${RECLU_AVX_JBS})
+    set_source_files_properties(experiments/avx/update_kernels.cpp
+        PROPERTIES COMPILE_OPTIONS "${RECLU_AVX_COMPILE_OPTIONS}")
+
+    message(STATUS "reclu: using experimental AVX2 update kernels "
+                   "(JBS=${RECLU_AVX_JBS})")
 endif()
 
 # --- Experimental ISPC kernels -----------------------------------------------

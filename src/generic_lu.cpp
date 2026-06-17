@@ -3,6 +3,12 @@
 #include <cmath>
 #include <limits>
 
+#ifdef RECLU_USE_AVX
+/* Experimental AVX2 trailing-update kernel
+ * (experiments/avx/update_kernels.cpp). */
+extern "C" void update_avx(int m, int n, double *A, int lda, int k);
+#endif
+
 #ifdef RECLU_USE_ISPC
 /* Experimental ISPC trailing-update kernel (experiments/ispc/update_ispc.ispc).
  * `export` functions compile with C linkage, so the prototype is declared here
@@ -94,7 +100,11 @@ inline void scale_column(const MatrixView A, int k, double Akk) {
  * stride-1 loop. Columns j > k never alias column k, so __restrict is safe. */
 inline void update_trailing(const MatrixView A, int k) {
 
-#ifdef RECLU_USE_ISPC
+#ifdef RECLU_USE_AVX
+    /* Experimental path: delegate the rank-1 update to the AVX2 kernel, which
+     * performs the identical A(i,j) -= A(i,k)*A(k,j) over the trailing block. */
+    update_avx(A.rows, A.cols, A.data, A.lda, k);
+#elif defined(RECLU_USE_ISPC)
     /* Experimental path: delegate the rank-1 update to the ISPC kernel, which
      * performs the identical A(i,j) -= A(i,k)*A(k,j) over the trailing block. */
     update_ispc(A.rows, A.cols, A.data, A.lda, k);
