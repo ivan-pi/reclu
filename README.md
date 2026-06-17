@@ -2,24 +2,23 @@
 
 [![CI](https://github.com/ivan-pi/reclu/actions/workflows/ci.yml/badge.svg)](https://github.com/ivan-pi/reclu/actions/workflows/ci.yml)
 
-A compact, cache-friendly **LU factorization with partial pivoting**, provided
-in both C++ and Fortran. The project is a port and study of the approach used in
+A compact **LU factorization with partial pivoting**, provided as a Fortran
+library with a matching C/C++ implementation. The project is a port and study
+of the approach used in
 [RecursiveFactorization.jl](https://github.com/JuliaLinearAlgebra/RecursiveFactorization.jl),
-which in turn builds on the recursive, locality-of-reference algorithm described
-by Toledo (1997).
+which in turn builds on the recursive algorithm described by Toledo (1997).
 
-The routines mirror the LAPACK `DGETF2`/`DGETRF` reference algorithm — same
-pivoting, same outputs, Fortran (1-based) `ipiv` indexing — so they can serve as
-drop-in replacements while remaining easy to read and experiment with.
+The public interface follows LAPACK's `DGETF2`/`DGETRF` — same arguments,
+pivoting, and outputs, with Fortran (1-based) `ipiv` indexing — so the routines
+can serve as drop-in replacements. The core kernel resembles the reference
+`DGETF2`, while the surrounding algorithm is being developed further.
 
 ## Features
 
-- **C++ library** (`reclu`) with a stable C ABI (`reclu_lu`).
-- **Fortran library** (`reclu::fortran`) exposing the same algorithm, plus an
+- **Fortran library** (`reclu::fortran`) — the primary interface — including an
   optional drop-in `DGETRF`/`DGETF2` replacement that can be slotted ahead of
   LAPACK on the link line.
-- **Experimental SIMD kernels** for the trailing-submatrix update written in
-  [Intel ISPC](https://ispc.github.io/) (see [`experiments/ispc`](experiments/ispc)).
+- **C++ library** (`reclu`) with a stable C ABI (`reclu_lu`).
 - Vectorization-friendly kernels (`#pragma omp simd`, `do concurrent`) with no
   required external dependencies.
 - A small test suite run on Linux and macOS via CTest.
@@ -50,6 +49,21 @@ Fortran compiler is found.
 See [`experiments/ispc/README.md`](experiments/ispc/README.md) for the ISPC
 target and column-blocking knobs.
 
+## Usage (Fortran)
+
+```fortran
+use reclu, only: reclu_lu
+
+integer :: m = 4, n = 4, lda = 4, info
+integer :: ipiv(4)
+real(real64) :: A(4,4)   ! column-major, dimension (lda, n)
+
+! ... fill A ...
+
+call reclu_lu(m, n, A, lda, ipiv, info)
+! A now holds L (below the diagonal) and U; ipiv holds the row swaps.
+```
+
 ## Usage (C / C++)
 
 ```c
@@ -74,11 +88,11 @@ full contract.
 
 | Path                | Contents                                             |
 | ------------------- | ---------------------------------------------------- |
-| `include/reclu.h`   | Public C header.                                     |
-| `src/generic_lu.cpp`| C++ implementation.                                  |
 | `src/reclu.F90`     | Fortran implementation.                              |
 | `src/reclu_dgetrf.F90` | Optional drop-in `DGETRF`/`DGETF2` replacement.   |
-| `test/`             | C++ and Fortran tests.                               |
+| `src/generic_lu.cpp`| C++ implementation.                                  |
+| `include/reclu.h`   | Public C header.                                     |
+| `test/`             | Fortran and C++ tests.                               |
 | `experiments/`      | Experimental kernels (ISPC).                         |
 
 ## References
