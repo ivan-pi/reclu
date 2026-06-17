@@ -43,7 +43,7 @@ Fortran compiler is found.
 | -------------------------- | :-----: | --------------------------------------------------------------------------- |
 | `RECLU_BUILD_TESTS`        | `ON`    | Build the test suite.                                                       |
 | `RECLU_BUILD_FORTRAN`      | `ON`    | Build the Fortran module/library (skipped if no Fortran compiler is found). |
-| `RECLU_FAKE_DGETF2`        | `OFF`   | Export the Fortran drop-in under the name `dgetf2` (otherwise `my_dgetrf`). |
+| `RECLU_EXPORT_DGETF2`      | `OFF`   | Export the Fortran drop-in under the LAPACK name `dgetf2` (otherwise `reclu_dgetrf`). |
 | `RECLU_USE_DO_CONCURRENT`  | `OFF`   | Use `do concurrent` for the trailing-submatrix update (vectorization hint). |
 | `RECLU_USE_ISPC`           | `OFF`   | Replace the C++ update kernel with the experimental ISPC kernel.            |
 

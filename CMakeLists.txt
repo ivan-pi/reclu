@@ -11,7 +11,7 @@ option(RECLU_BUILD_FORTRAN "Build the Fortran reclu module/library" ON)
 
 # Switches forwarded to the Fortran preprocessor (see src/reclu_dgetrf.F90 and
 # src/reclu.F90).
-option(RECLU_FAKE_DGETF2 "Export the Fortran drop-in under the name dgetf2" OFF)
+option(RECLU_EXPORT_DGETF2 "Export the Fortran drop-in under the LAPACK name dgetf2 (otherwise reclu_dgetrf)" OFF)
 # `do concurrent` here only asserts loop independence to aid vectorization;
 # it does NOT request multi-threading or GPU offload.
 option(RECLU_USE_DO_CONCURRENT "Use do concurrent for the trailing-submatrix update" ON)
@@ -94,8 +94,8 @@ if(RECLU_BUILD_FORTRAN)
         set_target_properties(reclu_fortran PROPERTIES Fortran_MODULE_DIRECTORY ${reclu_mod_dir})
         target_include_directories(reclu_fortran PUBLIC $<BUILD_INTERFACE:${reclu_mod_dir}>)
 
-        if(RECLU_FAKE_DGETF2)
-            target_compile_definitions(reclu_fortran PRIVATE FAKE_DGETF2=1)
+        if(RECLU_EXPORT_DGETF2)
+            target_compile_definitions(reclu_fortran PRIVATE EXPORT_DGETF2=1)
         endif()
         if(RECLU_USE_DO_CONCURRENT)
             target_compile_definitions(reclu_fortran PRIVATE USE_DO_CONCURRENT=1)
