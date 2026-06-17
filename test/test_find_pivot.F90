@@ -3,14 +3,14 @@ program test_find_pivot
     !! the 1-based index of the largest-magnitude entry (ties to the first),
     !! and 0 for an empty array. Adapted from a standalone driver.
     use iso_fortran_env, only: dp => real64
-    use find_pivot, only: find_pivot_proc, find_pivot_maxloc, &
+    use reclu_pivot_kernels, only: find_pivot_proc, find_pivot_maxloc, &
         find_pivot_runmax, find_pivot_reclu, find_pivot_cmp, &
         find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
 #ifdef RECLU_BENCH_HAS_BLAS
-    use find_pivot, only: find_pivot_idamax
+    use reclu_pivot_kernels, only: find_pivot_idamax
 #endif
 #ifdef RECLU_BENCH_HAS_AVX2
-    use find_pivot, only: find_pivot_avx2
+    use reclu_pivot_kernels, only: find_pivot_avx2
 #endif
     implicit none
 

@@ -9,14 +9,14 @@ program bench_idamax
     !!   - flang-new v19.1 materializes abs(a) into a heap temporary, so the
     !!     explicit scalar loop is much faster there.
     use iso_fortran_env, only: dp => real64, int64
-    use find_pivot, only: find_pivot_proc, find_pivot_maxloc, &
+    use reclu_pivot_kernels, only: find_pivot_proc, find_pivot_maxloc, &
         find_pivot_runmax, find_pivot_reclu, find_pivot_cmp, &
         find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
 #ifdef RECLU_BENCH_HAS_BLAS
-    use find_pivot, only: find_pivot_idamax
+    use reclu_pivot_kernels, only: find_pivot_idamax
 #endif
 #ifdef RECLU_BENCH_HAS_AVX2
-    use find_pivot, only: find_pivot_avx2
+    use reclu_pivot_kernels, only: find_pivot_avx2
 #endif
     implicit none
 

@@ -25,7 +25,7 @@ set(RECLU_ISPC_JBS "4" CACHE STRING
     "Column block width (JBS) for the blocked ISPC update kernel")
 
 # --- Library -----------------------------------------------------------------
-add_library(reclu src/generic_lu.cpp)
+add_library(reclu src/generic_lu.cpp src/dger_neon.cpp)
 add_library(reclu::reclu ALIAS reclu)
 
 target_include_directories(reclu PUBLIC
@@ -85,7 +85,11 @@ if(RECLU_BUILD_FORTRAN)
     if(CMAKE_Fortran_COMPILER)
         enable_language(Fortran)
 
-        add_library(reclu_fortran src/reclu.F90 src/reclu_dgetrf.F90)
+        add_library(reclu_fortran
+            src/reclu.F90
+            src/reclu_dgetrf.F90
+            src/reclu_pivot_kernels.F90
+            src/reclu_rank1_update_kernels.F90)
         add_library(reclu::fortran ALIAS reclu_fortran)
         target_link_libraries(reclu_fortran PUBLIC reclu)
 
@@ -93,7 +97,9 @@ if(RECLU_BUILD_FORTRAN)
         # downstream targets can `use reclu`.
         set(reclu_mod_dir ${CMAKE_CURRENT_BINARY_DIR}/fortran_mod)
         set_target_properties(reclu_fortran PROPERTIES Fortran_MODULE_DIRECTORY ${reclu_mod_dir})
-        target_include_directories(reclu_fortran PUBLIC $<BUILD_INTERFACE:${reclu_mod_dir}>)
+        target_include_directories(reclu_fortran
+            PUBLIC  $<BUILD_INTERFACE:${reclu_mod_dir}>
+            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
         if(RECLU_EXPORT_DGETF2)
             target_compile_definitions(reclu_fortran PRIVATE RECLU_EXPORT_DGETF2=1)
@@ -130,7 +136,7 @@ if(RECLU_BUILD_TESTS)
         # present, additionally exercises the reference idamax variant.
         add_executable(test_find_pivot
             test/test_find_pivot.F90
-            benchmarks/find_pivot.F90)
+            src/reclu_pivot_kernels.F90)
 
         if(CMAKE_CXX_COMPILER_ID)
             target_sources(test_find_pivot PRIVATE benchmarks/find_pivot_avx2.cpp)
@@ -142,9 +148,9 @@ if(RECLU_BUILD_TESTS)
             endif()
         endif()
 
-        # find_pivot.F90 includes benchmarks/find_pivot_chunk.inc.
+        # reclu_pivot_kernels.F90 includes src/find_pivot_chunk.inc.
         target_include_directories(test_find_pivot PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks)
+            ${CMAKE_CURRENT_SOURCE_DIR}/src)
         find_package(BLAS QUIET)
         if(BLAS_FOUND)
             target_link_libraries(test_find_pivot PRIVATE BLAS::BLAS)
