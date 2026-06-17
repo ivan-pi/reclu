@@ -7,12 +7,12 @@
 ! source changes in the host application.
 !
 ! Preprocessor switches (define at build time):
-!   FAKE_DGETF2   export the routine under the name `dgetf2`
-!                 (otherwise it is exported as `my_dgetrf`)
-#if FAKE_DGETF2
+!   RECLU_EXPORT_DGETF2   export the routine under the LAPACK name `dgetf2`
+!                         (otherwise exported as `reclu_dgetrf`)
+#if RECLU_EXPORT_DGETF2
 subroutine dgetf2(m, n, a, lda, ipiv, info)
 #else
-subroutine my_dgetrf(m, n, a, lda, ipiv, info)
+subroutine reclu_dgetrf(m, n, a, lda, ipiv, info)
 #endif
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
@@ -24,14 +24,9 @@ subroutine my_dgetrf(m, n, a, lda, ipiv, info)
     integer, intent(out) :: ipiv(*)
     integer, intent(out) :: info
 
-    integer :: minmn, i
+    integer :: minmn
 
-    info = 0
     minmn = min(m,n)
-
-    do i = 1, minmn
-        ipiv(i) = i
-    end do
 
     call reclu_lu(m, n, a, lda, ipiv(1:minmn), info)
 
