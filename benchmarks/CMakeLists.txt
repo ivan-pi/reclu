@@ -31,6 +31,8 @@ endif()
 # live in the reusable find_pivot module; idamax_bench times them and
 # test/test_find_pivot (in the main test suite) pins their correctness.
 add_executable(idamax_bench idamax_bench.F90 find_pivot.F90)
+# find_pivot.F90 pulls in find_pivot_chunk.inc from this directory.
+target_include_directories(idamax_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 if(BLAS_FOUND)
     target_link_libraries(idamax_bench PRIVATE BLAS::BLAS)

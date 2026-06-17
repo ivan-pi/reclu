@@ -13,7 +13,8 @@ module find_pivot
 
     public :: find_pivot_proc
     public :: find_pivot_maxloc, find_pivot_runmax, find_pivot_reclu, &
-        find_pivot_cmp, find_pivot_chunk3
+        find_pivot_cmp
+    public :: find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
 #ifdef RECLU_BENCH_HAS_BLAS
     public :: find_pivot_idamax
 #endif
@@ -107,84 +108,26 @@ contains
         end do
     end function
 
-    ! Chunked, SIMD-friendly search (runs well with gfortran). The array is
-    ! scanned in fixed 32-element blocks: amax_32 reduces each block to its
-    ! largest magnitude with a vectorizable max-reduction, and only the winning
-    ! block is rescanned by find_32 to recover the index; a scalar tail mops up
-    ! the < 32-element remainder. Not pure -- keeps a defensive error stop.
-    integer function find_pivot_chunk3(a, n) result(ip)
-        integer,  intent(in) :: n
-        real(dp), intent(in) :: a(n)
-        integer  :: i, k, rem, offset
-        real(dp) :: aa, best, val
+    ! Chunked, SIMD-friendly search (runs well with gfortran): a vectorizable
+    ! max-reduction over fixed clen-element blocks (chunk_amax), rescanning only
+    ! the winning block for the index (chunk_find), with a scalar tail. The block
+    ! length is the only difference between chunk8/chunk16/chunk32 -- the body is
+    ! shared via find_pivot_chunk.inc so each is specialized on a compile-time-
+    ! constant clen. Impure (defensive error stop), which the non-pure
+    ! find_pivot_proc interface allows.
+    integer function find_pivot_chunk8(a, n) result(ip)
+        integer, parameter :: clen = 8
+#include "find_pivot_chunk.inc"
+    end function
 
-        ip = 0
-        if (n < 1) return
+    integer function find_pivot_chunk16(a, n) result(ip)
+        integer, parameter :: clen = 16
+#include "find_pivot_chunk.inc"
+    end function
 
-        rem  = n - 1
-        best = abs(a(1))
-        ip   = 1
-
-        if (n >= 32) then
-            do i = 1, n - 31, 32
-                val = amax_32(a(i:i+31))
-                if (val > best) then
-                    best = val
-                    ip   = i
-                end if
-            end do
-            rem = n - i + 1
-
-            offset = find_32(a(ip:ip+31), best)
-            if (offset > 0) then
-                ip = offset + (ip - 1)
-            else
-                error stop "find_pivot_chunk3: winning value not found in block"
-            end if
-        end if
-
-        ! Tail loop over the remaining < 32 elements.
-        !GCC$ unroll 0
-        do k = n - rem, n
-            aa = abs(a(k))
-            if (aa > best) then
-                ip   = k
-                best = aa
-            end if
-        end do
-
-    contains
-
-        ! Largest magnitude in a 32-element block, as a max-reduction the
-        ! compiler can vectorize.
-        function amax_32(a) result(best)
-            real(dp), intent(in) :: a(32)
-            real(dp) :: best
-            integer  :: i
-            best = 0.0_dp
-            !$omp simd reduction(max: best)
-            do i = 1, 32
-                best = max(abs(a(i)), best)
-            end do
-        end function
-
-        ! Index (1..32) of the first block entry whose magnitude equals val, or
-        ! 0 if none. val comes from amax_32 over this same block, so the equality
-        ! is exact.
-        function find_32(a, val) result(idx)
-            real(dp), intent(in) :: a(32)
-            real(dp), intent(in) :: val
-            integer :: i, idx
-            !GCC$ unroll 0
-            do i = 1, 32
-                if (abs(a(i)) == val) then
-                    idx = i
-                    return
-                end if
-            end do
-            idx = 0
-        end function
-
+    integer function find_pivot_chunk32(a, n) result(ip)
+        integer, parameter :: clen = 32
+#include "find_pivot_chunk.inc"
     end function
 
 #ifdef RECLU_BENCH_HAS_BLAS

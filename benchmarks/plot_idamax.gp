@@ -43,7 +43,7 @@ if (!exists("outfile")) {
 
 # Strategies in plotting order. Edit this list (and ycol/ylabel below) to reuse
 # the script for another driver, e.g. rank1_update's GFLOP/s table.
-strategies = "idamax maxloc loop_runmax reclu loop_cmp chunk3"
+strategies = "idamax maxloc loop_runmax reclu loop_cmp chunk8 chunk16 chunk32"
 ycol   = 3
 ylabel = "throughput (Gelem/s)"
 

@@ -130,6 +130,9 @@ if(RECLU_BUILD_TESTS)
         add_executable(test_find_pivot
             test/test_find_pivot.F90
             benchmarks/find_pivot.F90)
+        # find_pivot.F90 includes benchmarks/find_pivot_chunk.inc.
+        target_include_directories(test_find_pivot PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks)
         find_package(BLAS QUIET)
         if(BLAS_FOUND)
             target_link_libraries(test_find_pivot PRIVATE BLAS::BLAS)
