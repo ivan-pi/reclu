@@ -53,7 +53,7 @@ target and column-blocking knobs.
 ## Usage (Fortran)
 
 ```fortran
-use reclu, only: reclu_lu
+use reclu, only: reclu_lu, reclu_lu_flops
 
 integer :: m = 4, n = 4, lda = 4, info
 integer :: ipiv(4)
@@ -63,6 +63,9 @@ real(real64) :: A(4,4)   ! column-major, dimension (lda, n)
 
 call reclu_lu(m, n, A, lda, ipiv, info)
 ! A now holds L (below the diagonal) and U; ipiv holds the row swaps.
+
+print *, reclu_lu_flops(m, n)
+! Estimated flop count for this unblocked LU factorization.
 ```
 
 ## Usage (C / C++)
