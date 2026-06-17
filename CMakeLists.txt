@@ -123,5 +123,18 @@ if(RECLU_BUILD_TESTS)
         add_executable(test_reclu_fortran test/test_reclu_fortran.f90)
         target_link_libraries(test_reclu_fortran PRIVATE reclu_fortran)
         add_test(NAME reclu_fortran COMMAND test_reclu_fortran)
+
+        # LAPACK-dependent tests: factorization comparison and solve verification.
+        find_package(LAPACK QUIET)
+        if(LAPACK_FOUND)
+            add_executable(test_reclu_fortran_lapack
+                test/test_reclu_fortran_lapack.f90)
+            target_link_libraries(test_reclu_fortran_lapack PRIVATE
+                reclu_fortran ${LAPACK_LIBRARIES})
+            add_test(NAME reclu_fortran_lapack COMMAND test_reclu_fortran_lapack)
+        else()
+            message(STATUS
+                "LAPACK not found; skipping test_reclu_fortran_lapack")
+        endif()
     endif()
 endif()
