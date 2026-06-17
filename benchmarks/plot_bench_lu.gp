@@ -34,7 +34,7 @@ if (!exists("outfile")) {
 # Kernels in plotting order. Override on the command line to match your data,
 # e.g. gnuplot -e "strategies='reclu dgetrf'" -c plot_bench_lu.gp lu.dat
 if (!exists("strategies")) {
-    strategies = "reclu reclu_cxx dgetrf LinearAlgebra RecursiveFactorization"
+    strategies = "reclu reclu_cxx dgetrf LinearAlgebra RF_generic_lufact RecursiveFactorization"
 }
 ycol   = 4
 ylabel = "throughput (GFLOP/s)"
