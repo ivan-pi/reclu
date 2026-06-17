@@ -91,7 +91,6 @@ contains
         real(dp) :: err
 
         work = Aorig
-        info = 0      ! caller initializes info; kernel sets it only on a zero pivot
         ipiv = 0
         call reclu_lu(m, n, work, lda, ipiv, info)
         err = recon_err(m, n, lda, Aorig, work, ipiv)

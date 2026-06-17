@@ -122,7 +122,7 @@ contains
         call random_number(b)
         b_ref = b
 
-        info = 0; ipiv = [(i, i=1,n)]
+        ipiv = [(i, i=1,n)]
         call reclu_lu(n, n, A, n, ipiv, info)
         if (info /= 0) then
             write(*,'(4X,A,I0)') 'reclu_lu failed, info=', info
@@ -171,7 +171,7 @@ contains
         call random_number(b)
         b_ref = b
 
-        info = 0; ipiv = [(i, i=1,n)]
+        ipiv = [(i, i=1,n)]
         call reclu_lu(n, n, A, n, ipiv, info)
         if (info /= 0) then
             write(*,'(4X,A,I0)') 'reclu_lu failed, info=', info
@@ -224,7 +224,7 @@ contains
         call random_nonsingular(A0)
         Afac = A0
 
-        info = 0; ipiv = [(i, i=1,n)]
+        ipiv = [(i, i=1,n)]
         call reclu_lu(n, n, Afac, n, ipiv, info)
         if (info /= 0) then
             write(*,'(4X,A,I0)') 'reclu_lu failed, info=', info
@@ -282,7 +282,7 @@ contains
         call dgemm('N', 'N', n, nrhs, n, 1.0_dp, A0, n, X, n, 0.0_dp, B, n)
 
         Afac = A0
-        info = 0; ipiv = [(i, i=1,n)]
+        ipiv = [(i, i=1,n)]
         call reclu_lu(n, n, Afac, n, ipiv, info)
         if (info /= 0) then
             write(*,'(4X,A,I0)') 'reclu_lu failed, info=', info

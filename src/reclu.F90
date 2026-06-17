@@ -21,12 +21,13 @@ contains
         integer, intent(in) :: m, n, lda
         real(dp), intent(inout) :: A(lda,n)
         integer, intent(inout) :: ipiv(*)
-        integer, intent(inout) :: info
+        integer, intent(out)   :: info
 
         integer :: minmn, k, kp
         real(dp) :: akkinv
 
-        minmn = min(m,n)
+        info   = 0
+        minmn  = min(m,n)
 
         outer: do k = 1, minmn
 
@@ -40,7 +41,7 @@ contains
                 end if
                 akkinv = 1.0_dp/A(k,k)
                 call scale_column(m, n, A, lda, akkinv, k)
-            else if (info == 0) then
+            else
                 info = k
             end if
 
