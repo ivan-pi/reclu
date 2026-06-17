@@ -13,7 +13,7 @@ module reclu
     implicit none
     private
 
-    public :: reclu_lu
+    public :: reclu_lu, reclu_lu_flops
 
 contains
 
@@ -113,5 +113,37 @@ contains
         end subroutine
 
     end subroutine reclu_lu
+
+    ! Estimated flop count for the unblocked LU factorisation implemented here.
+    !
+    ! The model matches the code above: one reciprocal per panel step, one
+    ! multiply for each entry in the scaled column below the pivot, and one
+    ! multiply plus one subtraction for each trailing-matrix update entry.
+    pure function reclu_lu_flops(m, n) result(flops)
+        integer, intent(in) :: m
+        integer, intent(in), optional :: n
+        real(dp) :: flops
+        integer :: cols, minmn, k
+        integer :: rows_below, cols_right
+
+        cols = m
+        if (present(n)) cols = n
+
+        if (m <= 0 .or. cols <= 0) then
+            flops = 0.0_dp
+            return
+        end if
+
+        minmn = min(m, cols)
+        flops = 0.0_dp
+
+        do k = 1, minmn
+            rows_below = max(m - k, 0)
+            cols_right = max(cols - k, 0)
+            flops = flops + 1.0_dp &
+                + real(rows_below, dp) &
+                + 2.0_dp * real(rows_below, dp) * real(cols_right, dp)
+        end do
+    end function reclu_lu_flops
 
 end module reclu
