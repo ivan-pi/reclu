@@ -8,8 +8,17 @@ program rank1_update
     real(dp) :: alpha
     integer  :: n, k, i
 
+    interface
+        subroutine dger(m, n, alpha, x, incx, y, incy, a, lda)
+            import :: dp
+            integer,  intent(in)    :: m, n, incx, incy, lda
+            real(dp), intent(in)    :: alpha, x(*), y(*)
+            real(dp), intent(inout) :: a(lda,*)
+        end subroutine
+    end interface
+
     abstract interface
-        subroutine sger_t(alpha, a, x, y)
+        subroutine dger_t(alpha, a, x, y)
             import :: dp
             real(dp), intent(in)    :: alpha, x(:), y(:)
             real(dp), intent(inout) :: a(:,:)
@@ -22,17 +31,18 @@ program rank1_update
     allocate(A(3,4), x(3), y(4))
     x = [1, 2, 3]; y = [1, 2, 3, 4]
     print '(A)', "Correctness check (3x4):"
-    A = 0; call sger_dc(alpha,A,x,y);      print '(4(F8.3))', (A(i,:), i=1,3)
-    A = 0; call sger_arr(alpha,A,x,y);     print '(4(F8.3))', (A(i,:), i=1,3)
-    A = 0; call sger_mm(alpha,A,x,y);      print '(4(F8.3))', (A(i,:), i=1,3)
-    A = 0; call sger_reshape(alpha,A,x,y); print '(4(F8.3))', (A(i,:), i=1,3)
+    A = 0; call dger_blas(alpha,A,x,y);    print '(4(F8.3))', (A(i,:), i=1,3)
+    A = 0; call dger_dc(alpha,A,x,y);      print '(4(F8.3))', (A(i,:), i=1,3)
+    A = 0; call dger_arr(alpha,A,x,y);     print '(4(F8.3))', (A(i,:), i=1,3)
+    A = 0; call dger_mm(alpha,A,x,y);      print '(4(F8.3))', (A(i,:), i=1,3)
+    A = 0; call dger_reshape(alpha,A,x,y); print '(4(F8.3))', (A(i,:), i=1,3)
     deallocate(A, x, y)
     print '()'
 
     ! --- Benchmark sweep ---
-    print '(A6, 4(A14))', "n", "sger_dc", "sger_arr", "sger_mm", "sger_reshape"
-    print '(A6, 4(A14))', " ", "(GFLOP/s)", "(GFLOP/s)", "(GFLOP/s)", "(GFLOP/s)"
-    print '(A)', repeat("-", 62)
+    print '(A6, 5(A14))', "n", "dger_blas", "dger_dc", "dger_arr", "dger_mm", "dger_reshape"
+    print '(A6, 5(A14))', " ", "(GFLOP/s)", "(GFLOP/s)", "(GFLOP/s)", "(GFLOP/s)", "(GFLOP/s)"
+    print '(A)', repeat("-", 76)
 
     do k = 1, size(sizes)
         n = sizes(k)
@@ -43,10 +53,11 @@ program rank1_update
         end do
 
         write(*, '(I6)', advance='no') n
-        call bench(sger_dc,      alpha, A, x, y)
-        call bench(sger_arr,     alpha, A, x, y)
-        call bench(sger_mm,      alpha, A, x, y)
-        call bench(sger_reshape, alpha, A, x, y)
+        call bench(dger_blas,    alpha, A, x, y)
+        call bench(dger_dc,      alpha, A, x, y)
+        call bench(dger_arr,     alpha, A, x, y)
+        call bench(dger_mm,      alpha, A, x, y)
+        call bench(dger_reshape, alpha, A, x, y)
         write(*, '()')
 
         deallocate(A, x, y)
@@ -57,7 +68,7 @@ contains
     ! Double the number of reps until 500 ms of wall time is accumulated,
     ! then report average GFLOP/s (2 flops per element: one multiply, one add).
     subroutine bench(routine, alpha, a, x, y)
-        procedure(sger_t) :: routine
+        procedure(dger_t) :: routine
         real(dp), intent(in)    :: alpha, x(:), y(:)
         real(dp), intent(inout) :: a(:,:)
 
@@ -82,8 +93,15 @@ contains
         write(*, '(F14.3)', advance='no') gflops
     end subroutine
 
+    ! BLAS DGER wrapper: adapts assumed-shape interface to BLAS calling convention
+    subroutine dger_blas(alpha, a, x, y)
+        real(dp), intent(in)    :: alpha, x(:), y(:)
+        real(dp), intent(inout) :: a(:,:)
+        call dger(size(a,1), size(a,2), alpha, x, 1, y, 1, a, size(a,1))
+    end subroutine
+
     ! do concurrent loops
-    subroutine sger_dc(alpha, a, x, y)
+    subroutine dger_dc(alpha, a, x, y)
         real(dp), intent(in)    :: alpha, x(:), y(:)
         real(dp), intent(inout) :: a(:,:)
         integer :: i, j
@@ -93,7 +111,7 @@ contains
     end subroutine
 
     ! array syntax with spread
-    subroutine sger_arr(alpha, a, x, y)
+    subroutine dger_arr(alpha, a, x, y)
         real(dp), intent(in)    :: alpha, x(:), y(:)
         real(dp), intent(inout) :: a(:,:)
         a = a + alpha * spread(x, 2, size(a,2)) &
@@ -101,7 +119,7 @@ contains
     end subroutine
 
     ! matmul via pointer reshape (avoids temporary allocation)
-    subroutine sger_mm(alpha, a, x, y)
+    subroutine dger_mm(alpha, a, x, y)
         real(dp), intent(in)           :: alpha
         real(dp), intent(in),   target :: x(:), y(:)
         real(dp), intent(inout)        :: a(:,:)
@@ -112,7 +130,7 @@ contains
     end subroutine
 
     ! matmul with reshape + transpose
-    subroutine sger_reshape(alpha, a, x, y)
+    subroutine dger_reshape(alpha, a, x, y)
         real(dp), intent(in)    :: alpha, x(:), y(:)
         real(dp), intent(inout) :: a(:,:)
         associate(x2 => reshape(x, [size(x), 1]), &

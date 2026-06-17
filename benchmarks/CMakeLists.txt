@@ -7,4 +7,7 @@ endif()
 
 enable_language(Fortran)
 
+find_package(BLAS REQUIRED)
+
 add_executable(rank1_update rank1_update.f90)
+target_link_libraries(rank1_update PRIVATE BLAS::BLAS)
