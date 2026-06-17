@@ -6,9 +6,25 @@
 // `update_ispc` below (see experiments/ispc/README.md). The numerical result
 // is identical to the scalar C++ kernel; only the trailing rank-1 update is
 // vectorized through ISPC's foreach/gang model.
+//
+// Note what ISPC handles for us, compared to a hand-written AVX2 intrinsics
+// kernel: `foreach` performs the lane splitting (4 doubles/AVX2, 8/AVX-512,
+// ...) AND masks the ragged tail automatically, and the kernel re-targets to
+// other ISAs from the same source. So the explicit vector loads/stores, the
+// scalar/masked remainder handling, and any `vec_rem`-style switch have no
+// counterpart here. The one optimization worth porting is the column blocking
+// below.
 
-// y := y - a * x   over the trailing columns, where each column is a unit
-// stride-1 span of length `len`.
+// Column block width: number of trailing columns updated per pass. Holding the
+// pivot-column value x[i] in a register and reusing it across JBS columns gives
+// JBS independent fnmadd chains in flight (latency hiding) and amortizes the
+// x[i] load and loop overhead. Overridable at compile time (-DRECLU_ISPC_JBS=).
+#ifndef RECLU_ISPC_JBS
+#define RECLU_ISPC_JBS 4
+#endif
+
+// y := y - a * x   over the trailing columns, blocked JBS columns at a time.
+// Each column is a unit stride-1 span of length `len`.
 //
 //   k    last completed pivot index (columns k+1..nn-1 are updated)
 //   nn   number of columns of the host matrix
@@ -17,7 +33,7 @@
 //   y    trailing block base A(k+1, 0), column stride ldy
 //   ldy  leading dimension (column stride) of y and a
 //   len  number of rows updated (= m - k - 1)
-inline void daxpy_ispc(
+inline void daxpy_blocked_ispc(
         uniform int k,
         uniform int nn,
         const uniform double a[],
@@ -32,18 +48,37 @@ inline void daxpy_ispc(
     assume(len > 0);
     assume(ldy >= len);
 
-#if 1
-    for (uniform int j = k+1; j < nn; j++) {
-        uniform double atmp = a[j*ldy];
+    uniform int j = k + 1;
+
+    // Main blocked sweep: RECLU_ISPC_JBS columns per pass.
+    for (; j + RECLU_ISPC_JBS <= nn; j += RECLU_ISPC_JBS) {
+
+        // Broadcast the row-k multipliers a[(j+jj)*ldy] once per block; the
+        // fixed JBS lets these stay in registers after the loop is unrolled.
+        uniform double av[RECLU_ISPC_JBS];
+        #pragma unroll
+        for (uniform int jj = 0; jj < RECLU_ISPC_JBS; jj++) {
+            av[jj] = a[(j + jj) * ldy];
+        }
+
+        // foreach vectorizes over rows and masks the tail; the inner unrolled
+        // loop reuses xv across the JBS columns -> JBS fnmadds per loaded xv.
         foreach (i = 0 ... len) {
-            y[idy(i,j)] -= atmp * x[i];
+            double xv = x[i];
+            #pragma unroll
+            for (uniform int jj = 0; jj < RECLU_ISPC_JBS; jj++) {
+                y[idy(i, j + jj)] -= av[jj] * xv;
+            }
         }
     }
-#else
-    foreach (j = k+1 ... nn, i = 0 ... len) {
-        y[idy(i,j)] -= a[j*ldy] * x[i];
+
+    // Remainder: fewer than JBS columns left -> plain rank-1 daxpy each.
+    for (; j < nn; j++) {
+        uniform double atmp = a[j * ldy];
+        foreach (i = 0 ... len) {
+            y[idy(i, j)] -= atmp * x[i];
+        }
     }
-#endif
 
 #undef idy
 }
@@ -75,7 +110,7 @@ export void update_ispc(
 
     uniform int len = m - k - 1;
 
-    daxpy_ispc(k, n, c, &b[k+1], &A[ida(k+1,0)], lda, len);
+    daxpy_blocked_ispc(k, n, c, &b[k+1], &A[ida(k+1,0)], lda, len);
 
 #undef ida
 }

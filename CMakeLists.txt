@@ -12,6 +12,8 @@ option(RECLU_BUILD_TESTS "Build the reclu test suite" ON)
 option(RECLU_USE_ISPC "Use the experimental ISPC update kernels" OFF)
 set(RECLU_ISPC_TARGET "avx2-i64x4" CACHE STRING
     "ISPC --target ISA used when RECLU_USE_ISPC is ON")
+set(RECLU_ISPC_JBS "4" CACHE STRING
+    "Column block width (JBS) for the blocked ISPC update kernel")
 
 # --- Library -----------------------------------------------------------------
 add_library(reclu src/generic_lu.cpp)
@@ -51,14 +53,17 @@ if(RECLU_USE_ISPC)
     target_compile_definitions(reclu PRIVATE RECLU_USE_ISPC)
 
     # Mirror the original `ispc -O3 --target=avx2-i64x4` recipe: the instruction
-    # set maps to ISPC's --target; -O3 is applied to ISPC sources only.
+    # set maps to ISPC's --target; -O3 and the JBS column-block define are
+    # applied to ISPC sources only.
     set_target_properties(reclu PROPERTIES
         ISPC_INSTRUCTION_SETS "${RECLU_ISPC_TARGET}")
     target_compile_options(reclu PRIVATE
-        $<$<COMPILE_LANGUAGE:ISPC>:-O3>)
+        $<$<COMPILE_LANGUAGE:ISPC>:-O3>
+        $<$<COMPILE_LANGUAGE:ISPC>:-DRECLU_ISPC_JBS=${RECLU_ISPC_JBS}>)
 
     message(STATUS "reclu: using experimental ISPC update kernels "
-                   "(${CMAKE_ISPC_COMPILER}, --target=${RECLU_ISPC_TARGET})")
+                   "(${CMAKE_ISPC_COMPILER}, --target=${RECLU_ISPC_TARGET}, "
+                   "JBS=${RECLU_ISPC_JBS})")
 endif()
 
 # --- Tests -------------------------------------------------------------------
