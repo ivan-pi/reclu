@@ -27,8 +27,10 @@ else()
     message(STATUS "rank1_update: no C++ compiler, skipping C/NEON kernel")
 endif()
 
-# Pivot search: maxloc(abs(a)), i.e. the BLAS IDAMAX operation.
-add_executable(idamax_bench idamax_bench.F90)
+# Pivot search: maxloc(abs(a)), i.e. the BLAS IDAMAX operation. The kernels
+# live in the reusable find_pivot module; idamax_bench times them and
+# test/test_find_pivot (in the main test suite) pins their correctness.
+add_executable(idamax_bench idamax_bench.F90 find_pivot.F90)
 
 if(BLAS_FOUND)
     target_link_libraries(idamax_bench PRIVATE BLAS::BLAS)

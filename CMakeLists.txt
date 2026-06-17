@@ -123,5 +123,18 @@ if(RECLU_BUILD_TESTS)
         add_executable(test_reclu_fortran test/test_reclu_fortran.f90)
         target_link_libraries(test_reclu_fortran PRIVATE reclu_fortran)
         add_test(NAME reclu_fortran COMMAND test_reclu_fortran)
+
+        # Pivot-search kernels (benchmarks/find_pivot.F90). Compiled directly so
+        # the test does not depend on the optional benchmark build. A BLAS, if
+        # present, additionally exercises the reference idamax variant.
+        add_executable(test_find_pivot
+            test/test_find_pivot.F90
+            benchmarks/find_pivot.F90)
+        find_package(BLAS QUIET)
+        if(BLAS_FOUND)
+            target_link_libraries(test_find_pivot PRIVATE BLAS::BLAS)
+            target_compile_definitions(test_find_pivot PRIVATE RECLU_BENCH_HAS_BLAS=1)
+        endif()
+        add_test(NAME find_pivot COMMAND test_find_pivot)
     endif()
 endif()
