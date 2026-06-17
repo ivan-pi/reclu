@@ -31,18 +31,21 @@ if (!exists("outfile")) {
     outfile = (dot > 0 ? datafile[1:dot-1] : datafile) . '.png'
 }
 
-# Kernels in plotting order. Edit this list to add/remove kernels.
-strategies = "reclu dgetrf"
+# Kernels in plotting order. Override on the command line to match your data,
+# e.g. gnuplot -e "strategies='reclu dgetrf'" -c plot_bench_lu.gp lu.dat
+if (!exists("strategies")) {
+    strategies = "reclu reclu_cxx dgetrf LinearAlgebra RecursiveFactorization"
+}
 ycol   = 4
 ylabel = "throughput (GFLOP/s)"
 
 set terminal pngcairo size 800,600 enhanced font "Helvetica,12"
 set output outfile
 
-set title "LU factorization: reclu vs LAPACK dgetrf"
+set title "LU factorization throughput"
 set xlabel "n (matrix size)"
 set ylabel ylabel
-set logscale x 10
+# linear x axis: the size sweep here is short, so a log axis adds no clarity
 set grid xtics ytics
 # kernel names contain underscores; noenhanced stops them becoming subscripts
 set key top left noenhanced
