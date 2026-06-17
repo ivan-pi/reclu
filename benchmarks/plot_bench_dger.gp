@@ -24,17 +24,11 @@ if (!exists("ARGC") || ARGC < 1) {
 }
 datafile = ARG1
 
-# Output image: strip a known extension (.dat, .txt, .out) and append .png.
+# Output image: strip the extension (last '.') and append .png.
 if (!exists("outfile")) {
-    if (strstrt(datafile, ".dat") > 0) {
-        outfile = datafile[1:strstrt(datafile,".dat")-1] . '.png'
-    } else if (strstrt(datafile, ".txt") > 0) {
-        outfile = datafile[1:strstrt(datafile,".txt")-1] . '.png'
-    } else if (strstrt(datafile, ".out") > 0) {
-        outfile = datafile[1:strstrt(datafile,".out")-1] . '.png'
-    } else {
-        outfile = datafile . '.png'
-    }
+    dot = 0
+    do for [i=1:strlen(datafile)] { if (datafile[i:i] eq '.') { dot = i } }
+    outfile = (dot > 0 ? datafile[1:dot-1] : datafile) . '.png'
 }
 
 # Kernels in plotting order. Edit this list to add/remove kernels.
