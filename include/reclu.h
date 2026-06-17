@@ -9,8 +9,9 @@ extern "C" {
  *
  * Computes  A = P * L * U  in place, where P is a permutation matrix,
  * L is unit lower triangular (m-by-min(m,n)) and U is upper triangular
- * (min(m,n)-by-n). This mirrors the LAPACK xGETRF2 reference behaviour
- * and uses Fortran (1-based) indexing for the outputs.
+ * (min(m,n)-by-n). The result is identical to the LAPACK DGETRF2 / DGETF2
+ * reference (same factors, pivots and info); outputs use Fortran (1-based)
+ * indexing.
  *
  *   m     number of rows of A                       (m >= 0)
  *   n     number of columns of A                    (n >= 0)
@@ -21,10 +22,12 @@ extern "C" {
  *   ipiv  pivot indices, dimension min(m,n); row i
  *         was interchanged with row ipiv[i]         (1-based)
  *   info  0  : success
+ *         <0 : argument -info had an illegal value
+ *              (-1: m, -2: n, -4: lda)
  *         >0 : U(info,info) is exactly zero; the factorization
  *              completed but U is singular.
  */
-void cxx_generic_lu(int m, int n, double *A, int lda, int *ipiv, int *info);
+void reclu_lu(int m, int n, double *A, int lda, int *ipiv, int *info);
 
 #ifdef __cplusplus
 } /* extern "C" */
