@@ -133,9 +133,10 @@ contains
         real(dp), intent(inout) :: C(ldc, n)
         logical, intent(in) :: thread
 
-        real(dp) :: alpha, beta
-        alpha = -1.0_dp
-        beta  = 1.0_dp
+        real(dp), parameter :: alpha = -1.0_dp
+        real(dp), parameter :: beta  = 1.0_dp
+
+        external :: dgemm
 
         call dgemm('N', 'N', m, n, k, alpha, A, lda, B, ldb, beta, C, ldc)
     end subroutine schur_complement
@@ -148,8 +149,9 @@ contains
         real(dp), intent(inout) :: B(ldb, n)
         logical, intent(in) :: thread
 
-        real(dp) :: alpha
-        alpha = 1.0_dp
+        real(dp), parameter :: alpha = 1.0_dp
+
+        external :: dtrsm
 
         call dtrsm('L','L','N','U', m, n, alpha, A, lda, B, ldb)
     end subroutine ldiv
@@ -164,6 +166,7 @@ contains
 
         integer, parameter :: L2_CACHE_SIZE = 262144
 
+        ! We assume that kind(A) matches the size of a real(dp) element in bytes.
         if (present(thread)) then
             if (thread) then
                 if (m * n * kind(A) > 0.92 * L2_CACHE_SIZE) then

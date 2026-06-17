@@ -89,9 +89,14 @@ if(RECLU_BUILD_FORTRAN)
     check_language(Fortran)
     if(CMAKE_Fortran_COMPILER)
         enable_language(Fortran)
+find_package(BLAS QUIET)
 
-        add_library(reclu_fortran src/reclu.F90 src/reclu_dgetrf.F90 src/recfac.F90)
-        add_library(reclu::fortran ALIAS reclu_fortran)
+add_library(reclu_fortran src/reclu.F90 src/reclu_dgetrf.F90 src/recfac.F90)
+add_library(reclu::fortran ALIAS reclu_fortran)
+
+if(BLAS_FOUND)
+    target_link_libraries(reclu_fortran PUBLIC BLAS::BLAS)
+endif()
 
         # Emit/consume .mod files from a dedicated directory and expose it so
         # downstream targets can `use reclu`.
@@ -144,10 +149,17 @@ if(RECLU_BUILD_TESTS)
         find_package(LAPACK)
         if(LAPACK_FOUND)
             add_executable(test_reclu_fortran_lapack
-                test/test_reclu_fortran_lapack.f90)
+                test/test_reclu_fortran_lapack.F90)
             target_link_libraries(test_reclu_fortran_lapack PRIVATE
                 reclu_fortran ${LAPACK_LIBRARIES})
             add_test(NAME reclu_fortran_lapack COMMAND test_reclu_fortran_lapack)
+
+            add_executable(test_reclu_fortran_lapack_core
+                test/test_reclu_fortran_lapack.F90)
+            target_compile_definitions(test_reclu_fortran_lapack_core PRIVATE TEST_CORE_KERNEL=1)
+            target_link_libraries(test_reclu_fortran_lapack_core PRIVATE
+                reclu_fortran ${LAPACK_LIBRARIES})
+            add_test(NAME reclu_fortran_lapack_core COMMAND test_reclu_fortran_lapack_core)
         else()
             message(STATUS
                 "LAPACK not found; skipping test_reclu_fortran_lapack")
