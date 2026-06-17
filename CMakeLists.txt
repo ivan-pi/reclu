@@ -6,6 +6,7 @@ project(reclu
     LANGUAGES CXX)
 
 option(RECLU_BUILD_TESTS "Build the reclu test suite" ON)
+option(RECLU_BUILD_BENCHMARKS "Build the standalone Fortran micro-benchmarks" OFF)
 option(RECLU_BUILD_FORTRAN "Build the Fortran reclu module/library" ON)
 
 # Switches forwarded to the Fortran preprocessor (see src/reclu_dgetrf.F90 and
@@ -72,6 +73,11 @@ if(RECLU_USE_ISPC)
     message(STATUS "reclu: using experimental ISPC update kernels "
                    "(${CMAKE_ISPC_COMPILER}, --target=${RECLU_ISPC_TARGET}, "
                    "JBS=${RECLU_ISPC_JBS})")
+endif()
+
+# --- Benchmarks --------------------------------------------------------------
+if(RECLU_BUILD_BENCHMARKS)
+    add_subdirectory(benchmarks)
 endif()
 
 # --- Fortran library ---------------------------------------------------------
