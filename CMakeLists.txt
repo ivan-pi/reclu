@@ -159,9 +159,17 @@ if(RECLU_BUILD_TESTS)
             target_link_libraries(test_reclu_fortran_lapack PRIVATE
                 reclu_fortran ${LAPACK_LIBRARIES})
             add_test(NAME reclu_fortran_lapack COMMAND test_reclu_fortran_lapack)
+
+            add_executable(test_reclu_dgetrf test/test_reclu_dgetrf.F90)
+            target_link_libraries(test_reclu_dgetrf PRIVATE
+                reclu_fortran ${LAPACK_LIBRARIES})
+            if(RECLU_EXPORT_DGETF2)
+                target_compile_definitions(test_reclu_dgetrf PRIVATE EXPORT_DGETF2=1)
+            endif()
+            add_test(NAME reclu_dgetrf COMMAND test_reclu_dgetrf)
         else()
             message(STATUS
-                "LAPACK not found; skipping test_reclu_fortran_lapack")
+                "LAPACK not found; skipping test_reclu_fortran_lapack, test_reclu_dgetrf")
         endif()
     endif()
 endif()
