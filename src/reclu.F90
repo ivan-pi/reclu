@@ -1,9 +1,12 @@
 ! Unblocked LU factorization with partial (row) pivoting.
 !
 ! This is the Fortran counterpart of the C++ reclu_lu routine in
-! src/generic_lu.cpp: it computes  A = P * L * U  in place, producing the
-! same factors, pivots and info as the LAPACK DGETF2 / DGETRF reference.
-! Outputs follow Fortran (1-based) indexing.
+! src/generic_lu.cpp: it computes  A = P * L * U  in place, mirroring the
+! LAPACK DGETF2 / DGETRF reference algorithm. With floating-point contraction
+! enabled (e.g. fused multiply-add, the default on many targets) the trailing
+! update rounds differently from the non-FMA reference, so results can differ
+! by a rounding unit and exact-zero singularity detection is not guaranteed
+! for near-singular inputs. Outputs follow Fortran (1-based) indexing.
 module reclu
 
     use, intrinsic :: iso_fortran_env, only: dp => real64

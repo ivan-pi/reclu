@@ -136,9 +136,10 @@ contains
         integer, parameter :: m = 3, n = 3, lda = 3
         real(dp) :: A(lda,n)
         integer :: ipiv(3), info
-        ! Column 2 equals column 1 -> zero pivot at step 2.
-        A = reshape([1._dp, 2._dp, 3._dp,  1._dp, 2._dp, 3._dp, &
-                     0._dp, 1._dp, 0._dp], [lda,n])
+        ! Second column is structurally zero, so the step-2 pivot is an exact
+        ! zero regardless of FMA contraction in the trailing update.
+        A = reshape([1._dp, 2._dp, 3._dp,  0._dp, 0._dp, 0._dp, &
+                     4._dp, 5._dp, 6._dp], [lda,n])
         info = 0
         ipiv = 0
         call reclu_lu(m, n, A, lda, ipiv, info)
