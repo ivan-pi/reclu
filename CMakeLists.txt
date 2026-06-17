@@ -87,6 +87,7 @@ if(RECLU_BUILD_FORTRAN)
 
         add_library(reclu_fortran src/reclu.F90 src/reclu_dgetrf.F90)
         add_library(reclu::fortran ALIAS reclu_fortran)
+        target_link_libraries(reclu_fortran PUBLIC reclu)
 
         # Emit/consume .mod files from a dedicated directory and expose it so
         # downstream targets can `use reclu`.

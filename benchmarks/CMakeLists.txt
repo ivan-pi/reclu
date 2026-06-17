@@ -4,7 +4,7 @@ enable_language(Fortran)
 
 add_executable(bench_dger rank1_update_kernels.F90 bench_dger.F90)
 add_executable(bench_lu bench_lu.F90)
-target_link_libraries(bench_lu PRIVATE reclu_fortran reclu)
+target_link_libraries(bench_lu PRIVATE reclu_fortran)
 
 find_package(BLAS)
 if(BLAS_FOUND)
