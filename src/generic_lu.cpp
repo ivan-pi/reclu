@@ -3,18 +3,34 @@
 #include <cmath>
 #include <limits>
 
-/* Column-major linear index into a matrix with leading dimension lda. */
-#define ida(i, j) ((i) + (j) * lda)
+namespace {
+
+/* Lightweight, non-owning view of a column-major matrix with leading
+ * dimension lda. Cheap to pass by value (a pointer plus an int); all
+ * accessors are inline, so A(i, j) compiles to the same address
+ * arithmetic the old `ida` macro produced. */
+struct MatrixView {
+    double *data;
+    int lda;
+
+    /* Column-major element access. The method is const (the view does not
+     * change) but yields a mutable reference into the underlying storage. */
+    double &operator()(int i, int j) const { return data[i + j * lda]; }
+
+    /* Base pointer of column j (unit stride down the rows). Used to obtain
+     * __restrict locals for the vectorized inner loops. */
+    double *col(int j) const { return data + j * lda; }
+};
 
 /* Index (0-based) of the largest magnitude entry in column k, searched over
  * rows k..m-1 (the sub-diagonal block including the diagonal). */
-static inline int find_pivot(int m, const double *__restrict A, int lda, int k) {
+inline int find_pivot(const MatrixView A, int m, int k) {
 
     int kp = k;
-    double pmax = std::fabs(A[ida(k, k)]);
+    double pmax = std::fabs(A(k, k));
 
     for (int i = k + 1; i < m; i++) {
-        const double aik = std::fabs(A[ida(i, k)]);
+        const double aik = std::fabs(A(i, k));
         if (aik > pmax) {
             pmax = aik;
             kp = i;
@@ -23,13 +39,13 @@ static inline int find_pivot(int m, const double *__restrict A, int lda, int k) 
     return kp;
 }
 
-/* Swap rows k and kp across all n columns (stride lda). */
-static inline void rowswap(int n, double *__restrict A, int lda, int k, int kp) {
+/* Swap rows k and kp across all n columns. */
+inline void rowswap(const MatrixView A, int n, int k, int kp) {
 
     for (int j = 0; j < n; j++) {
-        const double tmp = A[ida(k, j)];
-        A[ida(k, j)] = A[ida(kp, j)];
-        A[ida(kp, j)] = tmp;
+        const double tmp = A(k, j);
+        A(k, j) = A(kp, j);
+        A(kp, j) = tmp;
     }
 }
 
@@ -37,18 +53,19 @@ static inline void rowswap(int n, double *__restrict A, int lda, int k, int kp) 
  * Akk is the (already pivoted) diagonal element. For pivots at or above the
  * safe minimum we multiply by the reciprocal; for tiny/denormal pivots we
  * divide directly, to avoid overflow (matches LAPACK DGETF2). */
-static inline void scale_column(int m, double *__restrict A, int lda, int k,
-                                double Akk, double sfmin) {
+inline void scale_column(const MatrixView A, int m, int k, double Akk, double sfmin) {
+
+    double *__restrict colk = A.col(k);
 
     if (std::fabs(Akk) >= sfmin) {
         const double Akkinv = 1.0 / Akk;
         #pragma omp simd
         for (int i = k + 1; i < m; i++) {
-            A[ida(i, k)] *= Akkinv;
+            colk[i] *= Akkinv;
         }
     } else {
         for (int i = k + 1; i < m; i++) {
-            A[ida(i, k)] /= Akk;
+            colk[i] /= Akk;
         }
     }
 }
@@ -58,13 +75,13 @@ static inline void scale_column(int m, double *__restrict A, int lda, int k,
  *
  * The pivot column is read once; each trailing column is a contiguous
  * stride-1 loop. Columns j > k never alias column k, so __restrict is safe. */
-static inline void update_trailing(int m, int n, double *__restrict A, int lda, int k) {
+inline void update_trailing(const MatrixView A, int m, int n, int k) {
 
-    const double *__restrict pivcol = &A[ida(0, k)]; /* column k */
+    const double *__restrict pivcol = A.col(k);
 
     for (int j = k + 1; j < n; j++) {
-        const double akj = A[ida(k, j)];
-        double *__restrict colj = &A[ida(0, j)];
+        const double akj = A(k, j);
+        double *__restrict colj = A.col(j);
         #pragma omp simd
         for (int i = k + 1; i < m; i++) {
             colj[i] -= pivcol[i] * akj;
@@ -72,8 +89,10 @@ static inline void update_trailing(int m, int n, double *__restrict A, int lda, 
     }
 }
 
+} /* namespace */
+
 extern "C"
-void reclu_lu(int m, int n, double *A, int lda, int *ipiv, int *info) {
+void reclu_lu(int m, int n, double *Aptr, int lda, int *ipiv, int *info) {
 
     /* Test the input parameters (argument positions match the reference:
      * m, n, A, lda -> a bad value sets info to the negated position). */
@@ -98,25 +117,26 @@ void reclu_lu(int m, int n, double *A, int lda, int *ipiv, int *info) {
      * (LAPACK DLAMCH('S')). */
     const double sfmin = std::numeric_limits<double>::min();
 
+    const MatrixView A{Aptr, lda};
     const int minmn = m < n ? m : n;
 
     for (int k = 0; k < minmn; k++) {
 
         /* Find pivot and record it (Fortran 1-based indexing). */
-        const int kp = find_pivot(m, A, lda, k);
+        const int kp = find_pivot(A, m, k);
         ipiv[k] = kp + 1;
 
         /* Pivot value (read before the swap; afterwards it sits at (k,k)). */
-        const double Akk = A[ida(kp, k)];
+        const double Akk = A(kp, k);
 
         if (Akk != 0.0) {
 
             if (kp != k) {
-                rowswap(n, A, lda, k, kp);
+                rowswap(A, n, k, kp);
             }
 
             if (k < m - 1) {
-                scale_column(m, A, lda, k, Akk, sfmin);
+                scale_column(A, m, k, Akk, sfmin);
             }
 
         } else if (*info == 0) {
@@ -125,9 +145,7 @@ void reclu_lu(int m, int n, double *A, int lda, int *ipiv, int *info) {
         }
 
         if (k < minmn - 1) {
-            update_trailing(m, n, A, lda, k);
+            update_trailing(A, m, n, k);
         }
     }
 }
-
-#undef ida
