@@ -27,15 +27,21 @@ program idamax_bench
     integer  :: n, k
     integer(int64) :: sink  ! consumes results so the search is not elided
 
+    ! Set by `bench`, read by `report` (host association) so the iteration count
+    ! and wall time behind each rate can be printed alongside it.
+    integer  :: last_reps
+    real(dp) :: last_time
+
     sink = 0_int64
 
     ! --- Benchmark sweep ---
     ! One result per line: n, kernel name, Gelem/s (billion elements scanned per
-    ! second). At these sizes the panel fits in cache, so the rate is set by
-    ! per-call overhead and how well the scan vectorizes rather than by memory
-    ! bandwidth.
-    write(*, '(A9, 2X, A, T30, A)') "n", "kernel", "Gelem/s"
-    write(*, '(A)') repeat('-', 40)
+    ! second), the auto-scaled iteration count, and the total elapsed time. At
+    ! these sizes the panel fits in cache, so the rate is set by per-call
+    ! overhead and how well the scan vectorizes rather than by memory bandwidth.
+    write(*, '(A9, 2X, A, T30, A9, 2X, A12, 2X, A12)') &
+        "n", "kernel", "Gelem/s", "iters", "time(s)"
+    write(*, '(A)') repeat('-', 66)
 
     do k = 1, size(sizes)
         n = sizes(k)
@@ -63,7 +69,8 @@ contains
         integer,          intent(in) :: n
         character(len=*), intent(in) :: name
         real(dp),         intent(in) :: gelems
-        write(*, '(I9, 2X, A, T30, F9.3)') n, name, gelems
+        write(*, '(I9, 2X, A, T30, F9.3, 2X, I12, 2X, ES12.3)') &
+            n, name, gelems, last_reps, last_time
     end subroutine
 
     ! Auto-scales the repetition count until at least half a second of wall
@@ -99,6 +106,8 @@ contains
             if (elapsed >= 0.5_dp .or. reps > huge(reps)/2) exit
             reps = reps * 2
         end do
+        last_reps = reps
+        last_time = elapsed
         bench = real(n, dp) * reps / (elapsed * 1.0e9_dp)
     end function
 
