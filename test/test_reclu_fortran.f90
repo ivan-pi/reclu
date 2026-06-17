@@ -1,0 +1,148 @@
+! Basic correctness tests for the Fortran reclu_lu.
+!
+! Each factorization is checked by reconstructing P*A from the computed L, U
+! and pivots and comparing against the original matrix, mirroring the C++ test
+! suite. A nonzero exit code signals failure.
+program test_reclu_fortran
+
+    use, intrinsic :: iso_fortran_env, only: dp => real64
+    use reclu, only: reclu_lu
+    implicit none
+
+    integer :: failures = 0
+
+    call test_square()
+    call test_tall()
+    call test_wide()
+    call test_identity()
+    call test_singular()
+
+    if (failures == 0) then
+        print '(A)', ''
+        print '(A)', 'All tests passed.'
+    else
+        print '(A)', ''
+        print '(I0,A)', failures, ' test(s) FAILED.'
+        error stop 1
+    end if
+
+contains
+
+    subroutine check(ok, name)
+        logical, intent(in) :: ok
+        character(*), intent(in) :: name
+        if (ok) then
+            print '(A,A)', '[PASS] ', name
+        else
+            print '(A,A)', '[FAIL] ', name
+            failures = failures + 1
+        end if
+    end subroutine
+
+    ! Max |P*Aorig - L*U| for the packed m-by-n factorization.
+    function recon_err(m, n, lda, Aorig, packed, ipiv) result(e)
+        integer, intent(in) :: m, n, lda, ipiv(:)
+        real(dp), intent(in) :: Aorig(lda,n), packed(lda,n)
+        real(dp) :: e
+        integer :: perm(m), i, j, k, mn, t
+        real(dp) :: lu, lik, ukj, pa
+
+        mn = min(m,n)
+
+        ! Reproduce the row permutation P from the recorded swaps.
+        do i = 1, m
+            perm(i) = i
+        end do
+        do k = 1, mn
+            t = perm(k); perm(k) = perm(ipiv(k)); perm(ipiv(k)) = t
+        end do
+
+        e = 0.0_dp
+        do i = 1, m
+            do j = 1, n
+                lu = 0.0_dp
+                do k = 1, mn
+                    if (i == k) then
+                        lik = 1.0_dp
+                    else if (i > k) then
+                        lik = packed(i,k)
+                    else
+                        lik = 0.0_dp
+                    end if
+                    if (k <= j) then
+                        ukj = packed(k,j)
+                    else
+                        ukj = 0.0_dp
+                    end if
+                    lu = lu + lik*ukj
+                end do
+                pa = Aorig(perm(i),j)
+                e = max(e, abs(pa - lu))
+            end do
+        end do
+    end function
+
+    subroutine check_factor(name, m, n, lda, Aorig)
+        character(*), intent(in) :: name
+        integer, intent(in) :: m, n, lda
+        real(dp), intent(in) :: Aorig(lda,n)
+        real(dp) :: work(lda,n)
+        integer :: ipiv(min(m,n)), info
+        real(dp) :: err
+
+        work = Aorig
+        info = 0      ! caller initializes info; kernel sets it only on a zero pivot
+        ipiv = 0
+        call reclu_lu(m, n, work, lda, ipiv, info)
+        err = recon_err(m, n, lda, Aorig, work, ipiv)
+        print '(A,A,A,I0,A,ES9.2)', '    ', name, ': info=', info, &
+            '  max|P*A - L*U|=', err
+        call check(info == 0 .and. err < 1.0e-12_dp, name)
+    end subroutine
+
+    subroutine test_square()
+        integer, parameter :: m = 3, n = 3, lda = 3
+        real(dp) :: A(lda,n)
+        A = reshape([2._dp, 4._dp, -2._dp,  1._dp, -6._dp, 7._dp, &
+                     1._dp, 0._dp, 2._dp], [lda,n])
+        call check_factor('3x3', m, n, lda, A)
+    end subroutine
+
+    subroutine test_tall()
+        integer, parameter :: m = 4, n = 2, lda = 4
+        real(dp) :: A(lda,n)
+        A = reshape([4._dp, 3._dp, 2._dp, 1._dp,  1._dp, 5._dp, 9._dp, 2._dp], &
+                    [lda,n])
+        call check_factor('4x2 tall', m, n, lda, A)
+    end subroutine
+
+    subroutine test_wide()
+        integer, parameter :: m = 2, n = 5, lda = 2
+        real(dp) :: A(lda,n)
+        A = reshape([1._dp, 6._dp, 2._dp, 7._dp, 3._dp, 8._dp, &
+                     4._dp, 9._dp, 5._dp, 10._dp], [lda,n])
+        call check_factor('2x5 wide', m, n, lda, A)
+    end subroutine
+
+    subroutine test_identity()
+        integer, parameter :: m = 3, n = 3, lda = 3
+        real(dp) :: A(lda,n)
+        A = reshape([1._dp, 0._dp, 0._dp,  0._dp, 1._dp, 0._dp, &
+                     0._dp, 0._dp, 1._dp], [lda,n])
+        call check_factor('3x3 identity', m, n, lda, A)
+    end subroutine
+
+    subroutine test_singular()
+        integer, parameter :: m = 3, n = 3, lda = 3
+        real(dp) :: A(lda,n)
+        integer :: ipiv(3), info
+        ! Column 2 equals column 1 -> zero pivot at step 2.
+        A = reshape([1._dp, 2._dp, 3._dp,  1._dp, 2._dp, 3._dp, &
+                     0._dp, 1._dp, 0._dp], [lda,n])
+        info = 0
+        ipiv = 0
+        call reclu_lu(m, n, A, lda, ipiv, info)
+        call check(info == 2, 'singular info=2')
+    end subroutine
+
+end program test_reclu_fortran
