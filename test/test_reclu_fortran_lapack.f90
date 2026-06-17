@@ -12,7 +12,7 @@
 program test_reclu_fortran_lapack
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
-    use reclu, only: reclu_lu
+    use recfac, only: reclu
     implicit none
 
     external :: dgetrf, dgetrs, dgemm
@@ -123,7 +123,7 @@ contains
         b_ref = b
 
         ipiv = [(i, i=1,n)]
-        call reclu_lu(n, n, A, n, ipiv, info)
+        call reclu(n, n, A, n, ipiv, info)
         if (info /= 0) then
             write(*,'(4X,A,I0)') 'reclu_lu failed, info=', info
             failures = failures + 1
@@ -172,7 +172,7 @@ contains
         b_ref = b
 
         ipiv = [(i, i=1,n)]
-        call reclu_lu(n, n, A, n, ipiv, info)
+        call reclu(n, n, A, n, ipiv, info)
         if (info /= 0) then
             write(*,'(4X,A,I0)') 'reclu_lu failed, info=', info
             failures = failures + 1
@@ -225,7 +225,7 @@ contains
         Afac = A0
 
         ipiv = [(i, i=1,n)]
-        call reclu_lu(n, n, Afac, n, ipiv, info)
+        call reclu(n, n, Afac, n, ipiv, info)
         if (info /= 0) then
             write(*,'(4X,A,I0)') 'reclu_lu failed, info=', info
             failures = failures + 1
@@ -283,7 +283,7 @@ contains
 
         Afac = A0
         ipiv = [(i, i=1,n)]
-        call reclu_lu(n, n, Afac, n, ipiv, info)
+        call reclu(n, n, Afac, n, ipiv, info)
         if (info /= 0) then
             write(*,'(4X,A,I0)') 'reclu_lu failed, info=', info
             failures = failures + 1

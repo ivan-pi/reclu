@@ -90,7 +90,7 @@ if(RECLU_BUILD_FORTRAN)
     if(CMAKE_Fortran_COMPILER)
         enable_language(Fortran)
 
-        add_library(reclu_fortran src/reclu.F90 src/reclu_dgetrf.F90)
+        add_library(reclu_fortran src/reclu.F90 src/reclu_dgetrf.F90 src/recfac.F90)
         add_library(reclu::fortran ALIAS reclu_fortran)
 
         # Emit/consume .mod files from a dedicated directory and expose it so
