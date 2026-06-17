@@ -93,10 +93,13 @@ contains
         write(*, '(F14.3)', advance='no') gflops
     end subroutine
 
-    ! BLAS DGER wrapper: adapts assumed-shape interface to BLAS calling convention
+    ! BLAS DGER wrapper: adapts assumed-shape interface to BLAS calling convention.
+    ! contiguous guarantees no copy is made at the dger call; if the actual
+    ! arguments are non-contiguous the compiler copies once at this call site.
     subroutine dger_blas(alpha, a, x, y)
-        real(dp), intent(in)    :: alpha, x(:), y(:)
-        real(dp), intent(inout) :: a(:,:)
+        real(dp), intent(in)                :: alpha
+        real(dp), intent(in),    contiguous :: x(:), y(:)
+        real(dp), intent(inout), contiguous :: a(:,:)
         call dger(size(a,1), size(a,2), alpha, x, 1, y, 1, a, size(a,1))
     end subroutine
 
