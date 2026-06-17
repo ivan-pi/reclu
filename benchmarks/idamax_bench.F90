@@ -15,7 +15,7 @@ program idamax_bench
     ! small (roughly 1..1000) and large N never reach this kernel. The large-N,
     ! memory-bound regime is interesting in its own right but belongs in a
     ! separate benchmark.
-    integer, parameter :: sizes(*) = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]
+    integer, parameter :: sizes(*) = [5, 10, 20, 50, 100, 200, 500, 1000]
 
     real(dp), allocatable :: a(:)
     integer  :: n, k
