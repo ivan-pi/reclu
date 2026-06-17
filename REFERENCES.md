@@ -27,8 +27,9 @@ based on Toledo's work:
 - [ReLAPACK](https://github.com/HPAC/ReLAPACK)
 - [libflame](https://github.com/flame/libflame)
 
-The `RGETRF` algorithm of Georgiev and Waśniewski is provided here (with
-modifications):
+The `RGETRF` algorithm of Georgiev and Waśniewski — an early example of
+recursive LU factorization in Fortran — is a useful reference, and we may
+provide an adaptation of it in the future:
 
 > Georgiev, K., & Waśniewski, J. (2001). *Recursive version of LU
 > Decomposition.* In Numerical Analysis and Its Applications: Second
@@ -36,35 +37,7 @@ modifications):
 > Revised Papers (pp. 325–332). Springer Berlin Heidelberg.
 > https://doi.org/10.1007/3-540-45262-1_38
 
-## Historical race (planned benchmark)
-
-As a curiosity, we want to compare the results (sequential only) of some popular
-implementations of the Gaussian-elimination algorithm, to gauge how much
-performance is left on the table when using "vanilla" implementations versus
-established software libraries:
-
-- `decomp` from Forsythe, Malcolm & Moler, *Computer Methods for Mathematical
-  Computations*, 1977 (also published as Algorithm 423: Linear Equation Solver)
-- LINPACK (the origin of the famous LINPACK benchmark)
-- [`dgetrf`](https://netlib.org/lapack/explore-html/db/d04/group__getrf_gaea332d65e208d833716b405ea2a1ab69.html)
-  from LAPACK
-- `solve` from Metcalf, Reid & Cohen, *Modern Fortran Explained*, 2018
-  ("the textbook algorithm")
-- [`LU_Fact`](https://people.cs.vt.edu/~asandu/Courses/MTU/CS2911/fortran_notes/node237.html)
-  from Adrian Sandu (what an unsuspecting student may find via a naive web search)
-- [`Eigen::PartialPivLU`](https://eigen.tuxfamily.org/dox/classEigen_1_1PartialPivLU.html)
-- [Armadillo](https://arma.sourceforge.net/)
-- [GSL](https://www.gnu.org/software/gsl/)
-
-## Notes on Julia
-
-To install Julia, follow the instructions at
-<https://docs.julialang.org/en/v1/manual/installation/#man-installation>.
-
-While developing this factorization we compared results against
-RecursiveFactorization.jl and studied the assembly that package generates.
-
-## Reading list: vectorization
+## Vectorization
 
 - [Strategy for evaluating loops (LoopVectorization.jl)](https://juliasimd.github.io/LoopVectorization.jl/latest/devdocs/evaluating_loops/)
 - [SSE: mind the gap!](https://fgiesen.wordpress.com/2016/04/03/sse-mind-the-gap/)
