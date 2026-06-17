@@ -7,6 +7,14 @@ project(reclu
 
 option(RECLU_BUILD_TESTS "Build the reclu test suite" ON)
 option(RECLU_BUILD_BENCHMARKS "Build the standalone Fortran micro-benchmarks" OFF)
+option(RECLU_BUILD_FORTRAN "Build the Fortran reclu module/library" ON)
+
+# Switches forwarded to the Fortran preprocessor (see src/reclu_dgetrf.F90 and
+# src/reclu.F90).
+option(RECLU_FAKE_DGETF2 "Export the Fortran drop-in under the name dgetf2" OFF)
+# `do concurrent` here only asserts loop independence to aid vectorization;
+# it does NOT request multi-threading or GPU offload.
+option(RECLU_USE_DO_CONCURRENT "Use do concurrent for the trailing-submatrix update" OFF)
 
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
@@ -72,6 +80,37 @@ if(RECLU_BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
 endif()
 
+# --- Fortran library ---------------------------------------------------------
+# The Fortran port lives in its own target so a missing Fortran compiler never
+# breaks the C++ build. Sources use the .F90 extension so the compiler runs the
+# preprocessor and the option-driven -D switches below take effect.
+if(RECLU_BUILD_FORTRAN)
+    include(CheckLanguage)
+    check_language(Fortran)
+    if(CMAKE_Fortran_COMPILER)
+        enable_language(Fortran)
+
+        add_library(reclu_fortran src/reclu.F90 src/reclu_dgetrf.F90)
+        add_library(reclu::fortran ALIAS reclu_fortran)
+
+        # Emit/consume .mod files from a dedicated directory and expose it so
+        # downstream targets can `use reclu`.
+        set(reclu_mod_dir ${CMAKE_CURRENT_BINARY_DIR}/fortran_mod)
+        set_target_properties(reclu_fortran PROPERTIES Fortran_MODULE_DIRECTORY ${reclu_mod_dir})
+        target_include_directories(reclu_fortran PUBLIC $<BUILD_INTERFACE:${reclu_mod_dir}>)
+
+        if(RECLU_FAKE_DGETF2)
+            target_compile_definitions(reclu_fortran PRIVATE FAKE_DGETF2=1)
+        endif()
+        if(RECLU_USE_DO_CONCURRENT)
+            target_compile_definitions(reclu_fortran PRIVATE USE_DO_CONCURRENT=1)
+        endif()
+    else()
+        message(STATUS "No Fortran compiler found; skipping the Fortran library")
+        set(RECLU_BUILD_FORTRAN OFF)
+    endif()
+endif()
+
 # --- Tests -------------------------------------------------------------------
 if(RECLU_BUILD_TESTS)
     enable_testing()
@@ -79,4 +118,10 @@ if(RECLU_BUILD_TESTS)
     target_link_libraries(test_reclu_lu PRIVATE reclu)
     target_compile_features(test_reclu_lu PRIVATE cxx_std_20) # std::span
     add_test(NAME reclu_lu COMMAND test_reclu_lu)
+
+    if(RECLU_BUILD_FORTRAN)
+        add_executable(test_reclu_fortran test/test_reclu_fortran.f90)
+        target_link_libraries(test_reclu_fortran PRIVATE reclu_fortran)
+        add_test(NAME reclu_fortran COMMAND test_reclu_fortran)
+    endif()
 endif()
