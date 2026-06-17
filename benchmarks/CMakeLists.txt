@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.15)
 
 enable_language(Fortran)
 
-add_executable(rank1_update rank1_update.F90)
+add_executable(rank1_update rank1_update_kernels.F90 rank1_update.F90)
 add_executable(lu_bench lu_bench.F90)
 target_link_libraries(lu_bench PRIVATE reclu_fortran)
 
