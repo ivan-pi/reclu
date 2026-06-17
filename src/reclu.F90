@@ -113,10 +113,10 @@ contains
             integer, intent(in) :: m, n, lda, k
             real(dp), intent(inout) :: A(lda,n)
             ! Use another subroutine to provide aliasing guarantees
-            call chunk_daxpy(m, n, A, lda, A(1:m,k), A(k,1:n), k)
+            call rank1_update(m, n, A, lda, A(1:m,k), A(k,1:n), k)
         end subroutine
 
-        subroutine chunk_daxpy(m, n, A, lda, b, c, k)
+        subroutine rank1_update(m, n, A, lda, b, c, k)
             integer, intent(in) :: m, n, lda, k
             real(dp), intent(inout) :: A(lda,n)
             real(dp), intent(in) :: b(m), c(:)
