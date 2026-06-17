@@ -113,19 +113,18 @@ contains
     ! the winning block for the index (chunk_find), with a scalar tail. The block
     ! length is the only difference between chunk8/chunk16/chunk32 -- the body is
     ! shared via find_pivot_chunk.inc so each is specialized on a compile-time-
-    ! constant clen. Impure (defensive error stop), which the non-pure
-    ! find_pivot_proc interface allows.
-    integer function find_pivot_chunk8(a, n) result(ip)
+    ! constant clen. Assumes a well-formed (finite) input, which keeps it pure.
+    pure integer function find_pivot_chunk8(a, n) result(ip)
         integer, parameter :: clen = 8
 #include "find_pivot_chunk.inc"
     end function
 
-    integer function find_pivot_chunk16(a, n) result(ip)
+    pure integer function find_pivot_chunk16(a, n) result(ip)
         integer, parameter :: clen = 16
 #include "find_pivot_chunk.inc"
     end function
 
-    integer function find_pivot_chunk32(a, n) result(ip)
+    pure integer function find_pivot_chunk32(a, n) result(ip)
         integer, parameter :: clen = 32
 #include "find_pivot_chunk.inc"
     end function
