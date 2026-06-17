@@ -130,6 +130,17 @@ if(RECLU_BUILD_TESTS)
         add_executable(test_find_pivot
             test/test_find_pivot.F90
             benchmarks/find_pivot.F90)
+
+        if(CMAKE_CXX_COMPILER_ID)
+            target_sources(test_find_pivot PRIVATE benchmarks/find_pivot_avx2.cpp)
+            target_compile_definitions(test_find_pivot PRIVATE RECLU_BENCH_HAS_AVX2=1)
+            include(CheckCXXCompilerFlag)
+            check_cxx_compiler_flag("-mavx2" HAS_MAVX2)
+            if(HAS_MAVX2)
+                set_source_files_properties(benchmarks/find_pivot_avx2.cpp PROPERTIES COMPILE_FLAGS "-mavx2")
+            endif()
+        endif()
+
         # find_pivot.F90 includes benchmarks/find_pivot_chunk.inc.
         target_include_directories(test_find_pivot PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/benchmarks)

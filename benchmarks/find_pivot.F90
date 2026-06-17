@@ -18,6 +18,9 @@ module find_pivot
 #ifdef RECLU_BENCH_HAS_BLAS
     public :: find_pivot_idamax
 #endif
+#ifdef RECLU_BENCH_HAS_AVX2
+    public :: find_pivot_avx2
+#endif
 
     abstract interface
         ! Common shape of every kernel. Deliberately *not* pure so the impure
@@ -35,6 +38,17 @@ module find_pivot
             import :: dp
             integer,  intent(in) :: n, incx
             real(dp), intent(in) :: dx(*)
+        end function
+    end interface
+#endif
+
+#ifdef RECLU_BENCH_HAS_AVX2
+    interface
+        function c_find_pivot_avx2(a, n) bind(c, name="find_pivot_avx2")
+            use iso_c_binding, only: c_double, c_int
+            integer(c_int) :: c_find_pivot_avx2
+            real(c_double), intent(in) :: a(*)
+            integer(c_int), value :: n
         end function
     end interface
 #endif
@@ -135,6 +149,15 @@ contains
         integer,  intent(in) :: n
         real(dp), intent(in) :: a(n)
         ip = idamax(n, a, 1)
+    end function
+#endif
+
+#ifdef RECLU_BENCH_HAS_AVX2
+    integer function find_pivot_avx2(a, n) result(ip)
+        use iso_c_binding, only: c_int
+        integer,  intent(in) :: n
+        real(dp), intent(in) :: a(n)
+        ip = c_find_pivot_avx2(a, int(n, c_int))
     end function
 #endif
 
