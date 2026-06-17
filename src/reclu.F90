@@ -11,6 +11,7 @@ module reclu
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use, intrinsic :: iso_c_binding,   only: c_int, c_double
+    use reclu_pivot_kernels, only: find_pivot_chunk16
     implicit none
     private
 
@@ -70,7 +71,8 @@ contains
             integer, intent(in) :: m, n, lda, k
             real(dp), intent(in) :: A(lda,n)
             integer :: kp
-            kp = k - 1 + maxloc(abs(A(k:m, k)), dim=1)
+            ! find_pivot_chunk16 keeps maxloc's tie-breaking (first occurrence).
+            kp = k - 1 + find_pivot_chunk16(A(k:m, k), m - k + 1)
         end function
 
         subroutine scale_column(m, n, A, lda, alpha, k)
@@ -92,10 +94,32 @@ contains
         subroutine update_trailing(m, n, A, lda, k)
             integer, intent(in) :: m, n, lda, k
             real(dp), intent(inout) :: A(lda,n)
+#if RECLU_USE_DGER_C
+            ! Trailing update A(k+1:m,k+1:n) -= A(k+1:m,k) * A(k,k+1:n) via the
+            ! C/NEON dger_c kernel. The pivot column A(k+1:m,k) is contiguous
+            ! (incx = 1); the pivot row A(k,k+1:n) has stride lda, passed as
+            ! incy so the kernel reads it in place. Passing the element
+            ! addresses with lda keeps the trailing block in place too, so no
+            ! array-section temporaries are created for either operand.
+            interface
+                subroutine dger_c_kernel(m, n, alpha, x, y, incy, a, lda) &
+                        bind(c, name='dger_c')
+                    import :: c_int, c_double
+                    integer(c_int), value         :: m, n, incy, lda
+                    real(c_double), value         :: alpha
+                    real(c_double), intent(in)    :: x(*), y(*)
+                    real(c_double), intent(inout) :: a(*)
+                end subroutine
+            end interface
+            call dger_c_kernel(m - k, n - k, -1.0_dp, &
+                A(k+1,k), A(k,k+1), lda, A(k+1,k+1), lda)
+#else
             ! Use another subroutine to provide aliasing guarantees
             call rank1_update(m, n, A, lda, A(1:m,k), A(k,1:n), k)
+#endif
         end subroutine
 
+#if ! RECLU_USE_DGER_C
         subroutine rank1_update(m, n, A, lda, b, c, k)
             integer, intent(in) :: m, n, lda, k
             real(dp), intent(inout) :: A(lda,n)
@@ -118,6 +142,7 @@ contains
             end do
 #endif
         end subroutine
+#endif
 
     end subroutine reclu_lu
 

@@ -13,8 +13,12 @@ option(RECLU_BUILD_FORTRAN "Build the Fortran reclu module/library" ON)
 # src/reclu.F90).
 option(RECLU_EXPORT_DGETF2 "Export the Fortran drop-in under the LAPACK name dgetf2 (otherwise reclu_dgetrf)" OFF)
 # `do concurrent` here only asserts loop independence to aid vectorization;
-# it does NOT request multi-threading or GPU offload.
+# it does NOT request multi-threading or GPU offload. It governs the pure-
+# Fortran trailing-update fallback (used when RECLU_USE_DGER_C is OFF).
 option(RECLU_USE_DO_CONCURRENT "Use do concurrent for the trailing-submatrix update" ON)
+# Use the C/NEON dger_c kernel for the Fortran LU trailing-submatrix update
+# instead of the pure-Fortran rank1_update fallback.
+option(RECLU_USE_DGER_C "Use the C/NEON dger_c kernel in the Fortran LU trailing update" ON)
 
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
@@ -106,6 +110,9 @@ if(RECLU_BUILD_FORTRAN)
         endif()
         if(RECLU_USE_DO_CONCURRENT)
             target_compile_definitions(reclu_fortran PRIVATE USE_DO_CONCURRENT=1)
+        endif()
+        if(RECLU_USE_DGER_C)
+            target_compile_definitions(reclu_fortran PRIVATE RECLU_USE_DGER_C=1)
         endif()
     else()
         message(STATUS "No Fortran compiler found; skipping the Fortran library")
