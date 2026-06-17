@@ -6,8 +6,10 @@ program lu_bench
     use reclu, only: reclu_lu, reclu_lu_flops
     implicit none
 
-    integer, parameter :: sizes(*) = [10, 20, 50, 100, 200, 500, 1000]
-    real(dp), parameter :: min_time = 0.5_dp
+    integer, parameter :: default_sizes(*) = [10, 20, 50, 100, 200, 500, 1000]
+    real(dp), parameter :: default_min_time = 0.5_dp
+    integer, allocatable :: sizes(:)
+    real(dp) :: min_time
 
     integer :: n, lda, k
     integer :: last_reps
@@ -35,6 +37,8 @@ program lu_bench
         end subroutine
     end interface
 
+    call parse_command_line(sizes, min_time)
+
     write(*, '(A6, 2X, A6, 2X, A, T34, A9, 2X, A12, 2X, A12)') &
         "n", "lda", "kernel", "GFLOP/s", "iters", "time(s)"
     write(*, '(A)') repeat('-', 70)
@@ -45,7 +49,7 @@ program lu_bench
 
         call report(n, lda, "reclu", bench(reclu_lu, n, n, lda))
 #ifdef RECLU_BENCH_HAS_LAPACK
-        call report(n, lda, "dgetrf", bench(dgetrf, n, n, lda))
+        call report(n, lda, "dgetrf", bench(dgetrf, n, n, lda, fixed_reps=3))
 #endif
         print '()'
     end do
@@ -60,9 +64,10 @@ contains
             n, lda, name, gflops, last_reps, last_time
     end subroutine
 
-    real(dp) function bench(routine, m, n, lda)
+    real(dp) function bench(routine, m, n, lda, fixed_reps)
         procedure(lu_factor_proc) :: routine
         integer,  intent(in) :: m, n, lda
+        integer,  intent(in), optional :: fixed_reps
         real(dp), allocatable :: work(:,:,:)
         integer,  allocatable :: ipiv(:)
         integer(int64) :: t0, t1, rate
@@ -71,7 +76,11 @@ contains
 
         allocate(ipiv(min(m,n)))
         flops = reclu_lu_flops(m, n)
-        reps = 1
+        if (present(fixed_reps)) then
+            reps = fixed_reps
+        else
+            reps = 1
+        end if
 
         do
             if (allocated(work)) deallocate(work)
@@ -93,13 +102,111 @@ contains
             end if
 
             elapsed = real(t1 - t0, dp) / real(rate, dp)
+            if (present(fixed_reps)) exit
             if (elapsed >= min_time .or. reps > huge(reps) / 2) exit
             reps = reps * 2
         end do
 
         last_reps = reps
         last_time = elapsed
-        bench = flops * real(reps, dp) / (elapsed * 1.0e9_dp)
+        if (elapsed > 0.0_dp) then
+            bench = flops * real(reps, dp) / (elapsed * 1.0e9_dp)
+        else
+            bench = 0.0_dp
+        end if
     end function
+
+    subroutine parse_command_line(sizes, min_time)
+        integer, allocatable, intent(out) :: sizes(:)
+        real(dp),            intent(out) :: min_time
+        integer :: argc, i, nsizes
+        character(len=128) :: arg
+
+        min_time = default_min_time
+        argc = command_argument_count()
+        nsizes = 0
+
+        i = 1
+        do while (i <= argc)
+            call get_command_argument(i, arg)
+            select case (trim(arg))
+            case ('-h', '--help')
+                call print_usage()
+                stop
+            case ('--min-time')
+                i = i + 1
+                if (i > argc) call die("missing value after --min-time")
+                call get_command_argument(i, arg)
+                call parse_min_time(arg, min_time)
+            case default
+                if (index(arg, '--min-time=') == 1) then
+                    call parse_min_time(arg(len('--min-time=') + 1:), min_time)
+                else
+                    nsizes = nsizes + 1
+                end if
+            end select
+            i = i + 1
+        end do
+
+        if (nsizes == 0) then
+            allocate(sizes(size(default_sizes)))
+            sizes = default_sizes
+            return
+        end if
+
+        allocate(sizes(nsizes))
+        nsizes = 0
+        i = 1
+        do while (i <= argc)
+            call get_command_argument(i, arg)
+            select case (trim(arg))
+            case ('-h', '--help')
+                stop
+            case ('--min-time')
+                i = i + 1
+            case default
+                if (index(arg, '--min-time=') /= 1) then
+                    nsizes = nsizes + 1
+                    call parse_size(arg, sizes(nsizes))
+                end if
+            end select
+            i = i + 1
+        end do
+    end subroutine
+
+    subroutine parse_min_time(text, min_time)
+        character(len=*), intent(in)  :: text
+        real(dp),         intent(out) :: min_time
+        integer :: ios
+
+        read(text, *, iostat=ios) min_time
+        if (ios /= 0 .or. min_time <= 0.0_dp) then
+            call die("expected a positive real value for --min-time")
+        end if
+    end subroutine
+
+    subroutine parse_size(text, n)
+        character(len=*), intent(in)  :: text
+        integer,          intent(out) :: n
+        integer :: ios
+
+        read(text, *, iostat=ios) n
+        if (ios /= 0 .or. n <= 0) then
+            call die("benchmark sizes must be positive integers")
+        end if
+    end subroutine
+
+    subroutine print_usage()
+        write(*, '(A)') "Usage: lu_bench [--min-time SECONDS] [n1 n2 ...]"
+        write(*, '(A)') "Defaults: sizes = 10 20 50 100 200 500 1000, min-time = 0.5 s"
+    end subroutine
+
+    subroutine die(message)
+        character(len=*), intent(in) :: message
+
+        write(*, '(A,1X,A)') "ERROR:", trim(message)
+        call print_usage()
+        error stop 1
+    end subroutine
 
 end program
