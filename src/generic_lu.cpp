@@ -91,7 +91,8 @@ inline void update_trailing(const MatrixView A, int m, int n, int k) {
 
 } /* namespace */
 
-extern "C"
+/* The C language linkage (extern "C") is inherited from the declaration in
+ * reclu.h, which is included above; it need not be repeated here. */
 void reclu_lu(int m, int n, double *Aptr, int lda, int *ipiv, int *info) {
 
     /* Test the input parameters (argument positions match the reference:
