@@ -5,7 +5,7 @@ module rank1_update_kernels
 
     public :: rank1_update_kernel
     public :: dger_nested, dger_col, dger_dc, dger_forall
-    public :: dger_arr, dger_elem, dger_pack, dger_mm, dger_reshape
+    public :: dger_arr, dger_elem, dger_pack, dger_ptr_matmul, dger_reshape
 #ifdef RECLU_BENCH_HAS_DGER_C
     public :: dger_c
 #endif
@@ -18,24 +18,22 @@ module rank1_update_kernels
         end subroutine
     end interface
 
-#ifdef RECLU_BENCH_HAS_DGER_C
-    interface
-        subroutine dger_c_ext(m, n, alpha, x, y, a, lda) bind(c, name="dger_c")
-            use, intrinsic :: iso_c_binding
-            integer(c_int), value :: m, n, lda
-            real(c_double), value :: alpha
-            real(c_double), intent(in)    :: x(*), y(*)
-            real(c_double), intent(inout) :: a(lda,*)
-        end subroutine
-    end interface
-#endif
-
 contains
 
 #ifdef RECLU_BENCH_HAS_DGER_C
     subroutine dger_c(alpha, a, x, y)
         real(dp), intent(in)    :: alpha, x(:), y(:)
         real(dp), intent(inout) :: a(:,:)
+        interface
+            subroutine dger_c_ext(m, n, alpha, x, y, a, lda) bind(c, name="dger_c")
+                use, intrinsic :: iso_c_binding
+                import :: dp
+                integer(c_int), value :: m, n, lda
+                real(c_double), value :: alpha
+                real(c_double), intent(in)    :: x(*), y(*)
+                real(c_double), intent(inout) :: a(lda,*)
+            end subroutine
+        end interface
         call dger_c_ext(size(a,1), size(a,2), alpha, x, y, a, size(a,1))
     end subroutine
 #endif
@@ -113,14 +111,14 @@ contains
 
     ! Wrapper for procedure-argument compatibility; target attribute on
     ! dummy arguments is not part of the abstract interface.
-    subroutine dger_mm(alpha, a, x, y)
+    subroutine dger_ptr_matmul(alpha, a, x, y)
         real(dp), intent(in)    :: alpha, x(:), y(:)
         real(dp), intent(inout) :: a(:,:)
-        call dger_mm_impl(alpha, a, x, y)
+        call dger_ptr_matmul_impl(alpha, a, x, y)
     end subroutine
 
     ! matmul via pointer reshape (avoids temporary allocation)
-    subroutine dger_mm_impl(alpha, a, x, y)
+    subroutine dger_ptr_matmul_impl(alpha, a, x, y)
         real(dp), intent(in)           :: alpha
         real(dp), intent(in),   target :: x(:), y(:)
         real(dp), intent(inout)        :: a(:,:)

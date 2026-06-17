@@ -1,7 +1,7 @@
 program rank1_update
     use iso_fortran_env, only: dp => real64, int64
     use rank1_update_kernels, only: rank1_update_kernel, dger_nested, dger_col, &
-        dger_dc, dger_forall, dger_arr, dger_elem, dger_pack, dger_mm, &
+        dger_dc, dger_forall, dger_arr, dger_elem, dger_pack, dger_ptr_matmul, &
         dger_reshape
 #ifdef RECLU_BENCH_HAS_DGER_C
     use rank1_update_kernels, only: dger_c
@@ -55,7 +55,7 @@ program rank1_update
     A = 0.0_dp; call dger_arr(alpha,A,x,y);     call assert_close("dger_arr",     A, A_ref, check_tol)
     A = 0.0_dp; call dger_elem(alpha,A,x,y);    call assert_close("dger_elem",    A, A_ref, check_tol)
     A = 0.0_dp; call dger_pack(alpha,A,x,y);    call assert_close("dger_pack",    A, A_ref, check_tol)
-    A = 0.0_dp; call dger_mm(alpha,A,x,y);      call assert_close("dger_mm",      A, A_ref, check_tol)
+    A = 0.0_dp; call dger_ptr_matmul(alpha,A,x,y); call assert_close("dger_ptr_matmul", A, A_ref, check_tol)
     A = 0.0_dp; call dger_reshape(alpha,A,x,y); call assert_close("dger_reshape", A, A_ref, check_tol)
     print '(A)', "All correctness checks passed."
     deallocate(A, A_ref, x, y)
@@ -89,7 +89,7 @@ program rank1_update
         call report(n, "dger_arr",     bench(dger_arr,     alpha, A, x, y))
         call report(n, "dger_elem",    bench(dger_elem,    alpha, A, x, y))
         call report(n, "dger_pack",    bench(dger_pack,    alpha, A, x, y))
-        call report(n, "dger_mm",      bench(dger_mm,      alpha, A, x, y))
+        call report(n, "dger_ptr_matmul", bench(dger_ptr_matmul, alpha, A, x, y))
         call report(n, "dger_reshape", bench(dger_reshape, alpha, A, x, y))
         print '()'
 
