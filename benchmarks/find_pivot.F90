@@ -48,7 +48,7 @@ module find_pivot
             use iso_c_binding, only: c_double, c_int
             integer(c_int) :: c_find_pivot_avx2
             real(c_double), intent(in) :: a(*)
-            integer(c_int), intent(in) :: n
+            integer(c_int), value :: n
         end function
     end interface
 #endif

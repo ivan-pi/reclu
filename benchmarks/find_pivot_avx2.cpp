@@ -1,16 +1,15 @@
-#include <stdint.h>
-#include <math.h>
+#include <cstdint>
+#include <cmath>
 
 #ifdef __AVX2__
 #include <immintrin.h>
 #endif
 
-extern "C" int32_t find_pivot_avx2(const double* a, const int32_t* n_ptr) {
-    int32_t n = *n_ptr;
+extern "C" int32_t find_pivot_avx2(const double* a, int32_t n) {
     if (n < 1) return 0;
 
     int32_t best_idx = 0;
-    double best_val = fabs(a[0]);
+    double best_val = std::abs(a[0]);
     int32_t i = 0;
 
 #ifdef __AVX2__
@@ -55,8 +54,11 @@ extern "C" int32_t find_pivot_avx2(const double* a, const int32_t* n_ptr) {
 #endif
 
     // Tail loop
+#ifdef __AVX2__
+    #pragma GCC unroll 1
+#endif
     for (; i < n; ++i) {
-        double abs_val = fabs(a[i]);
+        double abs_val = std::abs(a[i]);
         if (abs_val > best_val) {
             best_val = abs_val;
             best_idx = i;
