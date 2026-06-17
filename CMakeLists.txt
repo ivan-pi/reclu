@@ -6,6 +6,7 @@ project(reclu
     LANGUAGES CXX)
 
 option(RECLU_BUILD_TESTS "Build the reclu test suite" ON)
+option(RECLU_BUILD_BENCHMARKS "Build the standalone Fortran micro-benchmarks" OFF)
 
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
@@ -64,6 +65,11 @@ if(RECLU_USE_ISPC)
     message(STATUS "reclu: using experimental ISPC update kernels "
                    "(${CMAKE_ISPC_COMPILER}, --target=${RECLU_ISPC_TARGET}, "
                    "JBS=${RECLU_ISPC_JBS})")
+endif()
+
+# --- Benchmarks --------------------------------------------------------------
+if(RECLU_BUILD_BENCHMARKS)
+    add_subdirectory(benchmarks)
 endif()
 
 # --- Tests -------------------------------------------------------------------
