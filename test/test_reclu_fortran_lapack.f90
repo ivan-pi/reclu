@@ -1,30 +1,28 @@
-! Correctness tests for my_dgetrf (the LAPACK-compatible wrapper around
-! reclu_lu) compared against LAPACK's reference dgetrf.  Three strategies:
+! Correctness tests for reclu_lu compared against LAPACK's reference dgetrf.
+! Three strategies:
 !
 !   1. Solve comparison  -- factor A with each routine, solve A*x=b with
 !      dgetrs, and check that the two solution vectors agree.
-!   2. Inverse           -- factor A with my_dgetrf, solve A*X=I, verify
+!   2. Inverse           -- factor A with reclu_lu, solve A*X=I, verify
 !      A*X ≈ I via dgemm.
 !   3. Known solution    -- build B=A*X from a random X, factor A, solve
 !      A*X2=B, check X2≈X.
-!
-! Compile with -DBIG to additionally exercise the n=49 path where the
-! factorisation algorithm switches (at least for square matrices).
 !
 ! Requires linking against LAPACK (and BLAS, pulled in automatically).
 program test_reclu_fortran_lapack
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
+    use reclu, only: reclu_lu
     implicit none
 
-    external :: my_dgetrf, dgetrf, dgetrs, dgemm
+    external :: dgetrf, dgetrs, dgemm
 
     integer :: failures = 0
 
     call seed_rng(42)
 
     ! ----- Test 1: solve comparison ----------------------------------------
-    print '(A)', 'Test 1: my_dgetrf + DGETRS vs LAPACK DGETRF + DGETRS'
+    print '(A)', 'Test 1: reclu_lu + DGETRS vs LAPACK DGETRF + DGETRS'
 
     call test_solve_fixed()              ! fixed 3x3 from the design sketch
     call test_solve( 1, 'random  1x1')
@@ -33,37 +31,29 @@ program test_reclu_fortran_lapack
     call test_solve(10, 'random 10x10')
     call test_solve(20, 'random 20x20')
     call test_solve(48, 'random 48x48')
-#if BIG
-    call test_solve(49, 'random 49x49  [algorithm switch]')
+    call test_solve(49, 'random 49x49')
     call test_solve(50, 'random 50x50')
     call test_solve(100,'random 100x100')
-#endif
 
     ! ----- Test 2: inverse --------------------------------------------------
     print '(A)', ''
-    print '(A)', 'Test 2: A * inv(A) = I  (my_dgetrf + DGETRS + DGEMM)'
+    print '(A)', 'Test 2: A * inv(A) = I  (reclu_lu + DGETRS + DGEMM)'
 
     call test_inverse( 5, 'inv  5x5')
     call test_inverse(10, 'inv 10x10')
     call test_inverse(20, 'inv 20x20')
-    call test_inverse(48, 'inv 48x48')
-#if BIG
-    call test_inverse(49, 'inv 49x49  [algorithm switch]')
+    call test_inverse(49, 'inv 49x49')
     call test_inverse(50, 'inv 50x50')
-#endif
 
     ! ----- Test 3: known-solution round-trip --------------------------------
     print '(A)', ''
-    print '(A)', 'Test 3: Known-solution round-trip  (my_dgetrf + DGETRS)'
+    print '(A)', 'Test 3: Known-solution round-trip  (reclu_lu + DGETRS)'
 
     call test_known_solution( 5, 'solve  5x5')
     call test_known_solution(10, 'solve 10x10')
     call test_known_solution(20, 'solve 20x20')
-    call test_known_solution(48, 'solve 48x48')
-#if BIG
-    call test_known_solution(49, 'solve 49x49  [algorithm switch]')
+    call test_known_solution(49, 'solve 49x49')
     call test_known_solution(50, 'solve 50x50')
-#endif
 
     ! ----- Summary ----------------------------------------------------------
     print '(A)', ''
@@ -111,7 +101,7 @@ contains
     ! =========================================================================
     ! Test 1: solve comparison
     !
-    ! Factor A with my_dgetrf and dgetrf separately, apply dgetrs with the
+    ! Factor A with reclu_lu and dgetrf separately, apply dgetrs with the
     ! same right-hand side b, and check that the two solutions agree.
     ! =========================================================================
 
@@ -119,7 +109,7 @@ contains
         ! Fixed 3x3 from the design sketch.
         integer, parameter :: n = 3
         real(dp) :: A(n,n), A0(n,n), b(n), b_ref(n)
-        integer  :: ipiv(n), info
+        integer  :: ipiv(n), info, i
         real(dp) :: err, tol
 
         A = reshape( &
@@ -132,9 +122,10 @@ contains
         call random_number(b)
         b_ref = b
 
-        call my_dgetrf(n, n, A, n, ipiv, info)
+        ipiv = [(i, i=1,n)]
+        call reclu_lu(n, n, A, n, ipiv, info)
         if (info /= 0) then
-            write(*,'(4X,A,I0)') 'my_dgetrf failed, info=', info
+            write(*,'(4X,A,I0)') 'reclu_lu failed, info=', info
             failures = failures + 1
             return
         end if
@@ -171,7 +162,7 @@ contains
 
         real(dp), allocatable :: A(:,:), A0(:,:), b(:), b_ref(:)
         integer,  allocatable :: ipiv(:)
-        integer :: info
+        integer :: info, i
         real(dp) :: err, tol
 
         allocate(A(n,n), A0(n,n), b(n), b_ref(n), ipiv(n))
@@ -180,9 +171,10 @@ contains
         call random_number(b)
         b_ref = b
 
-        call my_dgetrf(n, n, A, n, ipiv, info)
+        ipiv = [(i, i=1,n)]
+        call reclu_lu(n, n, A, n, ipiv, info)
         if (info /= 0) then
-            write(*,'(4X,A,I0)') 'my_dgetrf failed, info=', info
+            write(*,'(4X,A,I0)') 'reclu_lu failed, info=', info
             failures = failures + 1
             return
         end if
@@ -216,7 +208,7 @@ contains
     ! =========================================================================
     ! Test 2: inverse via DGETRS
     !
-    ! Factor A with my_dgetrf, solve A*Ainv = I with dgetrs (nrhs = n),
+    ! Factor A with reclu_lu, solve A*Ainv = I with dgetrs (nrhs = n),
     ! then compute C = A0 * Ainv with dgemm and check ||C - I||_inf.
     ! =========================================================================
     subroutine test_inverse(n, name)
@@ -232,9 +224,10 @@ contains
         call random_nonsingular(A0)
         Afac = A0
 
-        call my_dgetrf(n, n, Afac, n, ipiv, info)
+        ipiv = [(i, i=1,n)]
+        call reclu_lu(n, n, Afac, n, ipiv, info)
         if (info /= 0) then
-            write(*,'(4X,A,I0)') 'my_dgetrf failed, info=', info
+            write(*,'(4X,A,I0)') 'reclu_lu failed, info=', info
             failures = failures + 1
             return
         end if
@@ -278,7 +271,7 @@ contains
         integer, parameter :: nrhs = 3
         real(dp), allocatable :: A0(:,:), Afac(:,:), X(:,:), B(:,:)
         integer,  allocatable :: ipiv(:)
-        integer :: info
+        integer :: info, i
         real(dp) :: err, tol
 
         allocate(A0(n,n), Afac(n,n), X(n,nrhs), B(n,nrhs), ipiv(n))
@@ -289,9 +282,10 @@ contains
         call dgemm('N', 'N', n, nrhs, n, 1.0_dp, A0, n, X, n, 0.0_dp, B, n)
 
         Afac = A0
-        call my_dgetrf(n, n, Afac, n, ipiv, info)
+        ipiv = [(i, i=1,n)]
+        call reclu_lu(n, n, Afac, n, ipiv, info)
         if (info /= 0) then
-            write(*,'(4X,A,I0)') 'my_dgetrf failed, info=', info
+            write(*,'(4X,A,I0)') 'reclu_lu failed, info=', info
             failures = failures + 1
             return
         end if

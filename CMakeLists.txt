@@ -128,19 +128,10 @@ if(RECLU_BUILD_TESTS)
         find_package(LAPACK)
         if(LAPACK_FOUND)
             add_executable(test_reclu_fortran_lapack
-                test/test_reclu_fortran_lapack.F90)
+                test/test_reclu_fortran_lapack.f90)
             target_link_libraries(test_reclu_fortran_lapack PRIVATE
                 reclu_fortran ${LAPACK_LIBRARIES})
             add_test(NAME reclu_fortran_lapack COMMAND test_reclu_fortran_lapack)
-
-            # Run the same driver with -DBIG to hit the n=49 algorithm-switch path.
-            add_executable(test_reclu_fortran_lapack_big
-                test/test_reclu_fortran_lapack.F90)
-            target_compile_definitions(test_reclu_fortran_lapack_big PRIVATE BIG=1)
-            target_link_libraries(test_reclu_fortran_lapack_big PRIVATE
-                reclu_fortran ${LAPACK_LIBRARIES})
-            add_test(NAME reclu_fortran_lapack_big
-                COMMAND test_reclu_fortran_lapack_big)
         else()
             message(STATUS
                 "LAPACK not found; skipping test_reclu_fortran_lapack")
