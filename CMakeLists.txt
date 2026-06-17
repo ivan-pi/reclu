@@ -30,33 +30,35 @@ if(OpenMP_CXX_FOUND)
 endif()
 
 # --- Experimental ISPC kernels -----------------------------------------------
-# Compile experiments/ispc/update_ispc.ispc to an object file and link it into
-# the library, defining RECLU_USE_ISPC so generic_lu.cpp dispatches to it. The
-# ispc invocation mirrors the original `ispc -O3 --target=avx2-i64x4` recipe.
+# Compile experiments/ispc/update_ispc.ispc with CMake's native ISPC language
+# support (CMake >= 3.19) and link it into the library, defining RECLU_USE_ISPC
+# so generic_lu.cpp dispatches to it. The compiler can be selected with
+# -DCMAKE_ISPC_COMPILER=/path/to/ispc.
 if(RECLU_USE_ISPC)
-    find_program(ISPC_EXECUTABLE ispc REQUIRED)
+    # OPTIONAL so configuration continues without an ISPC compiler, letting us
+    # emit a clearer diagnostic than the raw language-enable failure.
+    enable_language(ISPC OPTIONAL)
 
-    set(_reclu_ispc_src ${CMAKE_CURRENT_SOURCE_DIR}/experiments/ispc/update_ispc.ispc)
-    set(_reclu_ispc_obj ${CMAKE_CURRENT_BINARY_DIR}/update_ispc${CMAKE_CXX_OUTPUT_EXTENSION})
+    # With OPTIONAL, a missing compiler leaves CMAKE_ISPC_COMPILER as
+    # *-NOTFOUND rather than aborting; turn that into a clear configure error.
+    if(NOT CMAKE_ISPC_COMPILER)
+        message(FATAL_ERROR
+            "RECLU_USE_ISPC is ON but no ISPC compiler was found. Install ispc "
+            "or point CMake at it with -DCMAKE_ISPC_COMPILER=/path/to/ispc.")
+    endif()
 
-    add_custom_command(
-        OUTPUT ${_reclu_ispc_obj}
-        COMMAND ${ISPC_EXECUTABLE} -O3 --target=${RECLU_ISPC_TARGET}
-                -o ${_reclu_ispc_obj} ${_reclu_ispc_src}
-        DEPENDS ${_reclu_ispc_src}
-        VERBATIM
-        COMMENT "Compiling ISPC kernels (--target=${RECLU_ISPC_TARGET})")
-
-    # Tell CMake this is a prebuilt object, not something it should compile.
-    set_source_files_properties(${_reclu_ispc_obj} PROPERTIES
-        EXTERNAL_OBJECT TRUE
-        GENERATED TRUE)
-
-    target_sources(reclu PRIVATE ${_reclu_ispc_obj})
+    target_sources(reclu PRIVATE experiments/ispc/update_ispc.ispc)
     target_compile_definitions(reclu PRIVATE RECLU_USE_ISPC)
 
+    # Mirror the original `ispc -O3 --target=avx2-i64x4` recipe: the instruction
+    # set maps to ISPC's --target; -O3 is applied to ISPC sources only.
+    set_target_properties(reclu PROPERTIES
+        ISPC_INSTRUCTION_SETS "${RECLU_ISPC_TARGET}")
+    target_compile_options(reclu PRIVATE
+        $<$<COMPILE_LANGUAGE:ISPC>:-O3>)
+
     message(STATUS "reclu: using experimental ISPC update kernels "
-                   "(${ISPC_EXECUTABLE}, --target=${RECLU_ISPC_TARGET})")
+                   "(${CMAKE_ISPC_COMPILER}, --target=${RECLU_ISPC_TARGET})")
 endif()
 
 # --- Tests -------------------------------------------------------------------

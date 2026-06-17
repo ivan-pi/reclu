@@ -21,7 +21,8 @@ the update differs.
 
 ## Building
 
-ISPC must be installed and on `PATH`. Enable the experiment when configuring:
+The build uses CMake's native ISPC language support (`enable_language(ISPC)`,
+CMake >= 3.19). Enable the experiment when configuring:
 
 ```sh
 cmake -B build -DRECLU_USE_ISPC=ON
@@ -29,19 +30,22 @@ cmake --build build
 ctest --test-dir build      # the same test suite, now exercising the ISPC path
 ```
 
-The compilation ISA can be overridden (default `avx2-i64x4`):
+If `ispc` is not on `PATH`, point CMake at it explicitly:
+
+```sh
+cmake -B build -DRECLU_USE_ISPC=ON -DCMAKE_ISPC_COMPILER=/opt/ispc/bin/ispc
+```
+
+The compilation ISA can be overridden (default `avx2-i64x4`); it is forwarded
+to ISPC's `--target` via the `ISPC_INSTRUCTION_SETS` target property:
 
 ```sh
 cmake -B build -DRECLU_USE_ISPC=ON -DRECLU_ISPC_TARGET=avx512skx-i64x8
 ```
 
-CMake invokes ISPC with the same recipe used during the original experiments:
-
-```sh
-ispc -O3 --target=avx2-i64x4 -o update_ispc.o update_ispc.ispc
-```
-
-and links the resulting object into the `reclu` library.
+This reproduces the original experiment's recipe, `ispc -O3
+--target=avx2-i64x4`, with CMake compiling `update_ispc.ispc` and linking the
+resulting object into the `reclu` library.
 
 ## Notes
 
