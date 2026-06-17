@@ -121,6 +121,11 @@ contains
             real(dp), intent(inout) :: A(lda,n)
             real(dp), intent(in) :: b(m), c(:)
             integer :: i, j
+            ! `do concurrent` is used here purely to assert that the iterations
+            ! are independent, so the compiler may vectorize the loops without
+            ! the aliasing checks a plain loop would require (the b/c copies
+            ! supplied by update_trailing back that assertion up). It is NOT a
+            ! request for multi-threading or GPU offload.
 #if USE_DO_CONCURRENT
             do concurrent(j = k+1:n, i = k+1:m)
                 A(i,j) = A(i,j) - b(i) * c(j)
