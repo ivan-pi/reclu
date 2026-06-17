@@ -9,6 +9,7 @@
 #   reclu_cxx              reclu's C++ implementation (reclu_lu, the C ABI)
 #   dgetrf                 a vendor LAPACK's reference DGETRF, if available
 #   LinearAlgebra          Julia's LinearAlgebra.lu! (its default LAPACK backend)
+#   RF_generic_lufact      RecursiveFactorization's unblocked base-case kernel
 #   RecursiveFactorization RecursiveFactorization.jl -- what reclu is a port of
 #
 # Build the shared libraries (ccall needs *shared*, not static, libraries):
@@ -95,6 +96,16 @@ function getrf_wrapper(lib, sym)
     end
 end
 
+# RecursiveFactorization's unblocked base-case kernel (_generic_lufact!) -- the
+# direct analogue of reclu (both are unblocked DGETF2-style factorizations).
+# RecursiveFactorization.lu! falls back to it below its recursion threshold
+# (~40-48), so above that size the blocked lu! and this kernel diverge.
+function rf_generic_lufact!(A::Matrix{Float64})
+    ipiv = Vector{LinearAlgebra.BlasInt}(undef, minimum(size(A)))
+    RecursiveFactorization._generic_lufact!(A, Val(true), ipiv, zero(LinearAlgebra.BlasInt))
+    return A
+end
+
 # A vendor LAPACK exporting `dgetrf_`: explicit LAPACK_LIB, else Apple Accelerate.
 function vendor_lapack_lib()
     lib = get(ENV, "LAPACK_LIB", "")
@@ -124,7 +135,9 @@ let f = getrf_wrapper(vendor_lapack_lib(), :dgetrf_)   # vendor reference DGETRF
     f === nothing || push!(algs, get(ENV, "LAPACK_NAME", "dgetrf") => f)
 end
 push!(algs, "LinearAlgebra" => lu!)                    # Julia's default backend
-push!(algs, "RecursiveFactorization" => RecursiveFactorization.lu!)
+isdefined(RecursiveFactorization, :_generic_lufact!) &&  # RF unblocked base case
+    push!(algs, "RF_generic_lufact" => rf_generic_lufact!)
+push!(algs, "RecursiveFactorization" => RecursiveFactorization.lu!)  # RF blocked
 
 @info "Benchmarking variants" variants = first.(algs) LIBRECLU LIBRECLU_F
 
