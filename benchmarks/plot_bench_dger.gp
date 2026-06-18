@@ -43,7 +43,6 @@ set title "Rank-1 update: A = A + alpha*x*y^T strategies"
 set xlabel "n (panel size)"
 set ylabel ylabel
 set logscale x 10
-set xtics (5, 10, 20, 50, 100, 200, 500)
 set grid xtics ytics
 # kernel names contain underscores; noenhanced stops them becoming subscripts
 set key top left noenhanced
