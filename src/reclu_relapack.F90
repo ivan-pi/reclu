@@ -11,8 +11,8 @@
 ! The recursion is the Toledo (1997) scheme reclu_recursive already uses (the
 ! split functions are in fact identical); the distinguishing knob is ReLAPACK's
 ! CROSSOVER (see DEFAULT_CROSSOVER below). To keep reclu's BLAS-only footprint,
-! the base case uses reclu_lu in place of LAPACK's DGETF2 and the local `laswp`
-! helper in place of DLASWP; `info` uses reclu_recursive's first-failure
+! the base case uses reclu_lu in place of LAPACK's DGETF2 and reclu_recursive's
+! apply_perm (aliased to `laswp`) in place of DLASWP; `info` uses reclu_recursive's first-failure
 ! bookkeeping for LAPACK-compatible singular detection. (Per-procedure docs
 ! below cover each of these.)
 !
@@ -21,12 +21,15 @@ module reclu_relapack
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use reclu, only: reclu_lu
+    ! The batched row interchange is the same swap sequence as the recursive
+    ! kernel's apply_perm; reuse it here under ReLAPACK's original DLASWP name to
+    ! signal the lineage from the C library. Note apply_perm's argument order
+    ! (np, P, A, lda, ncol), which differs from LAPACK's DLASWP.
+    use reclu_recursive, only: laswp => apply_perm
     implicit none
     private
 
     public :: reclu_relapack_dgetrf
-    ! Exposed for unit testing (test/test_permutation.f90).
-    public :: laswp
 
     ! ReLAPACK's default crossover size (CROSSOVER in config.h). Column blocks of
     ! this width or narrower are factored by the unblocked panel kernel instead
@@ -85,7 +88,7 @@ contains
         ! row swaps to A_R, then U_R = L \ A_R via the unit-lower triangular solve.
         if (m < n) then
             rn = n - m
-            call laswp(rn, A(1, m+1), lda, m, ipiv)
+            call laswp(m, ipiv, A(1, m+1), lda, rn)
             call dtrsm('L', 'L', 'N', 'U', m, rn, 1.0_dp, A, lda, A(1, m+1), lda)
         end if
     end subroutine reclu_relapack_dgetrf
@@ -130,7 +133,7 @@ contains
         call dgetrf_rec(m, n1, A, lda, ipiv, info, crossover)
 
         ! apply pivots ipiv_T to A_R.
-        call laswp(n2, A(1, n1+1), lda, n1, ipiv)
+        call laswp(n1, ipiv, A(1, n1+1), lda, n2)
 
         ! A_TR = A_TL \ A_TR  (unit lower triangular solve in place).
         call dtrsm('L', 'L', 'N', 'U', n1, n2, 1.0_dp, A, lda, A(1, n1+1), lda)
@@ -146,7 +149,7 @@ contains
 
         ! apply pivots ipiv_B to A_BL, then shift the recorded pivots into this
         ! block's global frame.
-        call laswp(n1, A(n1+1, 1), lda, n2, ipiv(n1+1))
+        call laswp(n2, ipiv(n1+1), A(n1+1, 1), lda, n1)
         ipiv(n1+1:n) = ipiv(n1+1:n) + n1
     end subroutine dgetrf_rec
 
@@ -162,27 +165,5 @@ contains
             n1 = n / 2
         end if
     end function drec_split
-
-    ! Batched row interchanges, matching LAPACK's DLASWP with k1 = 1, k2 = np,
-    ! incx = 1: for i = 1..np swap rows i and ipiv(i) across all ncol columns of
-    ! the block at A. Used in place of DLASWP to avoid a LAPACK dependency.
-    subroutine laswp(ncol, A, lda, np, ipiv)
-        integer, intent(in) :: ncol, lda, np
-        integer, intent(in) :: ipiv(*)
-        real(dp), intent(inout) :: A(lda,*)
-
-        integer :: i, ip, j
-        real(dp) :: tmp
-
-        do i = 1, np
-            ip = ipiv(i)
-            if (ip == i) cycle
-            do j = 1, ncol
-                tmp = A(i, j)
-                A(i, j) = A(ip, j)
-                A(ip, j) = tmp
-            end do
-        end do
-    end subroutine laswp
 
 end module reclu_relapack

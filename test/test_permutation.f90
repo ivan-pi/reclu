@@ -1,8 +1,9 @@
-! Unit tests for the row-interchange helpers used by the recursive drivers:
-!   apply_perm (reclu_recursive) and laswp (reclu_relapack).
+! Unit tests for apply_perm (reclu_recursive), the DLASWP-style batched row
+! interchange shared by the recursive drivers (reclu_relapack aliases it to
+! `laswp`).
 !
-! Both apply a *sequence* of swaps in LAPACK DLASWP order: for i = 1..np swap
-! rows i and ipiv(i) across all columns. They are not a permutation-by-map, so
+! It applies a *sequence* of swaps in LAPACK DLASWP order: for i = 1..np swap
+! rows i and ipiv(i) across all columns. This is not a permutation-by-map, so
 ! the inverse of a sequence is the same swaps applied in reverse order, not the
 ! inverse permutation. The tests therefore check fixed/known cases and agreement
 ! with an independent row-order reference rather than a forward/inverse round
@@ -11,7 +12,6 @@ program test_permutation
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use reclu_recursive, only: apply_perm
-    use reclu_relapack, only: laswp
     implicit none
 
     integer, parameter :: szs(*) = [1, 2, 4, 8, 16, 32]
@@ -27,9 +27,6 @@ program test_permutation
         end do
         a = a0
         call apply_perm(4, ipiv, a, 4, 3)
-        if (.not. all(a == a0)) error stop 1
-        a = a0
-        call laswp(3, a, 4, 4, ipiv)
         if (.not. all(a == a0)) error stop 1
     end block
 
@@ -50,9 +47,6 @@ program test_permutation
         real(dp) :: a(4,2)
         a = a0
         call apply_perm(3, ipiv, a, 4, 2)
-        if (.not. all(a == expected)) error stop 2
-        a = a0
-        call laswp(2, a, 4, 3, ipiv)
         if (.not. all(a == expected)) error stop 2
     end block
 
@@ -84,10 +78,6 @@ program test_permutation
 
             aperm = a
             call apply_perm(n, ipiv, aperm, n, n)
-            if (.not. all(aperm == aref)) error stop 3
-
-            aperm = a
-            call laswp(n, aperm, n, n, ipiv)
             if (.not. all(aperm == aref)) error stop 3
 
             deallocate(a, aperm, aref, ipiv, order)
