@@ -102,16 +102,15 @@ contains
             ! addresses with lda keeps the trailing block in place too, so no
             ! array-section temporaries are created for either operand.
             interface
-                subroutine dger_c_kernel(m, n, alpha, x, y, incy, a, lda) &
+                subroutine dger_c_kernel(m, n, x, y, incy, a, lda) &
                         bind(c, name='dger_c')
                     import :: c_int, c_double
                     integer(c_int), value         :: m, n, incy, lda
-                    real(c_double), value         :: alpha
                     real(c_double), intent(in)    :: x(*), y(*)
                     real(c_double), intent(inout) :: a(*)
                 end subroutine
             end interface
-            call dger_c_kernel(m - k, n - k, -1.0_dp, &
+            call dger_c_kernel(m - k, n - k, &
                 A(k+1,k), A(k,k+1), lda, A(k+1,k+1), lda)
 #else
             ! Use another subroutine to provide aliasing guarantees

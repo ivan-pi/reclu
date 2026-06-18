@@ -46,7 +46,9 @@ inline void daxpy_c(int n, double alpha,
         y[i] += alpha * x[i];
 }
 
-// Rank-1 update  A += alpha * x * y^T  (the BLAS DGER operation), register-tiled.
+// Rank-1 update  A -= x * y^T, register-tiled. This is the LU trailing-submatrix
+// update (LAPACK DGETF2 hard-wires alpha = -one in its DGER call), so the scale
+// factor is fixed at -1 rather than a DGER-style alpha argument.
 //
 //   MR  number of 128-bit row vectors processed per pass (2*MR rows). Each x
 //       vector is loaded once and reused across the JBS columns.
@@ -65,28 +67,26 @@ inline void daxpy_c(int n, double alpha,
 // tiling). MR == 1 reproduces the single-row-vector kernel.
 template<int MR, int JBS>
 inline void dger_kernel(
-    int m, int n, double alpha,
+    int m, int n,
     const double * __restrict__ x,
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
-    if (alpha == 0.0) return;
     constexpr int RB = 2 * MR;   // rows handled per main-loop pass
     int j = 0;
 
 #ifdef __ARM_NEON
 #define matA(i, j) A[(i) + (j) * lda]
-    float64x2_t v_alpha = vdupq_n_f64(alpha);
 
     for (; j + (JBS - 1) < n; j += JBS) {
         float64x2_t ay[JBS];
         #pragma GCC unroll JBS
         for (int jj = 0; jj < JBS; jj++)
-            ay[jj] = vmulq_f64(v_alpha, vdupq_n_f64(y[(j + jj) * incy]));
+            ay[jj] = vdupq_n_f64(y[(j + jj) * incy]);
 
         int i = 0;
 
-        // Main MR x JBS micro-tile.
+        // Main MR x JBS micro-tile (vfmsq: A -= y * x).
         for (; i + (RB - 1) < m; i += RB) {
             float64x2_t vx[MR];
             #pragma GCC unroll MR
@@ -98,7 +98,7 @@ inline void dger_kernel(
                 #pragma GCC unroll MR
                 for (int ii = 0; ii < MR; ii++) {
                     float64x2_t va = vld1q_f64(&matA(i + 2 * ii, j + jj));
-                    va = vfmaq_f64(va, ay[jj], vx[ii]);
+                    va = vfmsq_f64(va, ay[jj], vx[ii]);
                     vst1q_f64(&matA(i + 2 * ii, j + jj), va);
                 }
             }
@@ -110,7 +110,7 @@ inline void dger_kernel(
             #pragma GCC unroll JBS
             for (int jj = 0; jj < JBS; jj++) {
                 float64x2_t va = vld1q_f64(&matA(i, j + jj));
-                va = vfmaq_f64(va, ay[jj], vx);
+                va = vfmsq_f64(va, ay[jj], vx);
                 vst1q_f64(&matA(i, j + jj), va);
             }
         }
@@ -121,7 +121,7 @@ inline void dger_kernel(
         for (; i < m; i++)
             #pragma GCC unroll JBS
             for (int jj = 0; jj < JBS; jj++)
-                matA(i, j + jj) += (alpha * y[(j + jj) * incy]) * x[i];
+                matA(i, j + jj) -= y[(j + jj) * incy] * x[i];
     }
 #undef matA
 #endif
@@ -129,7 +129,7 @@ inline void dger_kernel(
     // Column remainder: < JBS trailing columns left, one axpy each. Also the
     // sole path on non-NEON targets (j is still 0 here).
     for (; j < n; j++)
-        daxpy_c(m, alpha * y[j * incy], x, &A[j * lda]);
+        daxpy_c(m, -y[j * incy], x, &A[j * lda]);
 }
 
 #endif // RECLU_DGER_NEON_HPP
