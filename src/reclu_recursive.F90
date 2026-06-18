@@ -26,7 +26,7 @@ module reclu_recursive
 
     public :: reclu_rlu
     ! The DLASWP-style batched row interchange. Public so reclu_relapack can
-    ! reuse it (aliased there to `laswp`) and so it can be unit tested directly.
+    ! reuse it and so it can be unit tested directly.
     public :: apply_perm
 
     ! Defaults mirroring RecursiveFactorization.jl. `blocksize` is the column
