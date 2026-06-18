@@ -2,20 +2,21 @@
 // largest-magnitude element of a contiguous column, ties resolved to the lowest
 // index, or 0 when n < 1.
 //
-// A single entry point, find_pivot_c, picks the best implementation available
-// at compile time:
+// The file is organized as a set of fully self-contained, architecture-
+// specialized static kernels plus a canonical scalar one. The public symbol
+// find_pivot_c is just the #if/#elif/#else that dispatches to whichever kernel
+// the target supports, so the architecture choice is confined to one place:
 //
-//   __AVX2__                       -> AVX2 intrinsics (4 doubles/lane)
-//   __ARM_NEON && __aarch64__      -> NEON intrinsics (8 doubles/pass)
-//   otherwise                      -> a portable scalar fallback
+//   __AVX2__                       -> find_pivot_avx2 (4 doubles/lane)
+//   __ARM_NEON && __aarch64__      -> find_pivot_neon (8 doubles/pass)
+//   otherwise                      -> find_pivot_scalar (canonical C)
 //
-// Selecting the architecture here keeps the #if/#elif/#else confined to the C++
-// layer, so Fortran callers, tests and benchmarks use the one neutral symbol.
+// Exactly one kernel is compiled per build, so there are no unused helpers.
 //
-// Exposed with C linkage (stable, unmangled symbol) but deliberately not
-// declared in any public header. The symbol is visible in the reclu library, so
-// in-tree callers -- e.g. the Fortran pivot kernels' bind(c) interface --
-// resolve it at link time without it being part of the public API.
+// find_pivot_c is exposed with C linkage (stable, unmangled symbol) but
+// deliberately not declared in any public header. The symbol is visible in the
+// reclu library, so in-tree callers -- e.g. the Fortran pivot kernels' bind(c)
+// interface -- resolve it at link time without it being part of the public API.
 
 #include <cstdint>
 #include <cmath>
@@ -28,14 +29,19 @@
 #define RECLU_FIND_PIVOT_NEON 1
 #endif
 
-extern "C" int32_t find_pivot_c(const double* a, int32_t n) {
+namespace {
+
+#if defined(RECLU_FIND_PIVOT_AVX2)
+
+// AVX2: scan 4 doubles per lane, keeping a running (max-|value|, index) vector
+// updated with compare + blend, then fold to a scalar and finish the tail.
+int32_t find_pivot_avx2(const double* a, int32_t n) {
     if (n < 1) return 0;
 
     int32_t best_idx = 0;                 // 0-based until the +1 return
     double  best_val = std::fabs(a[0]);
     int32_t i = 0;
 
-#if defined(RECLU_FIND_PIVOT_AVX2)
     const int32_t vec_end = n - (n % 4);
     if (vec_end >= 4) {
         __m256d sign_bit = _mm256_set1_pd(-0.0);
@@ -74,12 +80,34 @@ extern "C" int32_t find_pivot_c(const double* a, int32_t n) {
             }
         }
     }
+
+    // Scalar tail: the < 4 trailing elements.
+    #pragma GCC unroll 1
+    for (; i < n; ++i) {
+        const double av = std::fabs(a[i]);
+        if (av > best_val) {
+            best_val = av;
+            best_idx = i;
+        }
+    }
+
+    return best_idx + 1;
+}
+
 #elif defined(RECLU_FIND_PIVOT_NEON)
-    // Branchless 4-way-unrolled argmax modeled on the code LLVM generates for
-    // RecursiveFactorization's _generic_lufact! pivot scan: four (max-|value|,
-    // index) accumulator pairs scan 8 doubles per pass, updated with compare +
-    // bit-select (vcgtq_f64/vbslq_* mirror the asm's fcmgt.2d / bit.16b), then
-    // folded to a scalar.
+
+// NEON: branchless 4-way-unrolled argmax modeled on the code LLVM generates for
+// RecursiveFactorization's _generic_lufact! pivot scan. Four (max-|value|,
+// index) accumulator pairs scan 8 doubles per pass, updated with compare +
+// bit-select (vcgtq_f64/vbslq_* mirror the asm's fcmgt.2d / bit.16b), then
+// folded to a scalar and finished with the tail.
+int32_t find_pivot_neon(const double* a, int32_t n) {
+    if (n < 1) return 0;
+
+    int32_t best_idx = 0;                 // 0-based until the +1 return
+    double  best_val = std::fabs(a[0]);
+    int32_t i = 0;
+
     const int32_t vec_end = n - (n % 8);
     if (vec_end >= 8) {
         float64x2_t m0 = vdupq_n_f64(0.0), m1 = m0, m2 = m0, m3 = m0;
@@ -135,12 +163,9 @@ extern "C" int32_t find_pivot_c(const double* a, int32_t n) {
             }
         }
     }
-#endif
 
-    // Scalar tail (and the whole scan when no SIMD path is compiled in).
-#if defined(RECLU_FIND_PIVOT_AVX2) || defined(RECLU_FIND_PIVOT_NEON)
+    // Scalar tail: the < 8 trailing elements.
     #pragma GCC unroll 1
-#endif
     for (; i < n; ++i) {
         const double av = std::fabs(a[i]);
         if (av > best_val) {
@@ -149,5 +174,39 @@ extern "C" int32_t find_pivot_c(const double* a, int32_t n) {
         }
     }
 
-    return best_idx + 1;   // 1-based, matching the Fortran callers
+    return best_idx + 1;
+}
+
+#else
+
+// Canonical scalar C: a single running-max pass, lowest index on ties.
+int32_t find_pivot_scalar(const double* a, int32_t n) {
+    if (n < 1) return 0;
+
+    int32_t best_idx = 0;                 // 0-based until the +1 return
+    double  best_val = std::fabs(a[0]);
+
+    for (int32_t i = 1; i < n; ++i) {
+        const double av = std::fabs(a[i]);
+        if (av > best_val) {
+            best_val = av;
+            best_idx = i;
+        }
+    }
+
+    return best_idx + 1;
+}
+
+#endif
+
+}  // namespace
+
+extern "C" int32_t find_pivot_c(const double* a, int32_t n) {
+#if defined(RECLU_FIND_PIVOT_AVX2)
+    return find_pivot_avx2(a, n);
+#elif defined(RECLU_FIND_PIVOT_NEON)
+    return find_pivot_neon(a, n);
+#else
+    return find_pivot_scalar(a, n);
+#endif
 }
