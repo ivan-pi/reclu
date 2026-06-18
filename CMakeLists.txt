@@ -107,9 +107,6 @@ if(RECLU_USE_ISPC)
 endif()
 
 # --- Experimental VCL (vector class) kernel ----------------------------------
-# All VCL-specific build logic (x86-64 guard, header fetch, tuning knobs) is
-# kept out of this file; the subdirectory attaches its kernel to the `reclu`
-# target defined above.
 if(RECLU_USE_VECTORCLASS)
     add_subdirectory(experiments/vectorclass)
 endif()
