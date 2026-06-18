@@ -107,7 +107,7 @@ inline void update_trailing(const MatrixView A, int k) {
      * contiguous (incx = 1) and the pivot row is read in place with incy = lda,
      * so no operand is copied. */
     dger_kernel<1, 6>(
-        A.rows - k - 1, A.cols - k - 1, -1.0,
+        A.rows - k - 1, A.cols - k - 1,
         &A(k + 1, k), &A(k, k + 1), A.lda, &A(k + 1, k + 1), A.lda);
 #else
     const int m = A.rows;

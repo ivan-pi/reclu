@@ -29,10 +29,10 @@ namespace {
 // Callable wrapper so a kernel instantiation can be a template argument.
 template<int MR, int JBS>
 struct Dger {
-    void operator()(int m, int n, double alpha,
+    void operator()(int m, int n,
                     const double* x, const double* y, int incy,
                     double* A, int lda) const {
-        dger_kernel<MR, JBS>(m, n, alpha, x, y, incy, A, lda);
+        dger_kernel<MR, JBS>(m, n, x, y, incy, A, lda);
     }
 };
 
@@ -43,7 +43,7 @@ template<class Kernel>
 inline void dger_lu_walk(int N, double* A, int lda, const Kernel& kern) {
     for (int k = 0; k < N - 1; ++k) {
         const int len = N - 1 - k;
-        kern(len, len, -1.0,
+        kern(len, len,
              &A[(k + 1) + k * lda],                // x: pivot column (incx = 1)
              &A[k + (k + 1) * lda], lda,           // y: pivot row    (incy = lda)
              &A[(k + 1) + (k + 1) * lda], lda);    // trailing block

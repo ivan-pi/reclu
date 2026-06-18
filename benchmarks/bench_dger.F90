@@ -31,7 +31,10 @@ program bench_dger
     end interface
 #endif
 
-    alpha = 1.0_dp
+    ! dger_c is now subtract-only (A -= x*y^T, the DGETF2 update); driving every
+    ! variant -- and the reference BLAS DGER -- with alpha = -1 keeps the
+    ! correctness comparison consistent across all of them.
+    alpha = -1.0_dp
 
     ! --- Correctness checks ---
     allocate(A(3,4), A_ref(3,4), x(3), y(4))
