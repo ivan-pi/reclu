@@ -32,14 +32,10 @@ set(RECLU_ISPC_JBS "4" CACHE STRING
 
 # Experimental: replace the C++ `update_trailing` kernel with the kernel in
 # experiments/vectorclass/update_vc.cpp, written with Agner Fog's Vector Class
-# Library (VCL). x86-64 only. See that folder's README.
+# Library (VCL). x86-64 only. The supporting build logic and its tuning cache
+# variables live in experiments/vectorclass/CMakeLists.txt, pulled in below only
+# when this option is ON. See that folder's README.
 option(RECLU_USE_VECTORCLASS "Use the experimental VCL (vector class) update kernel" OFF)
-set(RECLU_VCL_VEC "Vec4d" CACHE STRING
-    "VCL vector type for the update kernel (e.g. Vec4d, Vec8d)")
-set(RECLU_VCL_JBS "4" CACHE STRING
-    "Column block width (JBS) for the blocked VCL update kernel")
-set(RECLU_VCL_INCLUDE_DIR "" CACHE PATH
-    "Path to the VCL headers (dir containing vectorclass.h); if empty, VCL is fetched from GitHub")
 
 # BLAS is a mandatory dependency (required by the recursive LU kernel).
 find_package(BLAS REQUIRED)
@@ -111,46 +107,11 @@ if(RECLU_USE_ISPC)
 endif()
 
 # --- Experimental VCL (vector class) kernel ----------------------------------
+# All VCL-specific build logic (x86-64 guard, header fetch, tuning knobs) is
+# kept out of this file; the subdirectory attaches its kernel to the `reclu`
+# target defined above.
 if(RECLU_USE_VECTORCLASS)
-    if(RECLU_USE_ISPC)
-        message(FATAL_ERROR
-            "RECLU_USE_ISPC and RECLU_USE_VECTORCLASS are mutually exclusive: "
-            "both replace the C++ update_trailing kernel.")
-    endif()
-
-    # VCL wraps x86 SSE2/AVX/AVX-512 intrinsics and does not build on other ISAs.
-    if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-        message(FATAL_ERROR
-            "RECLU_USE_VECTORCLASS is ON but the target processor is "
-            "'${CMAKE_SYSTEM_PROCESSOR}'. Agner Fog's vector class library is "
-            "x86-64 only.")
-    endif()
-
-    # Locate the VCL headers: use a caller-provided path, or fetch version2 from
-    # GitHub (mirrors the Google Benchmark FetchContent recipe above).
-    if(RECLU_VCL_INCLUDE_DIR)
-        set(_reclu_vcl_include "${RECLU_VCL_INCLUDE_DIR}")
-    else()
-        include(FetchContent)
-        FetchContent_Declare(vectorclass
-            GIT_REPOSITORY https://github.com/vectorclass/version2.git
-            GIT_TAG v2.02.01)
-        FetchContent_MakeAvailable(vectorclass)
-        set(_reclu_vcl_include "${vectorclass_SOURCE_DIR}")
-    endif()
-
-    target_sources(reclu PRIVATE experiments/vectorclass/update_vc.cpp)
-    set_source_files_properties(experiments/vectorclass/update_vc.cpp
-        PROPERTIES INCLUDE_DIRECTORIES "${_reclu_vcl_include}")
-    target_compile_definitions(reclu PRIVATE
-        RECLU_USE_VECTORCLASS
-        RECLU_VCL_VEC=${RECLU_VCL_VEC}
-        RECLU_VCL_JBS=${RECLU_VCL_JBS})
-    # VCL version2 requires C++17.
-    target_compile_features(reclu PRIVATE cxx_std_17)
-    message(STATUS "reclu: using experimental VCL update kernel "
-                   "(headers: ${_reclu_vcl_include}, vec=${RECLU_VCL_VEC}, "
-                   "JBS=${RECLU_VCL_JBS})")
+    add_subdirectory(experiments/vectorclass)
 endif()
 
 # --- LAPACK (optional) -------------------------------------------------------
