@@ -31,8 +31,12 @@ if (!exists("outfile")) {
     outfile = (dot > 0 ? datafile[1:dot-1] : datafile) . '.png'
 }
 
-# Strategies in plotting order. Edit this list to add/remove strategies.
-strategies = "idamax maxloc loop_runmax reclu loop_cmp chunk8 chunk16 chunk32"
+# Strategies in plotting order. Edit this list to add/remove strategies, or
+# override it on the command line with
+#   gnuplot -e 'strategies="findmax blas turbo neon"' -c plot_bench_idamax.gp ...
+if (!exists("strategies")) {
+    strategies = "idamax maxloc loop_runmax reclu loop_cmp chunk8 chunk16 chunk32"
+}
 ycol   = 3
 ylabel = "throughput (Gelem/s)"
 
