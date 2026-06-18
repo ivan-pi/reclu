@@ -58,6 +58,12 @@ program test_reclu_recursive
     call test_singular_sweep(64, 'singular sweep 64x64')
 
     print '(A)', ''
+    print '(A)', 'Test 6: reference DGETRS compatibility (N and T, multi-RHS)'
+    call test_dgetrs_compat( 17, 4, 'dgetrs 17x17 nrhs=4')
+    call test_dgetrs_compat( 64, 3, 'dgetrs 64x64 nrhs=3')
+    call test_dgetrs_compat(100, 5, 'dgetrs 100x100 nrhs=5')
+
+    print '(A)', ''
     if (failures == 0) then
         print '(A)', 'All tests passed.'
     else
@@ -192,6 +198,53 @@ contains
         tol = real(n, dp) * 100.0_dp * epsilon(1.0_dp)
         write(*,'(4X,A,ES10.3,A,ES10.3)') 'err=', err, '  tol=', tol
         call check(err <= tol, name)
+    end subroutine
+
+    ! End-to-end compatibility with the reference LAPACK DGETRS: factor with our
+    ! routine, then solve through DGETRS and check the residual against the
+    ! ORIGINAL matrix (ground truth, independent of LAPACK's own factorization).
+    ! Both 'N' and 'T' are checked; the 'T' path makes DGETRS apply the pivots in
+    ! reverse, so this pins the LAPACK pivot-array convention in both directions.
+    subroutine test_dgetrs_compat(n, nrhs, name)
+        integer,      intent(in) :: n, nrhs
+        character(*), intent(in) :: name
+        real(dp), allocatable :: A(:,:), A0(:,:), B(:,:), X(:,:), R(:,:)
+        integer,  allocatable :: ipiv(:)
+        integer  :: info
+        real(dp) :: err, tol
+
+        allocate(A(n,n), A0(n,n), B(n,nrhs), X(n,nrhs), R(n,nrhs), ipiv(n))
+        call random_nice(A)
+        A0 = A
+        call random_number(B)
+
+        ipiv = 0
+        call reclu_rlu(n, n, A, n, ipiv, info, blocksize=BS, threshold=THR)
+        if (info /= 0) then
+            write(*,'(4X,A,I0)') 'reclu_rlu failed, info=', info
+            failures = failures + 1
+            return
+        end if
+
+        tol = real(n, dp) * 1000.0_dp * epsilon(1.0_dp)
+
+        ! 'N': solve A0 * X = B, residual R = A0*X - B.
+        X = B
+        call dgetrs('N', n, nrhs, A, n, ipiv, X, n, info)
+        R = B
+        call dgemm('N', 'N', n, nrhs, n, 1.0_dp, A0, n, X, n, -1.0_dp, R, n)
+        err = maxval(abs(R))
+        write(*,'(4X,A,ES10.3,A,ES10.3)') 'N: max|A*x-b|=', err, '  tol=', tol
+        call check(info == 0 .and. err <= tol, name // ' [N]')
+
+        ! 'T': solve A0^T * X = B, residual R = A0^T*X - B.
+        X = B
+        call dgetrs('T', n, nrhs, A, n, ipiv, X, n, info)
+        R = B
+        call dgemm('T', 'N', n, nrhs, n, 1.0_dp, A0, n, X, n, -1.0_dp, R, n)
+        err = maxval(abs(R))
+        write(*,'(4X,A,ES10.3,A,ES10.3)') 'T: max|A^T*x-b|=', err, '  tol=', tol
+        call check(info == 0 .and. err <= tol, name // ' [T]')
     end subroutine
 
     ! The blocked scheme is a drop-in for DGETRF, so the pivot sequence must be

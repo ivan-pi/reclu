@@ -48,6 +48,7 @@ add_library(reclu
     src/reclu_pivot_kernels.F90
     src/reclu_rank1_update_kernels.F90
     src/reclu_recursive.F90
+    src/reclu_relapack.F90
     src/reclu_dgetrf.F90)
 add_library(reclu::reclu ALIAS reclu)
 
@@ -197,9 +198,15 @@ if(RECLU_BUILD_TESTS)
         add_executable(test_reclu_recursive test/test_reclu_recursive.f90)
         target_link_libraries(test_reclu_recursive PRIVATE reclu ${LAPACK_LIBRARIES})
         add_test(NAME reclu_recursive COMMAND test_reclu_recursive)
+
+        # ReLAPACK-style recursive kernel vs LAPACK.
+        add_executable(test_reclu_relapack test/test_reclu_relapack.f90)
+        target_link_libraries(test_reclu_relapack PRIVATE reclu ${LAPACK_LIBRARIES})
+        add_test(NAME reclu_relapack COMMAND test_reclu_relapack)
     else()
         message(STATUS
             "LAPACK not found; skipping test_reclu_fortran_lapack, "
-            "test_reclu_dgetf2, test_reclu_dgetrf, test_reclu_recursive")
+            "test_reclu_dgetf2, test_reclu_dgetrf, test_reclu_recursive, "
+            "test_reclu_relapack")
     endif()
 endif()
