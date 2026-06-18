@@ -138,6 +138,13 @@ if(RECLU_BUILD_TESTS)
         target_link_libraries(test_reclu_fortran PRIVATE reclu_fortran)
         add_test(NAME reclu_fortran COMMAND test_reclu_fortran)
 
+        # Systematic size sweep adapted from the upstream Julia test suite
+        # (square/rectangular, reconstruction + e_n solve + singular info).
+        # Self-contained: no LAPACK link required.
+        add_executable(test_reclu_sweep test/test_reclu_sweep.f90)
+        target_link_libraries(test_reclu_sweep PRIVATE reclu_fortran)
+        add_test(NAME reclu_sweep COMMAND test_reclu_sweep)
+
         # Pivot-search kernels (benchmarks/find_pivot.F90). Compiled directly so
         # the test does not depend on the optional benchmark build. A BLAS, if
         # present, additionally exercises the reference idamax variant.
