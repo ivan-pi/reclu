@@ -98,7 +98,7 @@ call reclu_lu(m, n, A, lda, ipiv, info)   ! identical call site
 The triangular solve and Schur-complement update are delegated to the BLAS
 level-3 routines `DTRSM`/`DGEMM`; since BLAS is a mandatory dependency of the
 `reclu` target, this kernel is always built. Optional trailing arguments
-`blocksize` and `threshold` tune the recursion; the defaults are sensible.
+`blocksize` and `threshold` tune the recursion.
 Currently double precision and single-threaded.
 
 ## Usage (C / C++)
