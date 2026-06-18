@@ -29,7 +29,7 @@ program bench_idamax_tri
 
     ! Matrix order N. The pass touches N(N+1)/2 elements, so the largest sizes
     ! here already scan as many elements as the largest panel in bench_idamax.
-    integer, parameter :: sizes(*) = [5, 10, 20, 30, 40, 50, 100, 200, 500]
+    integer, parameter :: sizes(*) = [5, 10, 20, 30, 40, 50, 100, 200]
 
     real(dp), allocatable :: a(:,:)
     integer  :: n, k
