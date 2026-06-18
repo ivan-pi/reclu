@@ -7,6 +7,7 @@ project(reclu
 
 option(RECLU_BUILD_TESTS "Build the reclu test suite" ON)
 option(RECLU_BUILD_BENCHMARKS "Build the standalone Fortran micro-benchmarks" OFF)
+option(RECLU_BUILD_CXX_BENCH "Build the C++ kernel micro-benchmarks (fetches Google Benchmark)" OFF)
 option(RECLU_BUILD_FORTRAN "Build the Fortran reclu module/library" ON)
 
 # Switches forwarded to the Fortran preprocessor (see src/reclu_dgetrf.F90 and
@@ -123,6 +124,38 @@ endif()
 # --- Benchmarks --------------------------------------------------------------
 if(RECLU_BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
+endif()
+
+# --- C++ kernel micro-benchmarks ---------------------------------------------
+# Optional Google Benchmark-based sweep of the rank-1 update (DGER) register
+# tile. Independent of the Fortran benchmarks above; fetches Google Benchmark.
+if(RECLU_BUILD_CXX_BENCH)
+    include(FetchContent)
+
+    # Build only Google Benchmark's own library, not its test suite -- the
+    # latter pulls in a GoogleTest dependency we do not want to fetch.
+    set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+    # Keep Google Benchmark out of this project's `install` set.
+    set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    # Google Benchmark builds itself with -Werror by default; a newer compiler
+    # emitting a new warning would then fail our build, so disable it.
+    set(BENCHMARK_ENABLE_WERROR OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(googlebenchmark
+        GIT_REPOSITORY https://github.com/google/benchmark.git
+        GIT_TAG v1.9.5)
+    FetchContent_MakeAvailable(googlebenchmark)
+
+    add_executable(bench_kernels benchmarks/bench_kernels.cpp)
+    target_link_libraries(bench_kernels PRIVATE benchmark::benchmark)
+    # The DGER kernel is header-only (src/dger_neon.hpp); make src/ visible.
+    target_include_directories(bench_kernels PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    # C++17: Google Benchmark requires >= C++14; nothing here caps the upper end.
+    target_compile_features(bench_kernels PRIVATE cxx_std_17)
+
+    # NOTE: optimization/architecture flags are intentionally left to the user
+    # (e.g. -DCMAKE_BUILD_TYPE=Release plus CMAKE_CXX_FLAGS / a toolchain file).
+    # -march=native is x86-only and rejected by Arm compilers, so it is not set
+    # here; on AArch64 NEON is already enabled by the base ABI.
 endif()
 
 # --- Tests -------------------------------------------------------------------
