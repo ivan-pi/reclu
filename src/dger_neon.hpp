@@ -114,6 +114,10 @@ inline void dger_kernel(
                 vst1q_f64(&matA(i, j + jj), va);
             }
         }
+        // Cold path: at most one row left (the i += 2 loop drains the rest), so
+        // do not unroll it -- that would only replicate the JBS-wide body. Use
+        // factor 1 (not 0): Clang rejects "unroll 0", both accept "unroll 1".
+        #pragma GCC unroll 1
         for (; i < m; i++)
             #pragma GCC unroll JBS
             for (int jj = 0; jj < JBS; jj++)
