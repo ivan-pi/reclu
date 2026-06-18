@@ -64,7 +64,9 @@ target_include_directories(reclu PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 
-target_compile_features(reclu PUBLIC cxx_std_11)
+# C++17 is required for the `if constexpr` tail-handling switch in
+# src/dger_avx2.hpp (the vec_rem template flag).
+target_compile_features(reclu PUBLIC cxx_std_17)
 
 # Emit/consume .mod files from a dedicated directory and expose it so
 # downstream targets can `use reclu`, `use reclu_recursive`, etc.

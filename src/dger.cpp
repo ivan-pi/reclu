@@ -17,7 +17,7 @@ void dger_c(int m, int n,
 #if defined(__ARM_NEON)
     dger_kernel<1, 6>(m, n, x, y, incy, A, lda);
 #elif defined(__AVX2__) && defined(__FMA__)
-    dger_kernel<2, 4>(m, n, x, y, incy, A, lda);
+    dger_kernel<2, 4, /*vec_rem=*/true>(m, n, x, y, incy, A, lda);
 #else
     dger_kernel<1, 4>(m, n, x, y, incy, A, lda);   // scalar fallback
 #endif
