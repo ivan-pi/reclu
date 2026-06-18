@@ -132,10 +132,14 @@ endif()
 if(RECLU_BUILD_CXX_BENCH)
     include(FetchContent)
 
-    set(BENCHMARK_ENABLE_TESTING     OFF CACHE BOOL "" FORCE)
-    set(BENCHMARK_ENABLE_INSTALL     OFF CACHE BOOL "" FORCE)
-    set(BENCHMARK_ENABLE_GTEST_TESTS OFF CACHE BOOL "" FORCE)
-    set(BENCHMARK_ENABLE_WERROR      OFF CACHE BOOL "" FORCE)
+    # Build only Google Benchmark's own library, not its test suite -- the
+    # latter pulls in a GoogleTest dependency we do not want to fetch.
+    set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+    # Keep Google Benchmark out of this project's `install` set.
+    set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    # Google Benchmark builds itself with -Werror by default; a newer compiler
+    # emitting a new warning would then fail our build, so disable it.
+    set(BENCHMARK_ENABLE_WERROR OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(googlebenchmark
         GIT_REPOSITORY https://github.com/google/benchmark.git
         GIT_TAG v1.9.5)
@@ -145,15 +149,13 @@ if(RECLU_BUILD_CXX_BENCH)
     target_link_libraries(bench_kernels PRIVATE benchmark::benchmark)
     # The DGER kernel is header-only (src/dger_neon.hpp); make src/ visible.
     target_include_directories(bench_kernels PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_compile_features(bench_kernels PRIVATE cxx_std_14)
+    # C++17: Google Benchmark requires >= C++14; nothing here caps the upper end.
+    target_compile_features(bench_kernels PRIVATE cxx_std_17)
 
-    # Force -O3 -march=native on the kernel TU so the NEON tile is emitted even
-    # in non-Release builds (the whole point is to measure the optimized code).
-    include(CheckCXXCompilerFlag)
-    check_cxx_compiler_flag("-march=native" RECLU_HAS_MARCH_NATIVE)
-    if(RECLU_HAS_MARCH_NATIVE)
-        target_compile_options(bench_kernels PRIVATE -O3 -march=native)
-    endif()
+    # NOTE: optimization/architecture flags are intentionally left to the user
+    # (e.g. -DCMAKE_BUILD_TYPE=Release plus CMAKE_CXX_FLAGS / a toolchain file).
+    # -march=native is x86-only and rejected by Arm compilers, so it is not set
+    # here; on AArch64 NEON is already enabled by the base ABI.
 endif()
 
 # --- Tests -------------------------------------------------------------------
