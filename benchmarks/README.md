@@ -11,7 +11,8 @@ cmake --build build --config Release
 ```
 
 The scripts find the library automatically under `../build` (override with the
-`RECLU_LIB` / `RECLU_FORTRAN_LIB` environment variables).
+`RECLU_LIB` environment variable). A single `libreclu` now exports the C++
+kernel and both Fortran drop-ins.
 
 ## Julia packages
 

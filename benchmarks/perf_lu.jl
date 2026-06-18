@@ -22,13 +22,13 @@
 # and the variant names line up too, so benchmarks/plot_bench_lu.gp reuses it.
 #
 # Environment overrides (all optional):
-#   RECLU_LIB           path to the reclu C++ shared library
-#   RECLU_FORTRAN_LIB   path to the reclu Fortran shared library
-#   RECLU_RECURSIVE_LIB path to the reclu recursive (blocked) shared library
+#   RECLU_LIB           path to the reclu shared library (libreclu); it exports
+#                       the C++ kernel (reclu_lu) and both Fortran drop-ins
+#                       (reclu_dgetf2_, reclu_dgetrf_)
 #   LAPACK_LIB          path to a vendor LAPACK with a `dgetrf_` symbol
 #                       (defaults to Apple Accelerate on macOS)
 #   LAPACK_NAME         label for that vendor variant (default "dgetrf")
-# Libraries are otherwise found automatically under ../build.
+# The reclu library is otherwise found automatically under ../build.
 
 using BenchmarkTools, Random, LinearAlgebra, Libdl, Printf, RecursiveFactorization
 
@@ -49,13 +49,13 @@ function find_lib(names, envvar)
     return isempty(lib) ? nothing : lib
 end
 
+# A single library, libreclu, now exports the C++ kernel and both Fortran
+# drop-ins (reclu_dgetf2_, reclu_dgetrf_).
 const LIBRECLU = let lib = find_lib(["libreclu", "reclu"], "RECLU_LIB")
-    lib === nothing && error("reclu C++ library not found; build with " *
+    lib === nothing && error("reclu library not found; build with " *
                              "-DBUILD_SHARED_LIBS=ON or set RECLU_LIB")
     lib
 end
-const LIBRECLU_F = find_lib(["libreclu_fortran", "reclu_fortran"], "RECLU_FORTRAN_LIB")
-const LIBRECLU_R = find_lib(["libreclu_recursive", "reclu_recursive"], "RECLU_RECURSIVE_LIB")
 
 # C++ reclu: void reclu_lu(int m, int n, double *A, int lda, int *ipiv, int *info)
 # -- C ABI, scalars passed by value.
@@ -122,10 +122,10 @@ end
 # Variant names must be single tokens (plot_bench_lu.gp selects rows with
 # `awk '$3==k'`) and match the Fortran bench_lu names where they overlap.
 algs = Pair{String, Function}[]
-let f = getrf_wrapper(LIBRECLU_F, :reclu_dgetf2_)      # reclu unblocked drop-in
+let f = getrf_wrapper(LIBRECLU, :reclu_dgetf2_)        # reclu unblocked drop-in
     f === nothing || push!(algs, "reclu" => f)
 end
-let f = getrf_wrapper(LIBRECLU_R, :reclu_dgetrf_)      # reclu blocked drop-in
+let f = getrf_wrapper(LIBRECLU, :reclu_dgetrf_)        # reclu blocked drop-in
     f === nothing || push!(algs, "reclu_rlu" => f)
 end
 push!(algs, "reclu_cxx" => reclu_lu!)                  # reclu C++ (C ABI)
@@ -137,12 +137,12 @@ isdefined(RecursiveFactorization, :_generic_lufact!) &&  # RF unblocked base cas
     push!(algs, "RF_generic_lufact" => rf_generic_lufact!)
 push!(algs, "RecursiveFactorization" => RecursiveFactorization.lu!)  # RF blocked
 
-@info "Benchmarking variants" variants = first.(algs) LIBRECLU LIBRECLU_F LIBRECLU_R
+@info "Benchmarking variants" variants = first.(algs) LIBRECLU
 
 # Columns: n, lda, variant, GFLOP/s, time(s) -- matching the Fortran bench_lu
 # table so benchmarks/plot_bench_lu.gp (which reads columns 1 and 4) reuses it.
 @printf("# %5s %6s  %-24s %10s  %12s\n", "n", "lda", "variant", "GFLOP/s", "time(s)")
-for n in 4:8:500
+for n in 8:16:500
     A = rand(MersenneTwister(123), n, n)
     for (name, f) in algs
         bt = @belapsed $f(B) setup=(B = copy($A))
