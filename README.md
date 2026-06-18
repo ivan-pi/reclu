@@ -133,7 +133,7 @@ full contract.
 | `src/reclu_rank1_update_kernels.F90`| Rank-1 trailing-update kernels for the Fortran LU.|
 | `src/generic_lu.cpp`                | C++ implementation.                               |
 | `src/dger_neon.cpp`                 | NEON rank-1 update (`dger_c`) kernel.             |
-| `src/find_pivot_neon.cpp`           | NEON pivot-search kernel.                         |
+| `src/find_pivot.cpp`                | Pivot-search kernel (`find_pivot_c`): AVX2/NEON/scalar. |
 | `include/reclu.h`                   | Public C header.                                  |
 | `test/`                             | Fortran and C++ tests.                            |
 | `benchmarks/`                       | Fortran and C++ micro-benchmarks.                 |

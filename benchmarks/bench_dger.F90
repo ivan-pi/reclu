@@ -2,10 +2,7 @@ program bench_dger
     use iso_fortran_env, only: dp => real64, int64
     use reclu_rank1_update_kernels, only: rank1_update_kernel, dger_nested, dger_col, &
         dger_dc, dger_forall, dger_arr, dger_elem, dger_pack, dger_ptr_matmul, &
-        dger_reshape
-#ifdef RECLU_BENCH_HAS_DGER_C
-    use reclu_rank1_update_kernels, only: dger_c
-#endif
+        dger_reshape, dger_c
     implicit none
 
     integer, parameter :: sizes(*) = [5, 10, 20, 50, 100, 200, 500]
@@ -43,10 +40,8 @@ program bench_dger
 
     A = 0.0_dp; call dger(3,4,alpha,x,1,y,1,A,3)
     call assert_close("dger",         A, A_ref, check_tol)
-#ifdef RECLU_BENCH_HAS_DGER_C
     A = 0.0_dp; call dger_c(alpha, A, x, y)
     call assert_close("dger_c",       A, A_ref, check_tol)
-#endif
     A = 0.0_dp; call dger_nested(alpha,A,x,y);  call assert_close("dger_nested",  A, A_ref, check_tol)
     A = 0.0_dp; call dger_col(alpha,A,x,y);     call assert_close("dger_col",     A, A_ref, check_tol)
     A = 0.0_dp; call dger_dc(alpha,A,x,y);      call assert_close("dger_dc",      A, A_ref, check_tol)
@@ -76,9 +71,7 @@ program bench_dger
         end do
 
         call report(n, "dger",         bench_blas(n, n, alpha, A, n, x, 1, y, 1))
-#ifdef RECLU_BENCH_HAS_DGER_C
         call report(n, "dger_c",       bench(dger_c,      alpha, A, x, y))
-#endif
         call report(n, "dger_nested",  bench(dger_nested,  alpha, A, x, y))
         call report(n, "dger_col",     bench(dger_col,     alpha, A, x, y))
         call report(n, "dger_dc",      bench(dger_dc,      alpha, A, x, y))

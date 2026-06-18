@@ -20,9 +20,7 @@ program bench_idamax_tri
         find_pivot_runmax, find_pivot_reclu, find_pivot_cmp, &
         find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
     use reclu_pivot_kernels, only: find_pivot_idamax
-#ifdef __AVX2__
-    use reclu_pivot_kernels, only: find_pivot_avx2
-#endif
+    use reclu_pivot_kernels, only: find_pivot_c
     implicit none
 
     ! Matrix order N. The pass touches N(N+1)/2 elements, so the largest sizes
@@ -62,9 +60,7 @@ program bench_idamax_tri
         call report(n, "chunk8",      bench(find_pivot_chunk8,  n, a))
         call report(n, "chunk16",     bench(find_pivot_chunk16, n, a))
         call report(n, "chunk32",     bench(find_pivot_chunk32, n, a))
-#ifdef __AVX2__
-        call report(n, "avx2",        bench(find_pivot_avx2,    n, a))
-#endif
+        call report(n, "find_pivot_c", bench(find_pivot_c,      n, a))
         print '()'
 
         deallocate(a)

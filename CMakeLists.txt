@@ -42,8 +42,7 @@ find_package(BLAS REQUIRED)
 add_library(reclu
     src/generic_lu.cpp
     src/dger_neon.cpp
-    src/find_pivot_neon.cpp
-    benchmarks/find_pivot_avx2.cpp
+    src/find_pivot.cpp
     src/reclu.F90
     src/reclu_dgetf2.F90
     src/reclu_pivot_kernels.F90
