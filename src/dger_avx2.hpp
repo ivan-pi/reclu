@@ -93,8 +93,8 @@ inline void dger_kernel(
             }
         }
 
-        // Row remainder: one 256-bit vector (4 rows) at a time, then a scalar
-        // tail of the < 4 trailing rows.
+        // Row remainder: full 256-bit vectors (4 rows) at a time, draining down
+        // to the last < 4 rows.
         for (; i + 3 < m; i += 4) {
             __m256d vx = _mm256_loadu_pd(&x[i]);
             for (int jj = 0; jj < JBS; jj++) {
@@ -103,14 +103,24 @@ inline void dger_kernel(
                 _mm256_storeu_pd(&matA(i, j + jj), va);
             }
         }
-        // Cold path: at most three rows left (the i += 4 loop drains the rest),
-        // so do not unroll the outer loop -- that would only replicate the
-        // JBS-wide body. Use factor 1 (not 0): Clang rejects "unroll 0", both
-        // accept "unroll 1".
-        #pragma GCC unroll 1
-        for (; i < m; i++)
-            for (int jj = 0; jj < JBS; jj++)
-                matA(i, j + jj) -= y[(j + jj) * incy] * x[i];
+
+        // Masked tail: the < 4 trailing rows in one masked pass instead of a
+        // scalar loop. The mask sets the first `rem` of the 4 lanes -- e.g.
+        // rem = 3 gives (3,2,1,0) > 0 = (T,T,T,F) -- so the load/FMA/store touch
+        // only valid rows. maskstore leaves the masked-off tail bytes (beyond
+        // row m) untouched.
+        const int rem = m - i;
+        if (rem > 0) {
+            const __m256i mask = _mm256_cmpgt_epi64(
+                _mm256_setr_epi64x(rem, rem - 1, rem - 2, rem - 3),
+                _mm256_setzero_si256());
+            const __m256d vx = _mm256_maskload_pd(&x[i], mask);
+            for (int jj = 0; jj < JBS; jj++) {
+                __m256d va = _mm256_maskload_pd(&matA(i, j + jj), mask);
+                va = _mm256_fnmadd_pd(ay[jj], vx, va);
+                _mm256_maskstore_pd(&matA(i, j + jj), mask, va);
+            }
+        }
     }
 #undef matA
 #endif
