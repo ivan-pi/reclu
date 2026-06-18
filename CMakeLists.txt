@@ -151,9 +151,21 @@ if(RECLU_BUILD_TESTS)
     add_test(NAME reclu_lu COMMAND test_reclu_lu)
 
     if(RECLU_BUILD_FORTRAN)
-        add_executable(test_reclu_fortran test/test_reclu_fortran.f90)
+        # The reconstruction-based tests are compiled once against the unblocked
+        # kernel and, when the BLAS-backed recursive library is available, a
+        # second time against the recursively blocked kernel. The single source
+        # serves both via -DRECLU_TEST_RECURSIVE (reclu_rlu shares the reclu_lu
+        # calling convention).
+        add_executable(test_reclu_fortran test/test_reclu_fortran.F90)
         target_link_libraries(test_reclu_fortran PRIVATE reclu_fortran)
         add_test(NAME reclu_fortran COMMAND test_reclu_fortran)
+
+        if(TARGET reclu_recursive)
+            add_executable(test_reclu_fortran_recursive test/test_reclu_fortran.F90)
+            target_link_libraries(test_reclu_fortran_recursive PRIVATE reclu_recursive)
+            target_compile_definitions(test_reclu_fortran_recursive PRIVATE RECLU_TEST_RECURSIVE=1)
+            add_test(NAME reclu_fortran_recursive COMMAND test_reclu_fortran_recursive)
+        endif()
 
         # Pivot-search kernels (benchmarks/find_pivot.F90). Compiled directly so
         # the test does not depend on the optional benchmark build. A BLAS, if
@@ -186,10 +198,24 @@ if(RECLU_BUILD_TESTS)
         find_package(LAPACK)
         if(LAPACK_FOUND)
             add_executable(test_reclu_fortran_lapack
-                test/test_reclu_fortran_lapack.f90)
+                test/test_reclu_fortran_lapack.F90)
             target_link_libraries(test_reclu_fortran_lapack PRIVATE
                 reclu_fortran ${LAPACK_LIBRARIES})
             add_test(NAME reclu_fortran_lapack COMMAND test_reclu_fortran_lapack)
+
+            # Same comparison suite, run against the recursively blocked kernel.
+            # The size sweep reaches well past the recursion threshold, so the
+            # blocked path is genuinely exercised here.
+            if(TARGET reclu_recursive)
+                add_executable(test_reclu_fortran_lapack_recursive
+                    test/test_reclu_fortran_lapack.F90)
+                target_link_libraries(test_reclu_fortran_lapack_recursive PRIVATE
+                    reclu_recursive ${LAPACK_LIBRARIES})
+                target_compile_definitions(test_reclu_fortran_lapack_recursive PRIVATE
+                    RECLU_TEST_RECURSIVE=1)
+                add_test(NAME reclu_fortran_lapack_recursive
+                    COMMAND test_reclu_fortran_lapack_recursive)
+            endif()
 
             add_executable(test_reclu_dgetrf test/test_reclu_dgetrf.F90)
             target_link_libraries(test_reclu_dgetrf PRIVATE

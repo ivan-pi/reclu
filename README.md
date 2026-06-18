@@ -20,6 +20,8 @@ can serve as drop-in replacements. The core kernel resembles the reference
   optional drop-in `DGETRF`/`DGETF2` replacement: place it *before* LAPACK on
   the link line and the linker keeps reclu's symbol (first definition wins).
 - **C++ library** (`reclu`) with a stable C ABI (`reclu_lu`).
+- **Recursively blocked LU** (`reclu::recursive`, `reclu_rlu`) layered on the
+  unblocked kernel and the BLAS level-3 routines, built when a BLAS is found.
 - Vectorization-friendly kernels (`#pragma omp simd`, `do concurrent`) with no
   required external dependencies.
 - A small test suite run on Linux and macOS via CTest.
@@ -67,6 +69,26 @@ call reclu_lu(m, n, A, lda, ipiv, info)
 print *, reclu_lu_flops(m, n)
 ! Estimated flop count for this unblocked LU factorization.
 ```
+
+### Recursively blocked variant
+
+`reclu_rlu` (module `reclu_recursive`) is a recursively blocked LU built on top
+of the unblocked `reclu_lu` panel kernel, in the style of Julia's
+[RecursiveFactorization.jl](https://github.com/JuliaLinearAlgebra/RecursiveFactorization.jl).
+It shares the `DGETRF` calling convention exactly, so it is a drop-in
+replacement — only the import changes:
+
+```fortran
+use reclu_recursive, only: reclu_lu => reclu_rlu
+
+call reclu_lu(m, n, A, lda, ipiv, info)   ! identical call site
+```
+
+The triangular solve and Schur-complement update are delegated to the BLAS
+level-3 routines `DTRSM`/`DGEMM`, so `reclu_recursive` links a BLAS and is built
+only when one is available. Optional trailing arguments `blocksize` and
+`threshold` tune the recursion; the defaults are sensible. Currently double
+precision and single-threaded.
 
 ## Usage (C / C++)
 

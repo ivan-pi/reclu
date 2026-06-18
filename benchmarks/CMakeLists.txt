@@ -7,6 +7,13 @@ target_link_libraries(bench_dger PRIVATE reclu)
 add_executable(bench_lu bench_lu.F90)
 target_link_libraries(bench_lu PRIVATE reclu_fortran)
 
+# Include the recursively blocked kernel in the LU sweep when its BLAS-backed
+# library was built (see the top-level CMakeLists).
+if(TARGET reclu_recursive)
+    target_link_libraries(bench_lu PRIVATE reclu_recursive)
+    target_compile_definitions(bench_lu PRIVATE RECLU_BENCH_HAS_RECURSIVE=1)
+endif()
+
 find_package(BLAS)
 if(BLAS_FOUND)
     target_link_libraries(bench_dger PRIVATE BLAS::BLAS)
