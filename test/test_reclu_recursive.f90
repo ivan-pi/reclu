@@ -52,6 +52,12 @@ program test_reclu_recursive
     call test_singular()
 
     print '(A)', ''
+    print '(A)', 'Test 5: singular info index matches LAPACK for every column'
+    call test_singular_sweep(20, 'singular sweep 20x20')
+    call test_singular_sweep(37, 'singular sweep 37x37')
+    call test_singular_sweep(64, 'singular sweep 64x64')
+
+    print '(A)', ''
     if (failures == 0) then
         print '(A)', 'All tests passed.'
     else
@@ -229,6 +235,48 @@ contains
         call reclu_rlu(n, n, A, n, ipiv, info, blocksize=BS, threshold=THR)
         write(*,'(4X,A,I0)') 'singular info=', info
         call check(info == zcol, 'singular detected (info = 13)')
+    end subroutine
+
+    ! Move a structurally zero column through every position 1..n and require
+    ! reclu_rlu to report info == that column, matching LAPACK exactly. With the
+    ! forced small blocksize the zero pivot lands in left sub-blocks, right
+    ! sub-blocks, and deeply nested nodes in turn, so this pins the recursive
+    ! `info` accumulation (offset shifts and first-failure bookkeeping) across
+    ! the whole recursion tree -- the spot where a clobbered accumulator would
+    ! report a wrong, block-offset index (e.g. 14 instead of 13).
+    subroutine test_singular_sweep(n, name)
+        integer,      intent(in) :: n
+        character(*), intent(in) :: name
+        real(dp), allocatable :: base(:,:), A(:,:)
+        integer,  allocatable :: ipiv(:)
+        integer :: c, info, info_ref, bad
+
+        allocate(base(n,n), A(n,n), ipiv(n))
+        call random_nice(base)   ! well-conditioned: only column c will be singular
+
+        bad = 0
+        do c = 1, n
+            ! reclu_rlu on a copy with column c zeroed out.
+            A = base
+            A(:,c) = 0.0_dp
+            ipiv = 0
+            call reclu_rlu(n, n, A, n, ipiv, info, blocksize=BS, threshold=THR)
+
+            ! LAPACK reference info for the identical matrix.
+            A = base
+            A(:,c) = 0.0_dp
+            ipiv = 0
+            call dgetrf(n, n, A, n, ipiv, info_ref)
+
+            if (info /= c .or. info /= info_ref) then
+                if (bad < 5) write(*,'(4X,A,I0,A,I0,A,I0)') &
+                    'col=', c, ': reclu info=', info, '  lapack info=', info_ref
+                bad = bad + 1
+            end if
+        end do
+
+        if (bad > 0) write(*,'(4X,A,I0,A,I0)') 'mismatches: ', bad, ' / ', n
+        call check(bad == 0, name)
     end subroutine
 
 end program test_reclu_recursive
