@@ -15,13 +15,11 @@ module reclu_pivot_kernels
     public :: find_pivot_maxloc, find_pivot_runmax, find_pivot_reclu, &
         find_pivot_cmp
     public :: find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
-#ifdef RECLU_BENCH_HAS_BLAS
     public :: find_pivot_idamax
-#endif
-#ifdef RECLU_BENCH_HAS_AVX2
+#ifdef __AVX2__
     public :: find_pivot_avx2
 #endif
-#ifdef RECLU_BENCH_HAS_NEON
+#ifdef __ARM_NEON
     public :: find_pivot_neon
 #endif
 
@@ -35,7 +33,6 @@ module reclu_pivot_kernels
         end function
     end interface
 
-#ifdef RECLU_BENCH_HAS_BLAS
     interface
         integer function idamax(n, dx, incx)
             import :: dp
@@ -43,9 +40,8 @@ module reclu_pivot_kernels
             real(dp), intent(in) :: dx(*)
         end function
     end interface
-#endif
 
-#ifdef RECLU_BENCH_HAS_AVX2
+#ifdef __AVX2__
     interface
         function c_find_pivot_avx2(a, n) bind(c, name="find_pivot_avx2")
             use iso_c_binding, only: c_double, c_int
@@ -56,7 +52,7 @@ module reclu_pivot_kernels
     end interface
 #endif
 
-#ifdef RECLU_BENCH_HAS_NEON
+#ifdef __ARM_NEON
     interface
         function c_find_pivot_neon(a, n) bind(c, name="find_pivot_neon")
             use iso_c_binding, only: c_double, c_int
@@ -157,16 +153,14 @@ contains
 #include "find_pivot_chunk.inc"
     end function
 
-#ifdef RECLU_BENCH_HAS_BLAS
     ! Thin wrapper around the reference BLAS idamax (returns 0 for n < 1).
     integer function find_pivot_idamax(a, n) result(ip)
         integer,  intent(in) :: n
         real(dp), intent(in) :: a(n)
         ip = idamax(n, a, 1)
     end function
-#endif
 
-#ifdef RECLU_BENCH_HAS_AVX2
+#ifdef __AVX2__
     integer function find_pivot_avx2(a, n) result(ip)
         use iso_c_binding, only: c_int
         integer,  intent(in) :: n
@@ -175,7 +169,7 @@ contains
     end function
 #endif
 
-#ifdef RECLU_BENCH_HAS_NEON
+#ifdef __ARM_NEON
     integer function find_pivot_neon(a, n) result(ip)
         use iso_c_binding, only: c_int
         integer,  intent(in) :: n
