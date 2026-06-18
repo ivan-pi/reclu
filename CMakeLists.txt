@@ -114,6 +114,23 @@ if(RECLU_BUILD_FORTRAN)
         if(RECLU_USE_DGER_C)
             target_compile_definitions(reclu_fortran PRIVATE RECLU_USE_DGER_C=1)
         endif()
+
+        # Recursively blocked LU built on top of the unblocked kernel. It calls
+        # the BLAS level-3 routines DTRSM/DGEMM, so it lives in its own target
+        # that links BLAS and is only built when a BLAS is available (keeping the
+        # BLAS-free reclu_fortran library and its tests self-contained).
+        find_package(BLAS QUIET)
+        if(BLAS_FOUND)
+            add_library(reclu_recursive src/reclu_recursive.F90)
+            add_library(reclu::recursive ALIAS reclu_recursive)
+            target_link_libraries(reclu_recursive PUBLIC reclu_fortran BLAS::BLAS)
+            set_target_properties(reclu_recursive PROPERTIES
+                Fortran_MODULE_DIRECTORY ${reclu_mod_dir})
+            target_include_directories(reclu_recursive
+                PUBLIC $<BUILD_INTERFACE:${reclu_mod_dir}>)
+        else()
+            message(STATUS "BLAS not found; skipping the recursive LU library")
+        endif()
     else()
         message(STATUS "No Fortran compiler found; skipping the Fortran library")
         set(RECLU_BUILD_FORTRAN OFF)
@@ -181,6 +198,15 @@ if(RECLU_BUILD_TESTS)
                 target_compile_definitions(test_reclu_dgetrf PRIVATE RECLU_EXPORT_DGETF2=1)
             endif()
             add_test(NAME reclu_dgetrf COMMAND test_reclu_dgetrf)
+
+            # Recursively blocked LU vs LAPACK DGETRF (needs the BLAS-backed
+            # reclu_recursive target).
+            if(TARGET reclu_recursive)
+                add_executable(test_reclu_recursive test/test_reclu_recursive.f90)
+                target_link_libraries(test_reclu_recursive PRIVATE
+                    reclu_recursive ${LAPACK_LIBRARIES})
+                add_test(NAME reclu_recursive COMMAND test_reclu_recursive)
+            endif()
         else()
             message(STATUS
                 "LAPACK not found; skipping test_reclu_fortran_lapack, test_reclu_dgetrf")
