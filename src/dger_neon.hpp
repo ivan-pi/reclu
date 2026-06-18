@@ -12,17 +12,6 @@
 #include <arm_neon.h>
 #endif
 
-// Production rank-1 update tile, shared by the exported dger_c (src/dger_neon.cpp)
-// and the C++ reclu_lu trailing update (src/generic_lu.cpp) so both agree on the
-// tuned <MR, JBS>. Override at build time, e.g. -DRECLU_DGER_MR=2 -DRECLU_DGER_JBS=6
-// once the bench_kernels sweep has picked a winner.
-#ifndef RECLU_DGER_MR
-#define RECLU_DGER_MR 1
-#endif
-#ifndef RECLU_DGER_JBS
-#define RECLU_DGER_JBS 4
-#endif
-
 // daxpy: y += alpha * x
 inline void daxpy_c(int n, double alpha,
     const double * __restrict__ x,

@@ -102,11 +102,11 @@ inline void update_trailing(const MatrixView A, int k) {
     update_ispc(A.rows, A.cols, A.data, A.lda, k);
 #elif defined(__ARM_NEON)
     /* NEON path: the register-tiled rank-1 update from src/dger_neon.hpp (the
-     * same kernel and <MR, JBS> tile the exported dger_c uses). The trailing
+     * same <1, 6> tile the exported dger_c uses). The trailing
      * block A(k+1:, k+1:) -= A(k+1:, k) * A(k, k+1:): the pivot column is
      * contiguous (incx = 1) and the pivot row is read in place with incy = lda,
      * so no operand is copied. */
-    dger_kernel<RECLU_DGER_MR, RECLU_DGER_JBS>(
+    dger_kernel<1, 6>(
         A.rows - k - 1, A.cols - k - 1, -1.0,
         &A(k + 1, k), &A(k, k + 1), A.lda, &A(k + 1, k + 1), A.lda);
 #else

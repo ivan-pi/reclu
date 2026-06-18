@@ -13,5 +13,5 @@ void dger_c(int m, int n, double alpha,
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
-    dger_kernel<RECLU_DGER_MR, RECLU_DGER_JBS>(m, n, alpha, x, y, incy, A, lda);
+    dger_kernel<1, 6>(m, n, alpha, x, y, incy, A, lda);
 }
