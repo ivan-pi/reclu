@@ -30,7 +30,7 @@ set(RECLU_ISPC_JBS "4" CACHE STRING
     "Column block width (JBS) for the blocked ISPC update kernel")
 
 # --- Library -----------------------------------------------------------------
-add_library(reclu src/generic_lu.cpp src/dger_neon.cpp)
+add_library(reclu src/generic_lu.cpp src/dger_neon.cpp src/find_pivot_neon.cpp)
 add_library(reclu::reclu ALIAS reclu)
 
 target_include_directories(reclu PUBLIC
@@ -193,6 +193,13 @@ if(RECLU_BUILD_TESTS)
             if(HAS_MAVX2)
                 set_source_files_properties(benchmarks/find_pivot_avx2.cpp PROPERTIES COMPILE_FLAGS "-mavx2")
             endif()
+
+            # The library's NEON pivot search (src/find_pivot_neon.cpp). Compiled
+            # in directly -- like the AVX2 variant -- so the test stays standalone;
+            # its vector path is active on AArch64 and falls back to scalar
+            # elsewhere (needs no extra arch flag: NEON is the AArch64 base ABI).
+            target_sources(test_find_pivot PRIVATE src/find_pivot_neon.cpp)
+            target_compile_definitions(test_find_pivot PRIVATE RECLU_BENCH_HAS_NEON=1)
         endif()
 
         # reclu_pivot_kernels.F90 includes src/find_pivot_chunk.inc.
