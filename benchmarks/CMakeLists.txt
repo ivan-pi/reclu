@@ -51,8 +51,15 @@ if(CMAKE_CXX_COMPILER_ID)
         set_source_files_properties(find_pivot_avx2.cpp PROPERTIES COMPILE_FLAGS "-mavx2")
     endif()
     message(STATUS "bench_idamax: including C++ AVX2 kernel (find_pivot_avx2)")
+
+    # The library's NEON pivot search. Compiled in directly (like the AVX2
+    # variant) so the benchmark stays self-contained; its vector path is active
+    # on AArch64 and falls back to scalar elsewhere, needing no extra arch flag.
+    target_sources(bench_idamax PRIVATE ../src/find_pivot_neon.cpp)
+    target_compile_definitions(bench_idamax PRIVATE RECLU_BENCH_HAS_NEON=1)
+    message(STATUS "bench_idamax: including C++ NEON kernel (find_pivot_neon)")
 else()
-    message(STATUS "bench_idamax: no C++ compiler, skipping C++ AVX2 kernel")
+    message(STATUS "bench_idamax: no C++ compiler, skipping C++ AVX2/NEON kernels")
 endif()
 
 find_package(LAPACK)
