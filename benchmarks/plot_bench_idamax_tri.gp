@@ -42,7 +42,6 @@ set title "Pivot search over the lower triangle (right-looking LU pass)"
 set xlabel "N (matrix order)"
 set ylabel ylabel
 set logscale x 10
-set xtics (5, 10, 20, 30, 40, 50, 100, 200, 500)
 set grid xtics ytics
 # strategy names contain underscores; noenhanced stops them becoming subscripts
 set key top left noenhanced
