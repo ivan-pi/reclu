@@ -22,18 +22,21 @@ contains
         real(dp), intent(in)    :: alpha, x(:), y(:)
         real(dp), intent(inout) :: a(:,:)
         interface
-            subroutine dger_c_ext(m, n, alpha, x, y, incy, a, lda) bind(c, name="dger_c")
+            subroutine dger_c_ext(m, n, x, y, incy, a, lda) bind(c, name="dger_c")
                 use, intrinsic :: iso_c_binding
                 import :: dp
                 integer(c_int), value :: m, n, incy, lda
-                real(c_double), value :: alpha
                 real(c_double), intent(in)    :: x(*), y(*)
                 real(c_double), intent(inout) :: a(lda,*)
             end subroutine
         end interface
+        ! The C dger_c is subtract-only (A -= x*y^T): the DGETF2 -one scale is
+        ! baked in, so the alpha dummy is ignored (retained only to conform to
+        ! the rank1_update_kernel interface). bench_dger drives every variant
+        ! with alpha = -1 so this still matches the others.
         ! Passing assumed-shape x and y to assumed-size dummies causes the
         ! Fortran runtime to make contiguous copies, so incy = 1 is correct.
-        call dger_c_ext(size(a,1), size(a,2), alpha, x, y, 1, a, size(a,1))
+        call dger_c_ext(size(a,1), size(a,2), x, y, 1, a, size(a,1))
     end subroutine
 
     ! Classic j-i nested loops

@@ -1,5 +1,7 @@
 #include "reclu.h"
 
+#include "dger_neon.hpp"
+
 #include <cmath>
 #include <limits>
 
@@ -98,6 +100,15 @@ inline void update_trailing(const MatrixView A, int k) {
     /* Experimental path: delegate the rank-1 update to the ISPC kernel, which
      * performs the identical A(i,j) -= A(i,k)*A(k,j) over the trailing block. */
     update_ispc(A.rows, A.cols, A.data, A.lda, k);
+#elif defined(__ARM_NEON)
+    /* NEON path: the register-tiled rank-1 update from src/dger_neon.hpp (the
+     * same <1, 6> tile the exported dger_c uses). The trailing
+     * block A(k+1:, k+1:) -= A(k+1:, k) * A(k, k+1:): the pivot column is
+     * contiguous (incx = 1) and the pivot row is read in place with incy = lda,
+     * so no operand is copied. */
+    dger_kernel<1, 6>(
+        A.rows - k - 1, A.cols - k - 1,
+        &A(k + 1, k), &A(k, k + 1), A.lda, &A(k + 1, k + 1), A.lda);
 #else
     const int m = A.rows;
     const int n = A.cols;

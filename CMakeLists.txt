@@ -7,6 +7,7 @@ project(reclu
 
 option(RECLU_BUILD_TESTS "Build the reclu test suite" ON)
 option(RECLU_BUILD_BENCHMARKS "Build the standalone Fortran micro-benchmarks" OFF)
+option(RECLU_BUILD_CXX_BENCH "Build the C++ kernel micro-benchmarks (fetches Google Benchmark)" OFF)
 option(RECLU_BUILD_FORTRAN "Build the Fortran reclu module/library" ON)
 
 # Switches forwarded to the Fortran preprocessor (see src/reclu_dgetf2.F90,
@@ -33,7 +34,7 @@ set(RECLU_ISPC_JBS "4" CACHE STRING
     "Column block width (JBS) for the blocked ISPC update kernel")
 
 # --- Library -----------------------------------------------------------------
-add_library(reclu src/generic_lu.cpp src/dger_neon.cpp)
+add_library(reclu src/generic_lu.cpp src/dger_neon.cpp src/find_pivot_neon.cpp)
 add_library(reclu::reclu ALIAS reclu)
 
 target_include_directories(reclu PUBLIC
@@ -152,6 +153,38 @@ if(RECLU_BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
 endif()
 
+# --- C++ kernel micro-benchmarks ---------------------------------------------
+# Optional Google Benchmark-based sweep of the rank-1 update (DGER) register
+# tile. Independent of the Fortran benchmarks above; fetches Google Benchmark.
+if(RECLU_BUILD_CXX_BENCH)
+    include(FetchContent)
+
+    # Build only Google Benchmark's own library, not its test suite -- the
+    # latter pulls in a GoogleTest dependency we do not want to fetch.
+    set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+    # Keep Google Benchmark out of this project's `install` set.
+    set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    # Google Benchmark builds itself with -Werror by default; a newer compiler
+    # emitting a new warning would then fail our build, so disable it.
+    set(BENCHMARK_ENABLE_WERROR OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(googlebenchmark
+        GIT_REPOSITORY https://github.com/google/benchmark.git
+        GIT_TAG v1.9.5)
+    FetchContent_MakeAvailable(googlebenchmark)
+
+    add_executable(bench_kernels benchmarks/bench_kernels.cpp)
+    target_link_libraries(bench_kernels PRIVATE benchmark::benchmark)
+    # The DGER kernel is header-only (src/dger_neon.hpp); make src/ visible.
+    target_include_directories(bench_kernels PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    # C++17: Google Benchmark requires >= C++14; nothing here caps the upper end.
+    target_compile_features(bench_kernels PRIVATE cxx_std_17)
+
+    # NOTE: optimization/architecture flags are intentionally left to the user
+    # (e.g. -DCMAKE_BUILD_TYPE=Release plus CMAKE_CXX_FLAGS / a toolchain file).
+    # -march=native is x86-only and rejected by Arm compilers, so it is not set
+    # here; on AArch64 NEON is already enabled by the base ABI.
+endif()
+
 # --- Tests -------------------------------------------------------------------
 if(RECLU_BUILD_TESTS)
     enable_testing()
@@ -177,6 +210,13 @@ if(RECLU_BUILD_TESTS)
             add_test(NAME reclu_fortran_recursive COMMAND test_reclu_fortran_recursive)
         endif()
 
+        # Systematic size sweep adapted from the upstream Julia test suite
+        # (square/rectangular, reconstruction + e_n solve + singular info).
+        # Self-contained: no LAPACK link required.
+        add_executable(test_reclu_sweep test/test_reclu_sweep.f90)
+        target_link_libraries(test_reclu_sweep PRIVATE reclu_fortran)
+        add_test(NAME reclu_sweep COMMAND test_reclu_sweep)
+
         # Pivot-search kernels (benchmarks/find_pivot.F90). Compiled directly so
         # the test does not depend on the optional benchmark build. A BLAS, if
         # present, additionally exercises the reference idamax variant.
@@ -192,6 +232,13 @@ if(RECLU_BUILD_TESTS)
             if(HAS_MAVX2)
                 set_source_files_properties(benchmarks/find_pivot_avx2.cpp PROPERTIES COMPILE_FLAGS "-mavx2")
             endif()
+
+            # The library's NEON pivot search (src/find_pivot_neon.cpp). Compiled
+            # in directly -- like the AVX2 variant -- so the test stays standalone;
+            # its vector path is active on AArch64 and falls back to scalar
+            # elsewhere (needs no extra arch flag: NEON is the AArch64 base ABI).
+            target_sources(test_find_pivot PRIVATE src/find_pivot_neon.cpp)
+            target_compile_definitions(test_find_pivot PRIVATE RECLU_BENCH_HAS_NEON=1)
         endif()
 
         # reclu_pivot_kernels.F90 includes src/find_pivot_chunk.inc.

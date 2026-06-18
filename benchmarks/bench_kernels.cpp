@@ -1,0 +1,105 @@
+// C++ micro-benchmarks for the reclu rank-1 update (DGER) kernel.
+//
+// Instead of sweeping matrix sizes, each benchmark replays the trailing-update
+// sequence of an unblocked LU factorization over a fixed N x N panel (the "LU
+// walk"): at step k the rank-1 update hits the shrinking trailing block
+// A(k+1:N, k+1:N). This reproduces the cache/stride behaviour the kernel sees
+// inside DGETF2 -- the regime worth tuning the MR x JBS register tile for.
+//
+// Each (MR, JBS) tile is injected as a template argument, so adding a variant is
+// a single RECLU_BENCH_DGER(...) line.
+//
+// Build with the C++ benchmarks enabled (fetches Google Benchmark):
+//
+//     cmake -B build -DRECLU_BUILD_CXX_BENCH=ON -DCMAKE_BUILD_TYPE=Release
+//     cmake --build build --target bench_kernels
+//     ./build/bench_kernels
+
+#include "dger_neon.hpp"
+
+#include <benchmark/benchmark.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <random>
+#include <vector>
+
+namespace {
+
+// Callable wrapper so a kernel instantiation can be a template argument.
+template<int MR, int JBS>
+struct Dger {
+    void operator()(int m, int n,
+                    const double* x, const double* y, int incy,
+                    double* A, int lda) const {
+        dger_kernel<MR, JBS>(m, n, x, y, incy, A, lda);
+    }
+};
+
+// Replay the LU trailing-update walk over an N x N panel held in A (column-major,
+// leading dimension lda). At step k: x = pivot column A(k+1:N, k) (contiguous),
+// y = pivot row A(k, k+1:N) (stride lda), trailing block A(k+1:N, k+1:N).
+template<class Kernel>
+inline void dger_lu_walk(int N, double* A, int lda, const Kernel& kern) {
+    for (int k = 0; k < N - 1; ++k) {
+        const int len = N - 1 - k;
+        kern(len, len,
+             &A[(k + 1) + k * lda],                // x: pivot column (incx = 1)
+             &A[k + (k + 1) * lda], lda,           // y: pivot row    (incy = lda)
+             &A[(k + 1) + (k + 1) * lda], lda);    // trailing block
+    }
+}
+
+// Flops of the walk: sum_k 2*(N-1-k)^2 (one FMA = 2 flops per trailing entry).
+inline double dger_walk_flops(int N) {
+    double f = 0.0;
+    for (int k = 0; k < N - 1; ++k) {
+        const double s = static_cast<double>(N - 1 - k);
+        f += 2.0 * s * s;
+    }
+    return f;
+}
+
+template<class Kernel>
+void BM_Dger_LU_Walk(benchmark::State& state) {
+    const int N = static_cast<int>(state.range(0));
+    const int lda = N;
+
+    std::mt19937 rng(123);
+    std::uniform_real_distribution<double> dist(0.5, 1.5);
+    std::vector<double> A0(static_cast<std::size_t>(lda) * N), A(A0.size());
+    for (double& v : A0) v = dist(rng);
+
+    const Kernel kern;
+    for (auto _ : state) {
+        // Fresh data each iteration: the repeated rank-1 subtraction would
+        // otherwise drift, and every walk should see identical inputs. The
+        // O(N^2) copy is small next to the O(N^3/3) walk.
+        std::copy(A0.begin(), A0.end(), A.begin());
+        dger_lu_walk(N, A.data(), lda, kern);
+        benchmark::DoNotOptimize(A.data());
+        benchmark::ClobberMemory();
+    }
+    state.counters["GFLOP/s"] = benchmark::Counter(
+        dger_walk_flops(N) * static_cast<double>(state.iterations()),
+        benchmark::Counter::kIsRate, benchmark::Counter::OneK::kIs1000);
+}
+
+} // namespace
+
+// Sweep MR (row vectors) x JBS (jammed columns) over panel sizes 40/48/120.
+// MR*JBS is the number of independent FMA chains -- aim for ~12-16 on M2 while
+// keeping JBS + MR well under the 32 NEON registers (watch for stack spills).
+#define RECLU_DGER_SIZES Arg(40)->Arg(48)->Arg(120)
+#define RECLU_BENCH_DGER(MR, JBS) \
+    BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, Dger<MR, JBS>)->RECLU_DGER_SIZES
+
+RECLU_BENCH_DGER(1, 4);   // current production tile (single row vector)
+RECLU_BENCH_DGER(1, 6);
+RECLU_BENCH_DGER(2, 4);
+RECLU_BENCH_DGER(2, 6);
+RECLU_BENCH_DGER(2, 8);
+RECLU_BENCH_DGER(3, 4);
+RECLU_BENCH_DGER(4, 4);
+
+BENCHMARK_MAIN();

@@ -18,6 +18,9 @@ program bench_idamax
 #ifdef RECLU_BENCH_HAS_AVX2
     use reclu_pivot_kernels, only: find_pivot_avx2
 #endif
+#ifdef RECLU_BENCH_HAS_NEON
+    use reclu_pivot_kernels, only: find_pivot_neon
+#endif
     implicit none
 
     ! The pivot search is dominated by the small sizes: an LU factorization
@@ -65,6 +68,9 @@ program bench_idamax
         call report(n, "chunk32",     bench(find_pivot_chunk32, n, a))
 #ifdef RECLU_BENCH_HAS_AVX2
         call report(n, "avx2",        bench(find_pivot_avx2,    n, a))
+#endif
+#ifdef RECLU_BENCH_HAS_NEON
+        call report(n, "neon",        bench(find_pivot_neon,    n, a))
 #endif
         print '()'
 

@@ -49,6 +49,7 @@ Fortran compiler is found.
 | Option                     | Default | Description                                                                 |
 | -------------------------- | :-----: | --------------------------------------------------------------------------- |
 | `RECLU_BUILD_TESTS`        | `ON`    | Build the test suite.                                                       |
+| `RECLU_BUILD_CXX_BENCH`    | `OFF`   | Build the C++ kernel micro-benchmarks (fetches Google Benchmark).           |
 | `RECLU_BUILD_FORTRAN`      | `ON`    | Build the Fortran module/library (skipped if no Fortran compiler is found). |
 | `RECLU_EXPORT_DGETF2`      | `OFF`   | Export the unblocked drop-in under the bare LAPACK name `dgetf2` (otherwise `reclu_dgetf2`). |
 | `RECLU_EXPORT_DGETRF`      | `OFF`   | Export the blocked drop-in under the bare LAPACK name `dgetrf` (otherwise `reclu_dgetrf`). |
