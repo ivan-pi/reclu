@@ -7,6 +7,7 @@ project(reclu
 
 option(RECLU_BUILD_TESTS "Build the reclu test suite" ON)
 option(RECLU_BUILD_BENCHMARKS "Build the standalone Fortran micro-benchmarks" OFF)
+option(RECLU_BUILD_CXX_BENCH "Build the C++ kernel micro-benchmarks (fetches Google Benchmark)" OFF)
 option(RECLU_BUILD_FORTRAN "Build the Fortran reclu module/library" ON)
 
 # Switches forwarded to the Fortran preprocessor (see src/reclu_dgetrf.F90 and
@@ -123,6 +124,36 @@ endif()
 # --- Benchmarks --------------------------------------------------------------
 if(RECLU_BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
+endif()
+
+# --- C++ kernel micro-benchmarks ---------------------------------------------
+# Optional Google Benchmark-based sweep of the rank-1 update (DGER) register
+# tile. Independent of the Fortran benchmarks above; fetches Google Benchmark.
+if(RECLU_BUILD_CXX_BENCH)
+    include(FetchContent)
+
+    set(BENCHMARK_ENABLE_TESTING     OFF CACHE BOOL "" FORCE)
+    set(BENCHMARK_ENABLE_INSTALL     OFF CACHE BOOL "" FORCE)
+    set(BENCHMARK_ENABLE_GTEST_TESTS OFF CACHE BOOL "" FORCE)
+    set(BENCHMARK_ENABLE_WERROR      OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(googlebenchmark
+        GIT_REPOSITORY https://github.com/google/benchmark.git
+        GIT_TAG v1.9.5)
+    FetchContent_MakeAvailable(googlebenchmark)
+
+    add_executable(bench_kernels benchmarks/bench_kernels.cpp)
+    target_link_libraries(bench_kernels PRIVATE benchmark::benchmark)
+    # The DGER kernel is header-only (src/dger_neon.hpp); make src/ visible.
+    target_include_directories(bench_kernels PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_features(bench_kernels PRIVATE cxx_std_14)
+
+    # Force -O3 -march=native on the kernel TU so the NEON tile is emitted even
+    # in non-Release builds (the whole point is to measure the optimized code).
+    include(CheckCXXCompilerFlag)
+    check_cxx_compiler_flag("-march=native" RECLU_HAS_MARCH_NATIVE)
+    if(RECLU_HAS_MARCH_NATIVE)
+        target_compile_options(bench_kernels PRIVATE -O3 -march=native)
+    endif()
 endif()
 
 # --- Tests -------------------------------------------------------------------

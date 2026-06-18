@@ -42,6 +42,7 @@ Fortran compiler is found.
 | Option                     | Default | Description                                                                 |
 | -------------------------- | :-----: | --------------------------------------------------------------------------- |
 | `RECLU_BUILD_TESTS`        | `ON`    | Build the test suite.                                                       |
+| `RECLU_BUILD_CXX_BENCH`    | `OFF`   | Build the C++ kernel micro-benchmarks (fetches Google Benchmark).           |
 | `RECLU_BUILD_FORTRAN`      | `ON`    | Build the Fortran module/library (skipped if no Fortran compiler is found). |
 | `RECLU_EXPORT_DGETF2`      | `OFF`   | Export the Fortran drop-in under the LAPACK name `dgetf2` (otherwise `reclu_dgetrf`). |
 | `RECLU_USE_DO_CONCURRENT`  | `OFF`   | Use `do concurrent` for the trailing-submatrix update (vectorization hint). |
