@@ -1,4 +1,4 @@
-# lu_perf.jl
+# perf_lu.jl
 #
 # Cross-platform LU-factorization throughput benchmark for reclu.
 #
@@ -23,7 +23,7 @@
 #
 # Run, saving the table for plotting:
 #
-#     julia benchmarks/lu_perf.jl > lu.dat
+#     julia benchmarks/perf_lu.jl > lu.dat
 #     gnuplot -c benchmarks/plot_bench_lu.gp lu.dat
 #
 # The columns match the Fortran bench_lu output (n, lda, variant, GFLOP/s, ...)

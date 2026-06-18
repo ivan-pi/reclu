@@ -1,4 +1,4 @@
-# idamax_perf.jl
+# perf_idamax.jl
 #
 # Cross-platform pivot-search (IDAMAX) throughput benchmark for reclu, the
 # Julia counterpart of the Fortran bench_idamax. It times maxloc(abs(a)) -- the
@@ -35,8 +35,8 @@
 #
 # Run, saving the table for plotting:
 #
-#     julia benchmarks/idamax_perf.jl > idamax.dat          # linear scan
-#     IDAMAX_MODE=tri julia benchmarks/idamax_perf.jl > idamax.dat
+#     julia benchmarks/perf_idamax.jl > idamax.dat          # linear scan
+#     IDAMAX_MODE=tri julia benchmarks/perf_idamax.jl > idamax.dat
 #     gnuplot -c benchmarks/plot_bench_idamax.gp idamax.dat
 #
 # The columns line up with the Fortran bench_idamax output (n, kernel, Gelem/s,
