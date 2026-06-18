@@ -47,7 +47,6 @@ set title "Pivot search: maxloc(abs(a)) strategies"
 set xlabel "n (elements)"
 set ylabel ylabel
 set logscale x 10
-set xtics (5, 10, 20, 50, 100, 200, 500, 1000)
 set grid xtics ytics
 # strategy names contain underscores; noenhanced stops them becoming subscripts
 set key top left noenhanced

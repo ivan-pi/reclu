@@ -10,9 +10,13 @@ option(RECLU_BUILD_BENCHMARKS "Build the standalone Fortran micro-benchmarks" OF
 option(RECLU_BUILD_CXX_BENCH "Build the C++ kernel micro-benchmarks (fetches Google Benchmark)" OFF)
 option(RECLU_BUILD_FORTRAN "Build the Fortran reclu module/library" ON)
 
-# Switches forwarded to the Fortran preprocessor (see src/reclu_dgetrf.F90 and
-# src/reclu.F90).
-option(RECLU_EXPORT_DGETF2 "Export the Fortran drop-in under the LAPACK name dgetf2 (otherwise reclu_dgetrf)" OFF)
+# Switches forwarded to the Fortran preprocessor (see src/reclu_dgetf2.F90,
+# src/reclu_dgetrf.F90 and src/reclu.F90). The two drop-ins mirror the LAPACK
+# DGETF2/DGETRF pair: reclu_dgetf2 wraps the unblocked panel kernel, reclu_dgetrf
+# the recursively blocked driver. Each option swaps its wrapper to the bare
+# LAPACK name for weak-linkage substitution.
+option(RECLU_EXPORT_DGETF2 "Export the unblocked drop-in under the LAPACK name dgetf2 (otherwise reclu_dgetf2)" OFF)
+option(RECLU_EXPORT_DGETRF "Export the blocked drop-in under the LAPACK name dgetrf (otherwise reclu_dgetrf)" OFF)
 # `do concurrent` here only asserts loop independence to aid vectorization;
 # it does NOT request multi-threading or GPU offload. It governs the pure-
 # Fortran trailing-update fallback (used when RECLU_USE_DGER_C is OFF).
@@ -30,7 +34,7 @@ set(RECLU_ISPC_JBS "4" CACHE STRING
     "Column block width (JBS) for the blocked ISPC update kernel")
 
 # --- Library -----------------------------------------------------------------
-add_library(reclu src/generic_lu.cpp src/dger_neon.cpp)
+add_library(reclu src/generic_lu.cpp src/dger_neon.cpp src/find_pivot_neon.cpp)
 add_library(reclu::reclu ALIAS reclu)
 
 target_include_directories(reclu PUBLIC
@@ -92,7 +96,7 @@ if(RECLU_BUILD_FORTRAN)
 
         add_library(reclu_fortran
             src/reclu.F90
-            src/reclu_dgetrf.F90
+            src/reclu_dgetf2.F90
             src/reclu_pivot_kernels.F90
             src/reclu_rank1_update_kernels.F90)
         add_library(reclu::fortran ALIAS reclu_fortran)
@@ -114,6 +118,29 @@ if(RECLU_BUILD_FORTRAN)
         endif()
         if(RECLU_USE_DGER_C)
             target_compile_definitions(reclu_fortran PRIVATE RECLU_USE_DGER_C=1)
+        endif()
+
+        # Recursively blocked LU built on top of the unblocked kernel. It calls
+        # the BLAS level-3 routines DTRSM/DGEMM, so it lives in its own target
+        # that links BLAS and is only built when a BLAS is available (keeping the
+        # BLAS-free reclu_fortran library and its tests self-contained).
+        find_package(BLAS QUIET)
+        if(BLAS_FOUND)
+            # The recursive kernel and its blocked DGETRF drop-in wrapper.
+            add_library(reclu_recursive
+                src/reclu_recursive.F90
+                src/reclu_dgetrf.F90)
+            add_library(reclu::recursive ALIAS reclu_recursive)
+            target_link_libraries(reclu_recursive PUBLIC reclu_fortran BLAS::BLAS)
+            set_target_properties(reclu_recursive PROPERTIES
+                Fortran_MODULE_DIRECTORY ${reclu_mod_dir})
+            target_include_directories(reclu_recursive
+                PUBLIC $<BUILD_INTERFACE:${reclu_mod_dir}>)
+            if(RECLU_EXPORT_DGETRF)
+                target_compile_definitions(reclu_recursive PRIVATE RECLU_EXPORT_DGETRF=1)
+            endif()
+        else()
+            message(STATUS "BLAS not found; skipping the recursive LU library")
         endif()
     else()
         message(STATUS "No Fortran compiler found; skipping the Fortran library")
@@ -167,9 +194,21 @@ if(RECLU_BUILD_TESTS)
     add_test(NAME reclu_lu COMMAND test_reclu_lu)
 
     if(RECLU_BUILD_FORTRAN)
-        add_executable(test_reclu_fortran test/test_reclu_fortran.f90)
+        # The reconstruction-based tests are compiled once against the unblocked
+        # kernel and, when the BLAS-backed recursive library is available, a
+        # second time against the recursively blocked kernel. The single source
+        # serves both via -DRECLU_TEST_RECURSIVE (reclu_rlu shares the reclu_lu
+        # calling convention).
+        add_executable(test_reclu_fortran test/test_reclu_fortran.F90)
         target_link_libraries(test_reclu_fortran PRIVATE reclu_fortran)
         add_test(NAME reclu_fortran COMMAND test_reclu_fortran)
+
+        if(TARGET reclu_recursive)
+            add_executable(test_reclu_fortran_recursive test/test_reclu_fortran.F90)
+            target_link_libraries(test_reclu_fortran_recursive PRIVATE reclu_recursive)
+            target_compile_definitions(test_reclu_fortran_recursive PRIVATE RECLU_TEST_RECURSIVE=1)
+            add_test(NAME reclu_fortran_recursive COMMAND test_reclu_fortran_recursive)
+        endif()
 
         # Systematic size sweep adapted from the upstream Julia test suite
         # (square/rectangular, reconstruction + e_n solve + singular info).
@@ -193,6 +232,13 @@ if(RECLU_BUILD_TESTS)
             if(HAS_MAVX2)
                 set_source_files_properties(benchmarks/find_pivot_avx2.cpp PROPERTIES COMPILE_FLAGS "-mavx2")
             endif()
+
+            # The library's NEON pivot search (src/find_pivot_neon.cpp). Compiled
+            # in directly -- like the AVX2 variant -- so the test stays standalone;
+            # its vector path is active on AArch64 and falls back to scalar
+            # elsewhere (needs no extra arch flag: NEON is the AArch64 base ABI).
+            target_sources(test_find_pivot PRIVATE src/find_pivot_neon.cpp)
+            target_compile_definitions(test_find_pivot PRIVATE RECLU_BENCH_HAS_NEON=1)
         endif()
 
         # reclu_pivot_kernels.F90 includes src/find_pivot_chunk.inc.
@@ -209,21 +255,61 @@ if(RECLU_BUILD_TESTS)
         find_package(LAPACK)
         if(LAPACK_FOUND)
             add_executable(test_reclu_fortran_lapack
-                test/test_reclu_fortran_lapack.f90)
+                test/test_reclu_fortran_lapack.F90)
             target_link_libraries(test_reclu_fortran_lapack PRIVATE
                 reclu_fortran ${LAPACK_LIBRARIES})
             add_test(NAME reclu_fortran_lapack COMMAND test_reclu_fortran_lapack)
 
-            add_executable(test_reclu_dgetrf test/test_reclu_dgetrf.F90)
-            target_link_libraries(test_reclu_dgetrf PRIVATE
+            # Same comparison suite, run against the recursively blocked kernel.
+            # The size sweep reaches well past the recursion threshold, so the
+            # blocked path is genuinely exercised here.
+            if(TARGET reclu_recursive)
+                add_executable(test_reclu_fortran_lapack_recursive
+                    test/test_reclu_fortran_lapack.F90)
+                target_link_libraries(test_reclu_fortran_lapack_recursive PRIVATE
+                    reclu_recursive ${LAPACK_LIBRARIES})
+                target_compile_definitions(test_reclu_fortran_lapack_recursive PRIVATE
+                    RECLU_TEST_RECURSIVE=1)
+                add_test(NAME reclu_fortran_lapack_recursive
+                    COMMAND test_reclu_fortran_lapack_recursive)
+            endif()
+
+            # Smoke test for the unblocked DGETF2 drop-in (reclu_dgetf2). The
+            # single source test_reclu_dropin.F90 is parametrized by the symbol
+            # name via RECLU_DROPIN, matching the export option in effect.
+            add_executable(test_reclu_dgetf2 test/test_reclu_dropin.F90)
+            target_link_libraries(test_reclu_dgetf2 PRIVATE
                 reclu_fortran ${LAPACK_LIBRARIES})
             if(RECLU_EXPORT_DGETF2)
-                target_compile_definitions(test_reclu_dgetrf PRIVATE RECLU_EXPORT_DGETF2=1)
+                target_compile_definitions(test_reclu_dgetf2 PRIVATE RECLU_DROPIN=dgetf2)
+            else()
+                target_compile_definitions(test_reclu_dgetf2 PRIVATE RECLU_DROPIN=reclu_dgetf2)
             endif()
-            add_test(NAME reclu_dgetrf COMMAND test_reclu_dgetrf)
+            add_test(NAME reclu_dgetf2 COMMAND test_reclu_dgetf2)
+
+            # Smoke test for the blocked DGETRF drop-in (reclu_dgetrf) and the
+            # recursively blocked kernel vs LAPACK. Both need the BLAS-backed
+            # reclu_recursive target.
+            if(TARGET reclu_recursive)
+                add_executable(test_reclu_dgetrf test/test_reclu_dropin.F90)
+                target_link_libraries(test_reclu_dgetrf PRIVATE
+                    reclu_recursive ${LAPACK_LIBRARIES})
+                if(RECLU_EXPORT_DGETRF)
+                    target_compile_definitions(test_reclu_dgetrf PRIVATE RECLU_DROPIN=dgetrf)
+                else()
+                    target_compile_definitions(test_reclu_dgetrf PRIVATE RECLU_DROPIN=reclu_dgetrf)
+                endif()
+                add_test(NAME reclu_dgetrf COMMAND test_reclu_dgetrf)
+
+                add_executable(test_reclu_recursive test/test_reclu_recursive.f90)
+                target_link_libraries(test_reclu_recursive PRIVATE
+                    reclu_recursive ${LAPACK_LIBRARIES})
+                add_test(NAME reclu_recursive COMMAND test_reclu_recursive)
+            endif()
         else()
             message(STATUS
-                "LAPACK not found; skipping test_reclu_fortran_lapack, test_reclu_dgetrf")
+                "LAPACK not found; skipping test_reclu_fortran_lapack, "
+                "test_reclu_dgetf2, test_reclu_dgetrf")
         endif()
     endif()
 endif()

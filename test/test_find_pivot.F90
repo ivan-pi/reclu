@@ -12,6 +12,9 @@ program test_find_pivot
 #ifdef RECLU_BENCH_HAS_AVX2
     use reclu_pivot_kernels, only: find_pivot_avx2
 #endif
+#ifdef RECLU_BENCH_HAS_NEON
+    use reclu_pivot_kernels, only: find_pivot_neon
+#endif
     implicit none
 
     call test(find_pivot_maxloc, "find_pivot_maxloc")
@@ -26,6 +29,9 @@ program test_find_pivot
 #endif
 #ifdef RECLU_BENCH_HAS_AVX2
     call test(find_pivot_avx2,   "find_pivot_avx2")
+#endif
+#ifdef RECLU_BENCH_HAS_NEON
+    call test(find_pivot_neon,   "find_pivot_neon")
 #endif
 
     print '(A)', "All find_pivot tests passed."
