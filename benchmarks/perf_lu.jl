@@ -12,16 +12,7 @@
 #   RF_generic_lufact      RecursiveFactorization's unblocked base-case kernel
 #   RecursiveFactorization RecursiveFactorization.jl -- what reclu is a port of
 #
-# Build the shared libraries (ccall needs *shared*, not static, libraries):
-#
-#     cmake -B build -DBUILD_SHARED_LIBS=ON
-#     cmake --build build --config Release
-#
-# Install the Julia dependencies:
-#
-#     julia -e 'import Pkg; Pkg.add(["BenchmarkTools", "RecursiveFactorization"])'
-#
-# Run, saving the table for plotting:
+# See benchmarks/README.md for the required packages.
 #
 #     julia benchmarks/perf_lu.jl > lu.dat
 #     gnuplot -c benchmarks/plot_bench_lu.gp lu.dat

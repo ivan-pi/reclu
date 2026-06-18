@@ -1,52 +1,23 @@
 # perf_idamax.jl
 #
-# Cross-platform pivot-search (IDAMAX) throughput benchmark for reclu, the
-# Julia counterpart of the Fortran bench_idamax. It times maxloc(abs(a)) -- the
-# search BLAS calls IDAMAX -- across a sweep of sizes, comparing several Julia
-# spellings against reclu's compiled NEON kernel (when the shared library is
-# available).
-#
-# Variants (single-token names, matching the column-2 convention the gnuplot
-# script selects on):
-#
-#   findmax    Base.findmax(abs, v)            -- generic, no SIMD over a view
-#   blas       LinearAlgebra.BLAS.iamax(v)     -- the vendor BLAS IDAMAX
-#   turbo      a hand-written @turbo scan      -- LoopVectorization SIMD
-#   neon       reclu's idamax_neon_algo_a_u4   -- compiled kernel, if linked
-#
-# Two scan modes (select with IDAMAX_MODE, or edit `MODE` below):
-#
-#   linear   scan one contiguous vector of length n (elements scanned = n).
-#   tri      scan the lower-triangle columns of an n-by-n matrix, as an LU
-#            factorization does (column k is A[k:n, k]); elements scanned =
-#            n(n+1)/2. This is the reclu benchmark_idamax_tri workload and is
-#            the more representative one for pivoting.
-#
-# Build the shared library (ccall needs a *shared*, not static, library) so the
-# `neon` variant can be timed; without it the script still runs the pure-Julia
-# variants:
-#
-#     cmake -B build -DBUILD_SHARED_LIBS=ON
-#     cmake --build build --config Release
-#
-# Install the Julia dependencies:
-#
-#     julia -e 'import Pkg; Pkg.add(["BenchmarkTools", "LoopVectorization"])'
-#
-# Run, saving the table for plotting:
+# Pivot-search (IDAMAX) throughput benchmark, the Julia counterpart of the
+# Fortran bench_idamax. It times maxloc(abs(a)) -- the search BLAS calls IDAMAX
+# -- comparing pure-Julia spellings (findmax, BLAS.iamax, a @turbo scan) against
+# reclu's compiled NEON kernel (neon), which is included only when the shared
+# library is linked. See benchmarks/README.md for the required packages.
 #
 #     julia benchmarks/perf_idamax.jl > idamax.dat          # linear scan
 #     IDAMAX_MODE=tri julia benchmarks/perf_idamax.jl > idamax.dat
 #     gnuplot -c benchmarks/plot_bench_idamax.gp idamax.dat
 #
-# The columns line up with the Fortran bench_idamax output (n, kernel, Gelem/s,
+# The columns match the Fortran bench_idamax output (n, kernel, Gelem/s,
 # time(s)) so plot_bench_idamax.gp reuses the table directly -- just point its
-# `strategies` list at the names above:
-#
-#     strategies = "findmax blas turbo neon"
+# `strategies` list at "findmax blas turbo neon".
 #
 # Environment overrides (all optional):
-#   IDAMAX_MODE   "linear" (default) or "tri"
+#   IDAMAX_MODE   scan a single length-n vector ("linear", default) or the
+#                 lower-triangle columns of an n-by-n matrix as an LU does,
+#                 column k spanning rows k:n ("tri")
 #   RECLU_LIB     path to the reclu shared library exporting the NEON kernel
 #                 (otherwise found automatically under ../build)
 
@@ -163,7 +134,7 @@ end
 # Columns: n, kernel, Gelem/s, time(s). The kernel name in column 2 and the
 # rate in column 3 match the Fortran bench_idamax table, so plot_bench_idamax.gp
 # (which filters on $2 and plots columns 1 and 3) reuses this directly.
-sizes = [5, 10, 20, 50, 100, 200, 500, 1000]
+sizes = [5, 10, 20, 30, 40, 50, 100, 200, 500]
 rng = MersenneTwister(123)
 
 @printf("# %7s  %-10s %10s  %12s\n", "n", "kernel", "Gelem/s", "time(s)")
