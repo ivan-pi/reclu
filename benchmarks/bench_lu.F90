@@ -4,9 +4,7 @@
 program lu_bench
     use iso_fortran_env, only: dp => real64, int64
     use reclu, only: reclu_lu, reclu_lu_cxx, reclu_lu_flops
-#ifdef RECLU_BENCH_HAS_RECURSIVE
     use reclu_recursive, only: reclu_rlu
-#endif
     implicit none
 
     real(dp), parameter :: default_min_time = 0.5_dp
@@ -51,9 +49,7 @@ program lu_bench
 
         call report(n, lda, "reclu", bench(reclu_lu, n, n, lda))
         call report(n, lda, "reclu_cxx", bench(reclu_lu_cxx, n, n, lda))
-#ifdef RECLU_BENCH_HAS_RECURSIVE
         call report(n, lda, "reclu_rlu", bench(reclu_rlu_default, n, n, lda))
-#endif
 #ifdef RECLU_BENCH_HAS_LAPACK
         call report(n, lda, "dgetrf", bench(dgetrf, n, n, lda, initial_reps=3))
 #endif
@@ -62,7 +58,6 @@ program lu_bench
 
 contains
 
-#ifdef RECLU_BENCH_HAS_RECURSIVE
     ! Adapter so reclu_rlu (which carries optional blocksize/threshold knobs)
     ! matches the no-optionals lu_factor_proc interface used by bench(). The
     ! default tuning is used.
@@ -73,7 +68,6 @@ contains
         integer,  intent(out)   :: info
         call reclu_rlu(m, n, a, lda, ipiv, info)
     end subroutine
-#endif
 
     subroutine report(n, lda, name, gflops)
         integer,          intent(in) :: n, lda

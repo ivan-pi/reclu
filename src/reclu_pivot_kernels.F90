@@ -16,12 +16,7 @@ module reclu_pivot_kernels
         find_pivot_cmp
     public :: find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
     public :: find_pivot_idamax
-#ifdef __AVX2__
-    public :: find_pivot_avx2
-#endif
-#ifdef __ARM_NEON
-    public :: find_pivot_neon
-#endif
+    public :: find_pivot_c
 
     abstract interface
         ! Common shape of every kernel. Deliberately *not* pure so the impure
@@ -41,27 +36,16 @@ module reclu_pivot_kernels
         end function
     end interface
 
-#ifdef __AVX2__
+    ! The C kernel selects its AVX2/NEON/scalar implementation at compile time
+    ! (see src/find_pivot.cpp), so the Fortran side needs only this one interface.
     interface
-        function c_find_pivot_avx2(a, n) bind(c, name="find_pivot_avx2")
+        function c_find_pivot(a, n) bind(c, name="find_pivot_c")
             use iso_c_binding, only: c_double, c_int
-            integer(c_int) :: c_find_pivot_avx2
+            integer(c_int) :: c_find_pivot
             real(c_double), intent(in) :: a(*)
             integer(c_int), value :: n
         end function
     end interface
-#endif
-
-#ifdef __ARM_NEON
-    interface
-        function c_find_pivot_neon(a, n) bind(c, name="find_pivot_neon")
-            use iso_c_binding, only: c_double, c_int
-            integer(c_int) :: c_find_pivot_neon
-            real(c_double), intent(in) :: a(*)
-            integer(c_int), value :: n
-        end function
-    end interface
-#endif
 
 contains
 
@@ -160,22 +144,13 @@ contains
         ip = idamax(n, a, 1)
     end function
 
-#ifdef __AVX2__
-    integer function find_pivot_avx2(a, n) result(ip)
+    ! The C kernel (find_pivot_c): architecture-specialized SIMD where available,
+    ! a scalar fallback otherwise. The dispatch lives entirely in the C++ layer.
+    integer function find_pivot_c(a, n) result(ip)
         use iso_c_binding, only: c_int
         integer,  intent(in) :: n
         real(dp), intent(in) :: a(n)
-        ip = c_find_pivot_avx2(a, int(n, c_int))
+        ip = c_find_pivot(a, int(n, c_int))
     end function
-#endif
-
-#ifdef __ARM_NEON
-    integer function find_pivot_neon(a, n) result(ip)
-        use iso_c_binding, only: c_int
-        integer,  intent(in) :: n
-        real(dp), intent(in) :: a(n)
-        ip = c_find_pivot_neon(a, int(n, c_int))
-    end function
-#endif
 
 end module reclu_pivot_kernels

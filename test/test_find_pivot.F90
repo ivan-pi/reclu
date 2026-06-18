@@ -7,12 +7,7 @@ program test_find_pivot
         find_pivot_runmax, find_pivot_reclu, find_pivot_cmp, &
         find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
     use reclu_pivot_kernels, only: find_pivot_idamax
-#ifdef __AVX2__
-    use reclu_pivot_kernels, only: find_pivot_avx2
-#endif
-#ifdef __ARM_NEON
-    use reclu_pivot_kernels, only: find_pivot_neon
-#endif
+    use reclu_pivot_kernels, only: find_pivot_c
     implicit none
 
     call test(find_pivot_maxloc, "find_pivot_maxloc")
@@ -23,12 +18,7 @@ program test_find_pivot
     call test(find_pivot_chunk16, "find_pivot_chunk16")
     call test(find_pivot_chunk32, "find_pivot_chunk32")
     call test(find_pivot_idamax, "find_pivot_idamax")
-#ifdef __AVX2__
-    call test(find_pivot_avx2,   "find_pivot_avx2")
-#endif
-#ifdef __ARM_NEON
-    call test(find_pivot_neon,   "find_pivot_neon")
-#endif
+    call test(find_pivot_c,      "find_pivot_c")
 
     print '(A)', "All find_pivot tests passed."
 

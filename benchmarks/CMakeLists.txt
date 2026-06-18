@@ -2,11 +2,9 @@ cmake_minimum_required(VERSION 3.15)
 
 add_executable(bench_dger bench_dger.F90)
 target_link_libraries(bench_dger PRIVATE reclu)
-target_compile_definitions(bench_dger PRIVATE RECLU_BENCH_HAS_DGER_C=1)
 
 add_executable(bench_lu bench_lu.F90)
 target_link_libraries(bench_lu PRIVATE reclu)
-target_compile_definitions(bench_lu PRIVATE RECLU_BENCH_HAS_RECURSIVE=1)
 
 if(LAPACK_FOUND)
     target_link_libraries(bench_lu PRIVATE ${LAPACK_LIBRARIES})

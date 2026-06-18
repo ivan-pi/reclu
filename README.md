@@ -18,17 +18,13 @@ top of the panel kernel and the BLAS level-3 routines.
 
 ## Features
 
-- **Fortran library** (`reclu::fortran`) — the primary interface — exporting the
-  unblocked panel kernel as the `reclu_dgetf2` drop-in. Optionally export it
-  under the bare LAPACK name `dgetf2`: place reclu *before* LAPACK on the link
-  line and the linker keeps reclu's symbol (first definition wins).
-- **Recursively blocked LU** (`reclu::recursive`, `reclu_rlu`) layered on the
-  unblocked kernel and the BLAS level-3 routines, built when a BLAS is found.
-  It is exported as the `reclu_dgetrf` drop-in (optionally the bare `dgetrf`),
-  so together with `reclu_dgetf2` it forms a quasi LAPACK-compatible pair.
-- **C++ library** (`reclu`) with a stable C ABI (`reclu_lu`).
-- Vectorization-friendly kernels (`#pragma omp simd`, `do concurrent`) with no
-  required external dependencies.
+The project builds a single library target, `reclu` (alias `reclu::reclu`),
+that combines the C++ kernels and both Fortran layers:
+
+- **Fortran modules** — the unblocked panel kernel (module `reclu`,
+  `reclu_dgetf2` drop-in) and the recursively blocked LU (module
+  `reclu_recursive`, `reclu_dgetrf` drop-in), a quasi LAPACK-compatible pair.
+- **C++ kernels** with a stable C ABI (`reclu_lu`) and NEON/AVX SIMD paths.
 - A small test suite run on Linux and macOS via CTest.
 
 ## Building
@@ -41,20 +37,28 @@ cmake --build build
 ctest --test-dir build
 ```
 
-A C++ compiler is required; the Fortran library is built automatically when a
-Fortran compiler is found.
+A Fortran compiler, a C++ compiler, and a BLAS implementation are all required
+(the project enables both languages and uses `find_package(BLAS REQUIRED)`). Set
+the standard CMake `BLA_VENDOR` variable to
+select the BLAS/LAPACK backend (e.g. `-DBLA_VENDOR=OpenBLAS`). LAPACK is
+optional; when found it enables the additional comparison/drop-in tests.
 
 ### Build options
 
-| Option                     | Default | Description                                                                 |
-| -------------------------- | :-----: | --------------------------------------------------------------------------- |
-| `RECLU_BUILD_TESTS`        | `ON`    | Build the test suite.                                                       |
-| `RECLU_BUILD_CXX_BENCH`    | `OFF`   | Build the C++ kernel micro-benchmarks (fetches Google Benchmark).           |
-| `RECLU_BUILD_FORTRAN`      | `ON`    | Build the Fortran module/library (skipped if no Fortran compiler is found). |
-| `RECLU_EXPORT_DGETF2`      | `OFF`   | Export the unblocked drop-in under the bare LAPACK name `dgetf2` (otherwise `reclu_dgetf2`). |
-| `RECLU_EXPORT_DGETRF`      | `OFF`   | Export the blocked drop-in under the bare LAPACK name `dgetrf` (otherwise `reclu_dgetrf`). |
-| `RECLU_USE_DO_CONCURRENT`  | `OFF`   | Use `do concurrent` for the trailing-submatrix update (vectorization hint). |
-| `RECLU_USE_ISPC`           | `OFF`   | Replace the C++ update kernel with the experimental ISPC kernel.            |
+| Option                        | Default | Description                                                                                  |
+| ----------------------------- | :-----: | -------------------------------------------------------------------------------------------- |
+| `RECLU_BUILD_TESTS`           | `ON`    | Build the test suite.                                                                        |
+| `RECLU_BUILD_BENCHMARKS`      | `OFF`   | Build the standalone Fortran micro-benchmarks.                                               |
+| `RECLU_BUILD_CXX_BENCH`       | `OFF`   | Build the C++ kernel micro-benchmarks (fetches Google Benchmark from the internet).          |
+| `RECLU_EXPORT_LAPACK_SYMBOLS` | `OFF`   | Export both drop-ins under the bare LAPACK names `dgetf2`/`dgetrf` (otherwise the `reclu_` prefixed names). |
+| `RECLU_USE_DO_CONCURRENT`     | `ON`    | Use `do concurrent` for the trailing-submatrix update (vectorization hint).                  |
+| `RECLU_USE_DGER_C`            | `ON`    | Use the C/NEON `dger_c` kernel in the Fortran LU trailing update (otherwise a pure-Fortran fallback). |
+| `RECLU_USE_ISPC`              | `OFF`   | Replace the C++ update kernel with the experimental ISPC kernel.                             |
+
+Architecture-specific SIMD paths (NEON, AVX) activate from the compiler's own
+predefined macros (`__ARM_NEON`, `__AVX__`); pass architecture flags through
+`CMAKE_CXX_FLAGS` / `CMAKE_Fortran_FLAGS` (e.g. `-march=native`) rather than
+relying on CMake feature detection.
 
 See [`experiments/ispc/README.md`](experiments/ispc/README.md) for the ISPC
 target and column-blocking knobs.
@@ -92,10 +96,10 @@ call reclu_lu(m, n, A, lda, ipiv, info)   ! identical call site
 ```
 
 The triangular solve and Schur-complement update are delegated to the BLAS
-level-3 routines `DTRSM`/`DGEMM`, so `reclu_recursive` links a BLAS and is built
-only when one is available. Optional trailing arguments `blocksize` and
-`threshold` tune the recursion; the defaults are sensible. Currently double
-precision and single-threaded.
+level-3 routines `DTRSM`/`DGEMM`; since BLAS is a mandatory dependency of the
+`reclu` target, this kernel is always built. Optional trailing arguments
+`blocksize` and `threshold` tune the recursion.
+Currently double precision and single-threaded.
 
 ## Usage (C / C++)
 
@@ -119,16 +123,21 @@ full contract.
 
 ## Project layout
 
-| Path                | Contents                                             |
-| ------------------- | ---------------------------------------------------- |
-| `src/reclu.F90`     | Unblocked panel kernel (`reclu_lu`).                 |
-| `src/reclu_recursive.F90` | Recursively blocked kernel (`reclu_rlu`).      |
-| `src/reclu_dgetf2.F90` | Unblocked `DGETF2` drop-in (`reclu_dgetf2`).      |
-| `src/reclu_dgetrf.F90` | Blocked `DGETRF` drop-in (`reclu_dgetrf`).        |
-| `src/generic_lu.cpp`| C++ implementation.                                  |
-| `include/reclu.h`   | Public C header.                                     |
-| `test/`             | Fortran and C++ tests.                               |
-| `experiments/`      | Experimental kernels (ISPC).                         |
+| Path                                | Contents                                          |
+| ----------------------------------- | ------------------------------------------------- |
+| `src/reclu.F90`                     | Unblocked panel kernel (`reclu_lu`).              |
+| `src/reclu_recursive.F90`           | Recursively blocked kernel (`reclu_rlu`).         |
+| `src/reclu_dgetf2.F90`              | Unblocked `DGETF2` drop-in (`reclu_dgetf2`).      |
+| `src/reclu_dgetrf.F90`              | Blocked `DGETRF` drop-in (`reclu_dgetrf`).        |
+| `src/reclu_pivot_kernels.F90`       | Pivot-search kernels for the Fortran LU.          |
+| `src/reclu_rank1_update_kernels.F90`| Rank-1 trailing-update kernels for the Fortran LU.|
+| `src/generic_lu.cpp`                | C++ implementation.                               |
+| `src/dger_neon.cpp`                 | NEON rank-1 update (`dger_c`) kernel.             |
+| `src/find_pivot.cpp`                | Pivot-search kernel (`find_pivot_c`): AVX2/NEON/scalar. |
+| `include/reclu.h`                   | Public C header.                                  |
+| `test/`                             | Fortran and C++ tests.                            |
+| `benchmarks/`                       | Fortran and C++ micro-benchmarks.                 |
+| `experiments/`                      | Experimental kernels (ISPC).                      |
 
 ## References
 
