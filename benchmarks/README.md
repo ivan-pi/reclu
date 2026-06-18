@@ -42,4 +42,13 @@ julia benchmarks/perf_idamax.jl > idamax.dat
 gnuplot -c benchmarks/plot_bench_idamax.gp idamax.dat
 ```
 
+The gnuplot scripts default to the Fortran kernel names. To plot the Julia
+table instead, pass the strategy list on the command line with gnuplot's `-e`
+flag (which runs before `-c` and takes precedence over the script's default):
+
+```sh
+gnuplot -e 'strategies="findmax blas turbo neon"' \
+        -c benchmarks/plot_bench_idamax.gp idamax.dat
+```
+
 See the comment header of each script for its environment-variable options.
