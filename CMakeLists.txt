@@ -44,6 +44,7 @@ add_library(reclu
     src/dger_neon.cpp
     src/find_pivot.cpp
     src/reclu.F90
+    src/reclu_blas.F90
     src/reclu_dgetf2.F90
     src/reclu_pivot_kernels.F90
     src/reclu_rank1_update_kernels.F90
@@ -104,6 +105,50 @@ find_package(LAPACK)
 if(LAPACK_FOUND)
     message(STATUS "LAPACK found: ${LAPACK_LIBRARIES}")
 endif()
+
+# --- Install -----------------------------------------------------------------
+# Installs the reclu library, the public C header, the generated Fortran .mod
+# files, and a CMake package config so downstream projects can consume reclu
+# with find_package(reclu) and link against reclu::reclu.
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+install(TARGETS reclu
+    EXPORT reclu-targets
+    ARCHIVE  DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY  DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME  DESTINATION ${CMAKE_INSTALL_BINDIR}
+    INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+install(FILES include/reclu.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+# Fortran module (.mod) files needed by downstream `use reclu`, etc.
+install(DIRECTORY ${reclu_mod_dir}/
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    FILES_MATCHING PATTERN "*.mod")
+
+set(reclu_install_cmakedir ${CMAKE_INSTALL_LIBDIR}/cmake/reclu)
+
+install(EXPORT reclu-targets
+    FILE reclu-targets.cmake
+    NAMESPACE reclu::
+    DESTINATION ${reclu_install_cmakedir})
+
+configure_package_config_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/reclu-config.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/reclu-config.cmake
+    INSTALL_DESTINATION ${reclu_install_cmakedir})
+
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/reclu-config-version.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion)
+
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/reclu-config.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/reclu-config-version.cmake
+    DESTINATION ${reclu_install_cmakedir})
 
 # --- Benchmarks --------------------------------------------------------------
 if(RECLU_BUILD_BENCHMARKS)

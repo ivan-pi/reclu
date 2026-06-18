@@ -21,6 +21,7 @@ module reclu_recursive
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use reclu, only: reclu_lu
+    use reclu_blas, only: dtrsm, dgemm  ! BLAS level 3
     implicit none
     private
 
@@ -35,8 +36,6 @@ module reclu_recursive
     ! kernel. The factorization is not sensitive to these values, only its speed.
     integer, parameter :: DEFAULT_BLOCKSIZE = 16
     integer, parameter :: DEFAULT_THRESHOLD = 48
-
-    external :: dtrsm, dgemm  ! BLAS level 3
 
 contains
 

@@ -26,6 +26,7 @@ module reclu_relapack
     ! signal the lineage from the C library. Note apply_perm's argument order
     ! (np, P, A, lda, ncol), which differs from LAPACK's DLASWP.
     use reclu_recursive, only: laswp => apply_perm
+    use reclu_blas, only: dtrsm, dgemm  ! BLAS level 3
     implicit none
     private
 
@@ -40,8 +41,6 @@ module reclu_relapack
     ! across architectures (its tuning sweeps put the knee in roughly the 16-32
     ! range); it can be overridden per call via the `crossover` argument.
     integer, parameter :: DEFAULT_CROSSOVER = 24
-
-    external :: dtrsm, dgemm  ! BLAS level 3
 
 contains
 

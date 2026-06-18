@@ -1,0 +1,35 @@
+name = "reclu"
+version = "0.1.0"
+license = "see LICENSE"
+author = "Ivan Pribec"
+maintainer = "ivan.pribec@gmail.com"
+copyright = "Copyright 2024, Ivan Pribec"
+description = "Recursive LU factorization with partial pivoting (a LAPACK DGETF2/DGETRF-compatible drop-in)"
+categories = ["numerical", "linear-algebra"]
+keywords = ["lu", "factorization", "lapack", "blas", "linear-algebra"]
+
+# reclu mixes Fortran with a C/C++ kernel layer (src/*.cpp) that shares a C ABI.
+# fpm compiles both; the public C header lives under the default include-dir.
+[build]
+auto-executables = false
+auto-tests = false
+auto-examples = false
+# BLAS is a mandatory dependency of the recursively blocked kernel (DTRSM/DGEMM).
+# Override with e.g. `fpm build --flag ... --link-flag -lopenblas` if your BLAS
+# is published under a different name than the generic `blas`.
+link = ["blas"]
+
+# The Fortran sources are .F90 and rely on the C preprocessor. The defaults
+# here mirror the CMake defaults (RECLU_USE_DO_CONCURRENT=ON, RECLU_USE_DGER_C=ON);
+# RECLU_EXPORT_LAPACK_SYMBOLS is intentionally left off so the routines keep
+# their reclu_-prefixed names.
+[preprocess]
+[preprocess.cpp]
+macros = ["USE_DO_CONCURRENT=1", "RECLU_USE_DGER_C=1"]
+
+[library]
+source-dir = "src"
+include-dir = "include"
+
+[install]
+library = true
