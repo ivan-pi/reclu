@@ -30,7 +30,7 @@ set(RECLU_ISPC_JBS "4" CACHE STRING
     "Column block width (JBS) for the blocked ISPC update kernel")
 
 # --- Library -----------------------------------------------------------------
-add_library(reclu src/generic_lu.cpp src/dger_neon.cpp)
+add_library(reclu src/generic_lu.cpp src/dger_neon.cpp src/find_pivot_neon.cpp)
 add_library(reclu::reclu ALIAS reclu)
 
 target_include_directories(reclu PUBLIC
