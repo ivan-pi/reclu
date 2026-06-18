@@ -8,11 +8,12 @@
 // (vcgtq_f64/vbslq_* mirror the asm's fcmgt.2d / bit.16b), then folded to a
 // scalar. The same scalar fold + tail is the whole path on non-AArch64 targets.
 //
-// Exposed with C linkage (declared in include/reclu.h) so both the C++ LU and
-// the Fortran port can reuse it.
+// Internal kernel: exposed with C linkage (stable, unmangled symbol) but
+// deliberately not declared in any public header. The symbol is visible in the
+// reclu library, so in-tree callers -- e.g. the Fortran pivot test's bind(c)
+// interface -- resolve it at link time without it being part of the public API.
 
-#include "reclu.h"
-
+#include <cstdint>
 #include <cmath>
 
 #if defined(__ARM_NEON) && defined(__aarch64__)

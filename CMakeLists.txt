@@ -202,11 +202,9 @@ if(RECLU_BUILD_TESTS)
             target_compile_definitions(test_find_pivot PRIVATE RECLU_BENCH_HAS_NEON=1)
         endif()
 
-        # reclu_pivot_kernels.F90 includes src/find_pivot_chunk.inc;
-        # find_pivot_neon.cpp includes include/reclu.h.
+        # reclu_pivot_kernels.F90 includes src/find_pivot_chunk.inc.
         target_include_directories(test_find_pivot PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/src
-            ${CMAKE_CURRENT_SOURCE_DIR}/include)
+            ${CMAKE_CURRENT_SOURCE_DIR}/src)
         find_package(BLAS QUIET)
         if(BLAS_FOUND)
             target_link_libraries(test_find_pivot PRIVATE BLAS::BLAS)

@@ -1,8 +1,6 @@
 #ifndef RECLU_H
 #define RECLU_H
 
-#include <stdint.h>
-
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -33,19 +31,6 @@ extern "C" {
  *              completed but U is singular.
  */
 void reclu_lu(int m, int n, double *A, int lda, int *ipiv, int *info);
-
-/* Partial-pivot search (LAPACK idamax): the 1-based index of the
- * largest-magnitude element of a[0:n], with ties resolved to the lowest index.
- * NEON-vectorized on AArch64, with a scalar fallback on other targets. This is
- * the trailing-update-independent pivot scan used by the LU; exposed for reuse
- * by other kernels.
- *
- *   a   contiguous column of n doubles (unit stride, incx == 1)
- *   n   element count
- *
- * Returns the 1-based pivot index, or 0 when n < 1.
- */
-int32_t find_pivot_neon(const double *a, int32_t n);
 
 #ifdef __cplusplus
 } /* extern "C" */
