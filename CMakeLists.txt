@@ -156,6 +156,11 @@ if(RECLU_BUILD_TESTS)
     target_link_libraries(test_find_pivot PRIVATE reclu)
     add_test(NAME find_pivot COMMAND test_find_pivot)
 
+    # Row-interchange helpers (apply_perm / laswp).
+    add_executable(test_permutation test/test_permutation.f90)
+    target_link_libraries(test_permutation PRIVATE reclu)
+    add_test(NAME permutation COMMAND test_permutation)
+
     if(LAPACK_FOUND)
         # Factorisation comparison and solve verification against LAPACK.
         add_executable(test_reclu_fortran_lapack
