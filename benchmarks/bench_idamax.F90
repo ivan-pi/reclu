@@ -12,13 +12,11 @@ program bench_idamax
     use reclu_pivot_kernels, only: find_pivot_proc, find_pivot_maxloc, &
         find_pivot_runmax, find_pivot_reclu, find_pivot_cmp, &
         find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
-#ifdef RECLU_BENCH_HAS_BLAS
     use reclu_pivot_kernels, only: find_pivot_idamax
-#endif
-#ifdef RECLU_BENCH_HAS_AVX2
+#ifdef __AVX2__
     use reclu_pivot_kernels, only: find_pivot_avx2
 #endif
-#ifdef RECLU_BENCH_HAS_NEON
+#ifdef __ARM_NEON
     use reclu_pivot_kernels, only: find_pivot_neon
 #endif
     implicit none
@@ -56,9 +54,7 @@ program bench_idamax
         call random_number(a)
         a = 2.0_dp * a - 1.0_dp   ! shift to [-1,1) so abs() actually matters
 
-#ifdef RECLU_BENCH_HAS_BLAS
         call report(n, "idamax",      bench(find_pivot_idamax, n, a))
-#endif
         call report(n, "maxloc",      bench(find_pivot_maxloc, n, a))
         call report(n, "loop_runmax", bench(find_pivot_runmax, n, a))
         call report(n, "reclu",       bench(find_pivot_reclu,  n, a))
@@ -66,10 +62,10 @@ program bench_idamax
         call report(n, "chunk8",      bench(find_pivot_chunk8,  n, a))
         call report(n, "chunk16",     bench(find_pivot_chunk16, n, a))
         call report(n, "chunk32",     bench(find_pivot_chunk32, n, a))
-#ifdef RECLU_BENCH_HAS_AVX2
+#ifdef __AVX2__
         call report(n, "avx2",        bench(find_pivot_avx2,    n, a))
 #endif
-#ifdef RECLU_BENCH_HAS_NEON
+#ifdef __ARM_NEON
         call report(n, "neon",        bench(find_pivot_neon,    n, a))
 #endif
         print '()'

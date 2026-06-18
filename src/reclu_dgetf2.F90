@@ -12,9 +12,9 @@
 ! on the recursive kernel reclu_rlu).
 !
 ! Preprocessor switches (define at build time):
-!   RECLU_EXPORT_DGETF2   export the routine under the bare LAPACK name `dgetf2`
-!                         (otherwise exported as `reclu_dgetf2`)
-#if RECLU_EXPORT_DGETF2
+!   RECLU_EXPORT_LAPACK_SYMBOLS   export under the bare LAPACK name `dgetf2`
+!                                 (otherwise exported as `reclu_dgetf2`)
+#ifdef RECLU_EXPORT_LAPACK_SYMBOLS
 subroutine dgetf2(m, n, a, lda, ipiv, info)
 #else
 subroutine reclu_dgetf2(m, n, a, lda, ipiv, info)

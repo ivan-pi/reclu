@@ -12,9 +12,9 @@
 ! LAPACK DGETF2/DGETRF pair.
 !
 ! Preprocessor switches (define at build time):
-!   RECLU_EXPORT_DGETRF   export the routine under the bare LAPACK name `dgetrf`
-!                         (otherwise exported as `reclu_dgetrf`)
-#if RECLU_EXPORT_DGETRF
+!   RECLU_EXPORT_LAPACK_SYMBOLS   export under the bare LAPACK name `dgetrf`
+!                                 (otherwise exported as `reclu_dgetrf`)
+#ifdef RECLU_EXPORT_LAPACK_SYMBOLS
 subroutine dgetrf(m, n, a, lda, ipiv, info)
 #else
 subroutine reclu_dgetrf(m, n, a, lda, ipiv, info)
