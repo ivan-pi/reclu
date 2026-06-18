@@ -1,37 +1,20 @@
 ! Recursively blocked LU factorization, ReLAPACK style.
 !
-! This is a Fortran transcription of the recursive DGETRF used by ReLAPACK
-! (Peise & Bientinesi, https://github.com/HPAC/ReLAPACK). It computes the same
-! A = P * L * U as reclu_recursive's reclu_rlu and the LAPACK reference, but is
-! organized to mirror ReLAPACK's C kernel one step at a time: a thin driver that
-! factors the leading min(m,n) columns and finishes a wide matrix with a single
-! pivoted triangular solve, plus a recursive kernel that splits the column range
-! in two, factors the left panel, updates the right panel (DLASWP + DTRSM), forms
-! the Schur complement (DGEMM), and recurses on the trailing block.
+! A Fortran transcription of ReLAPACK's recursive DGETRF (Peise & Bientinesi,
+! https://github.com/HPAC/ReLAPACK). It computes the same A = P*L*U as
+! reclu_recursive's reclu_rlu, but is organized to mirror ReLAPACK's C kernel:
+! a thin driver factoring the leading min(m,n) columns (finishing a wide matrix
+! with one pivoted DTRSM), and a recursive kernel that splits the columns,
+! factors the left panel, updates the right panel (DLASWP + DTRSM), forms the
+! Schur complement (DGEMM), and recurses on the trailing block.
 !
-! The recursion is the same Toledo (1997) scheme reclu_recursive already uses;
-! in fact ReLAPACK's DREC_SPLIT and reclu's nsplit are the identical function.
-! The two knobs that distinguish this module are taken straight from ReLAPACK:
-!
-!   * the column split DREC_SPLIT(n) = (n >= 16) ? ((n + 8) / 16) * 8 : n / 2,
-!     which keeps one half divisible by 8 (a cache line of doubles), and
-!   * the crossover size below which the unblocked panel kernel takes over,
-!     CROSSOVER = 24.
-!
-! To stay within reclu's BLAS-only dependency footprint (LAPACK is optional in
-! this project) two substitutions are made versus a literal transcription, both
-! behaviour-preserving:
-!
-!   * the base case calls reclu's unblocked panel kernel reclu_lu in place of
-!     LAPACK's DGETF2, and
-!   * the batched row interchanges use the local `laswp` helper below in place
-!     of LAPACK's DLASWP (same forward k1=1, k2=np, incx=1 semantics).
-!
-! The singular-pivot `info` is reported with reclu_recursive's first-failure
-! bookkeeping (keep the earliest zero pivot, offset it into the global frame as
-! the recursion unwinds) so the result stays LAPACK-compatible. ReLAPACK's
-! literal kernel instead lets the trailing recursion overwrite `info` through a
-! shared pointer; keeping the first failure is the only deliberate deviation.
+! The recursion is the Toledo (1997) scheme reclu_recursive already uses (the
+! split functions are in fact identical); the distinguishing knob is ReLAPACK's
+! CROSSOVER (see DEFAULT_CROSSOVER below). To keep reclu's BLAS-only footprint,
+! the base case uses reclu_lu in place of LAPACK's DGETF2 and the local `laswp`
+! helper in place of DLASWP; `info` uses reclu_recursive's first-failure
+! bookkeeping for LAPACK-compatible singular detection. (Per-procedure docs
+! below cover each of these.)
 !
 ! Only double precision and the single-threaded path are implemented.
 module reclu_relapack
@@ -43,8 +26,14 @@ module reclu_relapack
 
     public :: reclu_relapack_dgetrf
 
-    ! ReLAPACK's default crossover size (CROSSOVER in config.h): column width at
-    ! or below which the unblocked panel kernel is used instead of recursing.
+    ! ReLAPACK's default crossover size (CROSSOVER in config.h). Column blocks of
+    ! this width or narrower are factored by the unblocked panel kernel instead
+    ! of being split further. It is an empirically tuned value, not a hardware
+    ! constant: below a couple dozen columns the recursive split's extra small
+    ! DTRSM/DGEMM calls cost more than the level-3 BLAS locality they buy back, so
+    ! the level-2 panel kernel wins. ReLAPACK ships 24 as a conservative default
+    ! across architectures (its tuning sweeps put the knee in roughly the 16-32
+    ! range); it can be overridden per call via the `crossover` argument.
     integer, parameter :: DEFAULT_CROSSOVER = 24
 
     external :: dtrsm, dgemm  ! BLAS level 3
@@ -109,7 +98,7 @@ contains
         integer, intent(inout) :: ipiv(*)
         integer, intent(inout) :: info
 
-        integer :: n1, n2, m2, i, previnfo, local_info
+        integer :: n1, n2, m2, previnfo, local_info
 
         if (n <= max(crossover, 1)) then
             ! Base case: unblocked panel factorization (reclu_lu in place of
@@ -156,9 +145,7 @@ contains
         ! apply pivots ipiv_B to A_BL, then shift the recorded pivots into this
         ! block's global frame.
         call laswp(n1, A(n1+1, 1), lda, n2, ipiv(n1+1))
-        do i = 1, n2
-            ipiv(n1+i) = ipiv(n1+i) + n1
-        end do
+        ipiv(n1+1:n) = ipiv(n1+1:n) + n1
     end subroutine dgetrf_rec
 
     ! Column split point, identical to ReLAPACK's DREC_SPLIT for an 8-byte
