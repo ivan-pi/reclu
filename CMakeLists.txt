@@ -44,7 +44,6 @@ add_library(reclu
     src/dger_neon.cpp
     src/find_pivot.cpp
     src/reclu.F90
-    src/reclu_blas.F90
     src/reclu_dgetf2.F90
     src/reclu_pivot_kernels.F90
     src/reclu_rank1_update_kernels.F90

@@ -168,7 +168,6 @@ full contract.
 | ----------------------------------- | ------------------------------------------------- |
 | `src/reclu.F90`                     | Unblocked panel kernel (`reclu_lu`).              |
 | `src/reclu_recursive.F90`           | Recursively blocked kernel (`reclu_rlu`).         |
-| `src/reclu_blas.F90`                | Explicit interfaces for the external BLAS calls (`dtrsm`, `dgemm`). |
 | `src/reclu_dgetf2.F90`              | Unblocked `DGETF2` drop-in (`reclu_dgetf2`).      |
 | `src/reclu_dgetrf.F90`              | Blocked `DGETRF` drop-in (`reclu_dgetrf`).        |
 | `src/reclu_pivot_kernels.F90`       | Pivot-search kernels for the Fortran LU.          |

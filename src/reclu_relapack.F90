@@ -26,7 +26,6 @@ module reclu_relapack
     ! signal the lineage from the C library. Note apply_perm's argument order
     ! (np, P, A, lda, ncol), which differs from LAPACK's DLASWP.
     use reclu_recursive, only: laswp => apply_perm
-    use reclu_blas, only: dtrsm, dgemm  ! BLAS level 3
     implicit none
     private
 
@@ -41,6 +40,33 @@ module reclu_relapack
     ! across architectures (its tuning sweeps put the knee in roughly the 16-32
     ! range); it can be overridden per call via the `crossover` argument.
     integer, parameter :: DEFAULT_CROSSOVER = 24
+
+    ! Explicit interfaces for the external BLAS level-3 routines called below.
+    ! Declaring them here rather than leaning on an implicit `external` lets the
+    ! module build under strict settings such as gfortran's
+    ! -Werror=implicit-interface (enabled by fpm's default profile).
+    interface
+        ! Triangular solve with multiple RHS: B := alpha * op(A)^{-1} * B.
+        subroutine dtrsm(side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb)
+            import :: dp
+            character, intent(in)    :: side, uplo, transa, diag
+            integer,   intent(in)    :: m, n, lda, ldb
+            real(dp),  intent(in)    :: alpha
+            real(dp),  intent(in)    :: a(lda, *)
+            real(dp),  intent(inout) :: b(ldb, *)
+        end subroutine dtrsm
+
+        ! General matrix-matrix product: C := alpha*op(A)*op(B) + beta*C.
+        subroutine dgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, &
+                beta, c, ldc)
+            import :: dp
+            character, intent(in)    :: transa, transb
+            integer,   intent(in)    :: m, n, k, lda, ldb, ldc
+            real(dp),  intent(in)    :: alpha, beta
+            real(dp),  intent(in)    :: a(lda, *), b(ldb, *)
+            real(dp),  intent(inout) :: c(ldc, *)
+        end subroutine dgemm
+    end interface
 
 contains
 
