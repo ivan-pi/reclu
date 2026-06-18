@@ -25,6 +25,8 @@ module reclu_recursive
     private
 
     public :: reclu_rlu
+    ! Exposed for unit testing (test/test_permutation.f90).
+    public :: apply_perm
 
     ! Defaults mirroring RecursiveFactorization.jl. `blocksize` is the column
     ! width below which the unblocked kernel is used; `threshold` is the problem

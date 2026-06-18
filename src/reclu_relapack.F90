@@ -25,6 +25,8 @@ module reclu_relapack
     private
 
     public :: reclu_relapack_dgetrf
+    ! Exposed for unit testing (test/test_permutation.f90).
+    public :: laswp
 
     ! ReLAPACK's default crossover size (CROSSOVER in config.h). Column blocks of
     ! this width or narrower are factored by the unblocked panel kernel instead
