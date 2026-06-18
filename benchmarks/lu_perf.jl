@@ -5,7 +5,8 @@
 # Compares, over a sweep of square matrix sizes (GFLOP/s via BenchmarkTools'
 # `@belapsed`):
 #
-#   reclu                  reclu's Fortran drop-in (reclu_dgetrf_), if built
+#   reclu                  reclu's unblocked Fortran drop-in (reclu_dgetf2_)
+#   reclu_rlu              reclu's recursively blocked drop-in (reclu_dgetrf_)
 #   reclu_cxx              reclu's C++ implementation (reclu_lu, the C ABI)
 #   dgetrf                 a vendor LAPACK's reference DGETRF, if available
 #   LinearAlgebra          Julia's LinearAlgebra.lu! (its default LAPACK backend)
@@ -32,6 +33,7 @@
 # Environment overrides (all optional):
 #   RECLU_LIB           path to the reclu C++ shared library
 #   RECLU_FORTRAN_LIB   path to the reclu Fortran shared library
+#   RECLU_RECURSIVE_LIB path to the reclu recursive (blocked) shared library
 #   LAPACK_LIB          path to a vendor LAPACK with a `dgetrf_` symbol
 #                       (defaults to Apple Accelerate on macOS)
 #   LAPACK_NAME         label for that vendor variant (default "dgetrf")
@@ -62,6 +64,7 @@ const LIBRECLU = let lib = find_lib(["libreclu", "reclu"], "RECLU_LIB")
     lib
 end
 const LIBRECLU_F = find_lib(["libreclu_fortran", "reclu_fortran"], "RECLU_FORTRAN_LIB")
+const LIBRECLU_R = find_lib(["libreclu_recursive", "reclu_recursive"], "RECLU_RECURSIVE_LIB")
 
 # C++ reclu: void reclu_lu(int m, int n, double *A, int lda, int *ipiv, int *info)
 # -- C ABI, scalars passed by value.
@@ -75,9 +78,10 @@ function reclu_lu!(A::Matrix{Float64})
     return A
 end
 
-# Build a closure for a LAPACK-style DGETRF (Fortran ABI: scalars by reference).
-# Used for both a vendor LAPACK's `dgetrf_` and reclu's Fortran drop-in
-# `reclu_dgetrf_`. Returns nothing if the library or symbol is unavailable.
+# Build a closure for a LAPACK-style DGETF2/DGETRF (Fortran ABI: scalars by
+# reference). Used for a vendor LAPACK's `dgetrf_` and for reclu's Fortran
+# drop-ins `reclu_dgetf2_` (unblocked) and `reclu_dgetrf_` (blocked). Returns
+# nothing if the library or symbol is unavailable.
 function getrf_wrapper(lib, sym)
     lib === nothing && return nothing
     fptr = try
@@ -127,8 +131,11 @@ end
 # Variant names must be single tokens (plot_bench_lu.gp selects rows with
 # `awk '$3==k'`) and match the Fortran bench_lu names where they overlap.
 algs = Pair{String, Function}[]
-let f = getrf_wrapper(LIBRECLU_F, :reclu_dgetrf_)      # reclu Fortran drop-in
+let f = getrf_wrapper(LIBRECLU_F, :reclu_dgetf2_)      # reclu unblocked drop-in
     f === nothing || push!(algs, "reclu" => f)
+end
+let f = getrf_wrapper(LIBRECLU_R, :reclu_dgetrf_)      # reclu blocked drop-in
+    f === nothing || push!(algs, "reclu_rlu" => f)
 end
 push!(algs, "reclu_cxx" => reclu_lu!)                  # reclu C++ (C ABI)
 let f = getrf_wrapper(vendor_lapack_lib(), :dgetrf_)   # vendor reference DGETRF
@@ -139,7 +146,7 @@ isdefined(RecursiveFactorization, :_generic_lufact!) &&  # RF unblocked base cas
     push!(algs, "RF_generic_lufact" => rf_generic_lufact!)
 push!(algs, "RecursiveFactorization" => RecursiveFactorization.lu!)  # RF blocked
 
-@info "Benchmarking variants" variants = first.(algs) LIBRECLU LIBRECLU_F
+@info "Benchmarking variants" variants = first.(algs) LIBRECLU LIBRECLU_F LIBRECLU_R
 
 # Columns: n, lda, variant, GFLOP/s, time(s) -- matching the Fortran bench_lu
 # table so benchmarks/plot_bench_lu.gp (which reads columns 1 and 4) reuses it.
