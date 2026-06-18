@@ -54,6 +54,7 @@ optional; when found it enables the additional comparison/drop-in tests.
 | `RECLU_USE_DO_CONCURRENT`     | `ON`    | Use `do concurrent` for the trailing-submatrix update (vectorization hint).                  |
 | `RECLU_USE_DGER_C`            | `ON`    | Use the C/NEON `dger_c` kernel in the Fortran LU trailing update (otherwise a pure-Fortran fallback). |
 | `RECLU_USE_ISPC`              | `OFF`   | Replace the C++ update kernel with the experimental ISPC kernel.                             |
+| `RECLU_USE_VECTORCLASS`       | `OFF`   | Replace the C++ update kernel with the experimental VCL (vector class) kernel (x86-64 only). |
 
 Architecture-specific SIMD paths (NEON, AVX) activate from the compiler's own
 predefined macros (`__ARM_NEON`, `__AVX__`); pass architecture flags through
@@ -61,7 +62,9 @@ predefined macros (`__ARM_NEON`, `__AVX__`); pass architecture flags through
 relying on CMake feature detection.
 
 See [`experiments/ispc/README.md`](experiments/ispc/README.md) for the ISPC
-target and column-blocking knobs.
+target and column-blocking knobs, and
+[`experiments/vectorclass/README.md`](experiments/vectorclass/README.md) for the
+x86-64 [vector class library](https://agner.org/optimize/#vectorclass) variant.
 
 ## Usage (Fortran)
 
@@ -137,7 +140,7 @@ full contract.
 | `include/reclu.h`                   | Public C header.                                  |
 | `test/`                             | Fortran and C++ tests.                            |
 | `benchmarks/`                       | Fortran and C++ micro-benchmarks.                 |
-| `experiments/`                      | Experimental kernels (ISPC).                      |
+| `experiments/`                      | Experimental kernels (ISPC, vector class).        |
 
 ## References
 
