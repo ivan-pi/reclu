@@ -24,7 +24,7 @@ that combines the C++ kernels and both Fortran layers:
 - **Fortran modules** — the unblocked panel kernel (module `reclu`,
   `reclu_dgetf2` drop-in) and the recursively blocked LU (module
   `reclu_recursive`, `reclu_dgetrf` drop-in), a quasi LAPACK-compatible pair.
-- **C++ kernels** with a stable C ABI (`reclu_lu`) and NEON/AVX SIMD paths.
+- **C++ kernels** with a stable C ABI (`reclu_lu`) and AVX2/NEON/scalar SIMD paths.
 - A small test suite run on Linux and macOS via CTest.
 
 ## Building
@@ -93,12 +93,13 @@ reclu = { git = "https://github.com/ivan-pi/reclu.git" }
 | `RECLU_BUILD_CXX_BENCH`       | `OFF`   | Build the C++ kernel micro-benchmarks (fetches Google Benchmark from the internet).          |
 | `RECLU_EXPORT_LAPACK_SYMBOLS` | `OFF`   | Export both drop-ins under the bare LAPACK names `dgetf2`/`dgetrf` (otherwise the `reclu_` prefixed names). |
 | `RECLU_USE_DO_CONCURRENT`     | `ON`    | Use `do concurrent` for the trailing-submatrix update (vectorization hint).                  |
-| `RECLU_USE_DGER_C`            | `ON`    | Use the C/NEON `dger_c` kernel in the Fortran LU trailing update (otherwise a pure-Fortran fallback). |
+| `RECLU_USE_DGER_C`            | `ON`    | Use the C `dger_c` kernel (AVX2/NEON/scalar) in the Fortran LU trailing update (otherwise a pure-Fortran fallback). |
 | `RECLU_USE_ISPC`              | `OFF`   | Replace the C++ update kernel with the experimental ISPC kernel.                             |
 | `RECLU_USE_VECTORCLASS`       | `OFF`   | Replace the C++ update kernel with the experimental VCL (vector class) kernel (x86-64 only). |
 
-Architecture-specific SIMD paths (NEON, AVX) activate from the compiler's own
-predefined macros (`__ARM_NEON`, `__AVX__`); pass architecture flags through
+Architecture-specific SIMD paths (AVX2, NEON) activate from the compiler's own
+predefined macros (`__AVX2__`/`__FMA__`, `__ARM_NEON`), falling back to a
+portable scalar path otherwise; pass architecture flags through
 `CMAKE_CXX_FLAGS` / `CMAKE_Fortran_FLAGS` (e.g. `-march=native`) rather than
 relying on CMake feature detection.
 
@@ -176,7 +177,10 @@ full contract.
 | `src/reclu_pivot_kernels.F90`       | Pivot-search kernels for the Fortran LU.          |
 | `src/reclu_rank1_update_kernels.F90`| Rank-1 trailing-update kernels for the Fortran LU.|
 | `src/generic_lu.cpp`                | C++ implementation.                               |
-| `src/dger_neon.cpp`                 | NEON rank-1 update (`dger_c`) kernel.             |
+| `src/dger.cpp`                      | Rank-1 update (`dger_c`) kernel: exports the C ABI symbol, dispatches via `dger.hpp`. |
+| `src/dger.hpp`                      | Architecture-opaque dispatch for the rank-1 update kernel (AVX2/NEON/scalar). |
+| `src/dger_avx2.hpp`                 | AVX2/FMA (and scalar fallback) rank-1 update micro-kernel. |
+| `src/dger_neon.hpp`                 | NEON rank-1 update micro-kernel.                  |
 | `src/find_pivot.cpp`                | Pivot-search kernel (`find_pivot_c`): AVX2/NEON/scalar. |
 | `include/reclu.h`                   | Public C header.                                  |
 | `test/`                             | Fortran and C++ tests.                            |

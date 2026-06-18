@@ -44,9 +44,11 @@ find_package(BLAS REQUIRED)
 # --- Library -----------------------------------------------------------------
 # Single target combining the C++ kernels and both Fortran layers (unblocked
 # panel and recursively blocked driver). Architecture-specific SIMD paths
-# (NEON, AVX) activate via the compiler's own predefined macros (__ARM_NEON,
-# __AVX__); pass architecture flags through CMAKE_CXX_FLAGS / CMAKE_Fortran_FLAGS
-# (e.g. -march=native) rather than relying on CMake feature detection.
+# (AVX2, NEON) activate via the compiler's own predefined macros
+# (__AVX2__/__FMA__, __ARM_NEON), falling back to a portable scalar path
+# otherwise; pass architecture flags through CMAKE_CXX_FLAGS /
+# CMAKE_Fortran_FLAGS (e.g. -march=native) rather than relying on CMake feature
+# detection.
 add_library(reclu
     src/generic_lu.cpp
     src/dger.cpp
