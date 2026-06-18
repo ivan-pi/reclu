@@ -43,6 +43,7 @@ add_library(reclu
     src/generic_lu.cpp
     src/dger_neon.cpp
     src/find_pivot_neon.cpp
+    benchmarks/find_pivot_avx2.cpp
     src/reclu.F90
     src/reclu_dgetf2.F90
     src/reclu_pivot_kernels.F90
@@ -68,7 +69,7 @@ target_include_directories(reclu
 target_link_libraries(reclu PUBLIC BLAS::BLAS)
 
 if(RECLU_EXPORT_LAPACK_SYMBOLS)
-    target_compile_definitions(reclu PRIVATE RECLU_EXPORT_DGETF2=1 RECLU_EXPORT_DGETRF=1)
+    target_compile_definitions(reclu PRIVATE RECLU_EXPORT_LAPACK_SYMBOLS=1)
 endif()
 if(RECLU_USE_DO_CONCURRENT)
     target_compile_definitions(reclu PRIVATE USE_DO_CONCURRENT=1)
@@ -151,14 +152,7 @@ if(RECLU_BUILD_TESTS)
     target_link_libraries(test_reclu_sweep PRIVATE reclu)
     add_test(NAME reclu_sweep COMMAND test_reclu_sweep)
 
-    # Pivot-search kernel correctness. find_pivot_avx2.cpp is compiled directly
-    # so it is always exercised (scalar fallback when __AVX2__ is not defined);
-    # the SIMD path activates when the user passes -mavx2 / -march=native via
-    # CMAKE_CXX_FLAGS. find_pivot_neon and reclu_pivot_kernels come from the
-    # reclu library.
-    add_executable(test_find_pivot
-        test/test_find_pivot.F90
-        benchmarks/find_pivot_avx2.cpp)
+    add_executable(test_find_pivot test/test_find_pivot.F90)
     target_link_libraries(test_find_pivot PRIVATE reclu)
     add_test(NAME find_pivot COMMAND test_find_pivot)
 

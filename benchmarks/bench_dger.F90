@@ -20,7 +20,6 @@ program bench_dger
     integer  :: last_reps
     real(dp) :: last_time
 
-#ifdef RECLU_BENCH_HAS_BLAS
     interface
         subroutine dger(m, n, alpha, x, incx, y, incy, a, lda)
             import :: dp
@@ -29,7 +28,6 @@ program bench_dger
             real(dp), intent(inout) :: a(lda,*)
         end subroutine
     end interface
-#endif
 
     ! dger_c is now subtract-only (A -= x*y^T, the DGETF2 update); driving every
     ! variant -- and the reference BLAS DGER -- with alpha = -1 keeps the
@@ -43,10 +41,8 @@ program bench_dger
     A_ref = 0.0_dp
     call dger_dc(alpha, A_ref, x, y)
 
-#ifdef RECLU_BENCH_HAS_BLAS
     A = 0.0_dp; call dger(3,4,alpha,x,1,y,1,A,3)
     call assert_close("dger",         A, A_ref, check_tol)
-#endif
 #ifdef RECLU_BENCH_HAS_DGER_C
     A = 0.0_dp; call dger_c(alpha, A, x, y)
     call assert_close("dger_c",       A, A_ref, check_tol)
@@ -79,9 +75,7 @@ program bench_dger
             y(i) = real(i, dp)
         end do
 
-#ifdef RECLU_BENCH_HAS_BLAS
         call report(n, "dger",         bench_blas(n, n, alpha, A, n, x, 1, y, 1))
-#endif
 #ifdef RECLU_BENCH_HAS_DGER_C
         call report(n, "dger_c",       bench(dger_c,      alpha, A, x, y))
 #endif
@@ -133,7 +127,6 @@ contains
         bench = 2.0_dp * size(a,1) * size(a,2) * reps / (elapsed * 1.0e9_dp)
     end function
 
-#ifdef RECLU_BENCH_HAS_BLAS
     ! Uses the full BLAS calling convention so non-unit incx/incy need no copy.
     real(dp) function bench_blas(m, n, alpha, a, lda, x, incx, y, incy)
         integer,  intent(in)    :: m, n, incx, incy, lda
@@ -158,7 +151,6 @@ contains
         last_time = elapsed
         bench_blas = 2.0_dp * m * n * reps / (elapsed * 1.0e9_dp)
     end function
-#endif
 
     subroutine assert_close(name, got, expected, tol)
         character(*), intent(in) :: name
