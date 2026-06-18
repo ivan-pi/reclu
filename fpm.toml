@@ -4,7 +4,7 @@ license = "see LICENSE"
 author = "Ivan Pribec"
 maintainer = "ivan.pribec@gmail.com"
 copyright = "Copyright 2024, Ivan Pribec"
-description = "Recursive LU factorization with partial pivoting (a LAPACK DGETF2/DGETRF-compatible drop-in)"
+description = "Recursive LU factorization with partial pivoting"
 categories = ["numerical", "linear-algebra"]
 keywords = ["lu", "factorization", "lapack", "blas", "linear-algebra"]
 
@@ -16,7 +16,7 @@ link = ["blas"]
 
 [preprocess]
 [preprocess.cpp]
-macros = ["USE_DO_CONCURRENT=1", "RECLU_USE_DGER_C=1"]
+macros = ["RECLU_USE_DGER_C=1"]
 
 [library]
 source-dir = "src"

@@ -28,6 +28,8 @@ module reclu_recursive
     ! The DLASWP-style batched row interchange. Public so reclu_relapack can
     ! reuse it and so it can be unit tested directly.
     public :: apply_perm
+    ! Re-exported so reclu_relapack can share the same BLAS interfaces.
+    public :: dtrsm, dgemm
 
     ! Defaults mirroring RecursiveFactorization.jl. `blocksize` is the column
     ! width below which the unblocked kernel is used; `threshold` is the problem
@@ -37,9 +39,6 @@ module reclu_recursive
     integer, parameter :: DEFAULT_THRESHOLD = 48
 
     ! Explicit interfaces for the external BLAS level-3 routines called below.
-    ! Declaring them here rather than leaning on an implicit `external` lets the
-    ! module build under strict settings such as gfortran's
-    ! -Werror=implicit-interface (enabled by fpm's default profile).
     interface
         ! Triangular solve with multiple RHS: B := alpha * op(A)^{-1} * B.
         subroutine dtrsm(side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb)
