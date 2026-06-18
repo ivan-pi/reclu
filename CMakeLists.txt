@@ -193,11 +193,20 @@ if(RECLU_BUILD_TESTS)
             if(HAS_MAVX2)
                 set_source_files_properties(benchmarks/find_pivot_avx2.cpp PROPERTIES COMPILE_FLAGS "-mavx2")
             endif()
+
+            # The library's NEON pivot search (src/find_pivot_neon.cpp). Compiled
+            # in directly -- like the AVX2 variant -- so the test stays standalone;
+            # its vector path is active on AArch64 and falls back to scalar
+            # elsewhere (needs no extra arch flag: NEON is the AArch64 base ABI).
+            target_sources(test_find_pivot PRIVATE src/find_pivot_neon.cpp)
+            target_compile_definitions(test_find_pivot PRIVATE RECLU_BENCH_HAS_NEON=1)
         endif()
 
-        # reclu_pivot_kernels.F90 includes src/find_pivot_chunk.inc.
+        # reclu_pivot_kernels.F90 includes src/find_pivot_chunk.inc;
+        # find_pivot_neon.cpp includes include/reclu.h.
         target_include_directories(test_find_pivot PRIVATE
-            ${CMAKE_CURRENT_SOURCE_DIR}/src)
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+            ${CMAKE_CURRENT_SOURCE_DIR}/include)
         find_package(BLAS QUIET)
         if(BLAS_FOUND)
             target_link_libraries(test_find_pivot PRIVATE BLAS::BLAS)
