@@ -15,7 +15,7 @@
 //     cmake --build build --target bench_kernels
 //     ./build/bench_kernels
 
-#include "dger_neon.hpp"
+#include "dger.hpp"
 
 #include <benchmark/benchmark.h>
 

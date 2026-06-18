@@ -5,7 +5,9 @@
 //
 // The kernel is a header-only template so callers (and the micro-benchmark in
 // benchmarks/bench_kernels.cpp) can instantiate arbitrary <MR, JBS> tiles and
-// compare them. src/dger_neon.cpp instantiates the one tile exported as the
+// compare them. This is the NEON branch of the architecture-opaque dispatch in
+// dger.hpp; dger_avx2.hpp is the x86-64 counterpart with the same daxpy_c /
+// dger_kernel API. src/dger.cpp instantiates the one tile exported as the
 // stable C ABI symbol `dger_c`.
 
 #ifdef __ARM_NEON

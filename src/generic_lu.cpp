@@ -1,6 +1,6 @@
 #include "reclu.h"
 
-#include "dger_neon.hpp"
+#include "dger.hpp"
 
 #include <cmath>
 #include <limits>
@@ -118,6 +118,13 @@ inline void update_trailing(const MatrixView A, int k) {
      * contiguous (incx = 1) and the pivot row is read in place with incy = lda,
      * so no operand is copied. */
     dger_kernel<1, 6>(
+        A.rows - k - 1, A.cols - k - 1,
+        &A(k + 1, k), &A(k, k + 1), A.lda, &A(k + 1, k + 1), A.lda);
+#elif defined(__AVX2__) && defined(__FMA__)
+    /* AVX2 path: the register-tiled rank-1 update from src/dger_avx2.hpp (the
+     * same <2, 4> tile the exported dger_c uses), identical operand contract to
+     * the NEON path above. */
+    dger_kernel<2, 4>(
         A.rows - k - 1, A.cols - k - 1,
         &A(k + 1, k), &A(k, k + 1), A.lda, &A(k + 1, k + 1), A.lda);
 #else

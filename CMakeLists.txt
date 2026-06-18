@@ -18,9 +18,10 @@ option(RECLU_EXPORT_LAPACK_SYMBOLS
     "Export drop-ins under the bare LAPACK names dgetf2/dgetrf (otherwise reclu_dgetf2/reclu_dgetrf)"
     OFF)
 option(RECLU_USE_DO_CONCURRENT "Use do concurrent for the trailing-submatrix update" ON)
-# Use the C/NEON dger_c kernel for the Fortran LU trailing-submatrix update
-# instead of the pure-Fortran rank1_update fallback.
-option(RECLU_USE_DGER_C "Use the C/NEON dger_c kernel in the Fortran LU trailing update" ON)
+# Use the architecture-opaque C dger_c kernel (AVX2/NEON/scalar, selected in
+# dger.hpp) for the Fortran LU trailing-submatrix update instead of the
+# pure-Fortran rank1_update fallback.
+option(RECLU_USE_DGER_C "Use the C dger_c kernel (AVX2/NEON/scalar) in the Fortran LU trailing update" ON)
 
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
@@ -48,7 +49,7 @@ find_package(BLAS REQUIRED)
 # (e.g. -march=native) rather than relying on CMake feature detection.
 add_library(reclu
     src/generic_lu.cpp
-    src/dger_neon.cpp
+    src/dger.cpp
     src/find_pivot.cpp
     src/reclu.F90
     src/reclu_dgetf2.F90
