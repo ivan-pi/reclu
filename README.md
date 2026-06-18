@@ -21,18 +21,10 @@ top of the panel kernel and the BLAS level-3 routines.
 The project builds a single library target, `reclu` (alias `reclu::reclu`),
 that combines the C++ kernels and both Fortran layers:
 
-- **Fortran modules** — the primary interface — exporting the unblocked panel
-  kernel (module `reclu`) as the `reclu_dgetf2` drop-in. Optionally export it
-  under the bare LAPACK name `dgetf2`: place reclu *before* LAPACK on the link
-  line and the linker keeps reclu's symbol (first definition wins).
-- **Recursively blocked LU** (module `reclu_recursive`, `reclu_rlu`) layered on
-  the unblocked kernel and the BLAS level-3 routines. It is exported as the
-  `reclu_dgetrf` drop-in (optionally the bare `dgetrf`), so together with
-  `reclu_dgetf2` it forms a quasi LAPACK-compatible pair.
-- **C++ kernels** with a stable C ABI (`reclu_lu`), with architecture-specific
-  SIMD paths (NEON, AVX) selected from the compiler's predefined macros.
-- Vectorization-friendly kernels (`#pragma omp simd`, `do concurrent`); BLAS is
-  the only required external dependency.
+- **Fortran modules** — the unblocked panel kernel (module `reclu`,
+  `reclu_dgetf2` drop-in) and the recursively blocked LU (module
+  `reclu_recursive`, `reclu_dgetrf` drop-in), a quasi LAPACK-compatible pair.
+- **C++ kernels** with a stable C ABI (`reclu_lu`) and NEON/AVX SIMD paths.
 - A small test suite run on Linux and macOS via CTest.
 
 ## Building
@@ -45,10 +37,11 @@ cmake --build build
 ctest --test-dir build
 ```
 
-Both a C++ and a Fortran compiler are required (the project declares
-`LANGUAGES CXX Fortran`), and a BLAS implementation is a mandatory dependency,
-located with CMake's `find_package(BLAS REQUIRED)`. LAPACK is optional; when
-found it enables the additional comparison/drop-in tests.
+A Fortran compiler, a C++ compiler, and a BLAS implementation are all required
+(the project enables both languages and uses `find_package(BLAS REQUIRED)`). Set
+the standard CMake `BLA_VENDOR` variable to
+select the BLAS/LAPACK backend (e.g. `-DBLA_VENDOR=OpenBLAS`). LAPACK is
+optional; when found it enables the additional comparison/drop-in tests.
 
 ### Build options
 
@@ -61,14 +54,6 @@ found it enables the additional comparison/drop-in tests.
 | `RECLU_USE_DO_CONCURRENT`     | `ON`    | Use `do concurrent` for the trailing-submatrix update (vectorization hint).                  |
 | `RECLU_USE_DGER_C`            | `ON`    | Use the C/NEON `dger_c` kernel in the Fortran LU trailing update (otherwise a pure-Fortran fallback). |
 | `RECLU_USE_ISPC`              | `OFF`   | Replace the C++ update kernel with the experimental ISPC kernel.                             |
-
-Two additional cache variables tune the experimental ISPC path (only relevant
-when `RECLU_USE_ISPC` is `ON`):
-
-| Variable             | Default       | Description                                                  |
-| -------------------- | ------------- | ------------------------------------------------------------ |
-| `RECLU_ISPC_TARGET`  | `avx2-i64x4`  | ISPC `--target` ISA used for the ISPC update kernel.         |
-| `RECLU_ISPC_JBS`     | `4`           | Column block width (JBS) for the blocked ISPC update kernel. |
 
 Architecture-specific SIMD paths (NEON, AVX) activate from the compiler's own
 predefined macros (`__ARM_NEON`, `__AVX__`); pass architecture flags through
