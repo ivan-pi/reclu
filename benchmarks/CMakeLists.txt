@@ -55,6 +55,25 @@ else()
     message(STATUS "bench_idamax: no C++ compiler, skipping C++ AVX2 kernel")
 endif()
 
+# Triangular variant of bench_idamax: sweeps the pivot search over the whole
+# lower triangle of a square matrix (the pivot pass of a right-looking LU)
+# rather than over a single fixed-length panel. Reuses the same kernels.
+add_executable(bench_idamax_tri bench_idamax_tri.F90 ../src/reclu_pivot_kernels.F90)
+target_include_directories(bench_idamax_tri PRIVATE ${CMAKE_SOURCE_DIR}/src)
+
+if(BLAS_FOUND)
+    target_link_libraries(bench_idamax_tri PRIVATE BLAS::BLAS)
+    target_compile_definitions(bench_idamax_tri PRIVATE RECLU_BENCH_HAS_BLAS=1)
+endif()
+
+if(CMAKE_CXX_COMPILER_ID)
+    target_sources(bench_idamax_tri PRIVATE find_pivot_avx2.cpp)
+    target_compile_definitions(bench_idamax_tri PRIVATE RECLU_BENCH_HAS_AVX2=1)
+    if(HAS_MAVX2)
+        set_source_files_properties(find_pivot_avx2.cpp PROPERTIES COMPILE_FLAGS "-mavx2")
+    endif()
+endif()
+
 find_package(LAPACK)
 if(LAPACK_FOUND)
     target_link_libraries(bench_lu PRIVATE ${LAPACK_LIBRARIES})
