@@ -1,12 +1,21 @@
-! Basic correctness tests for the Fortran reclu_lu.
+! Basic correctness tests for the Fortran LU factorization.
 !
 ! Each factorization is checked by reconstructing P*A from the computed L, U
 ! and pivots and comparing against the original matrix, mirroring the C++ test
 ! suite. A nonzero exit code signals failure.
+!
+! The same test logic exercises both the unblocked panel kernel (reclu_lu) and
+! the recursively blocked kernel (reclu_rlu): the two share the LAPACK DGETRF
+! calling convention, so building with -DRECLU_TEST_RECURSIVE simply imports the
+! recursive routine under the name reclu_lu.
 program test_reclu_fortran
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
+#ifdef RECLU_TEST_RECURSIVE
+    use reclu_recursive, only: reclu_lu => reclu_rlu
+#else
     use reclu, only: reclu_lu
+#endif
     implicit none
 
     integer :: failures = 0

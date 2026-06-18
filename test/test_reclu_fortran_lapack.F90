@@ -9,10 +9,19 @@
 !      A*X2=B, check X2≈X.
 !
 ! Requires linking against LAPACK (and BLAS, pulled in automatically).
+!
+! The same logic covers both the unblocked panel kernel (reclu_lu) and the
+! recursively blocked kernel (reclu_rlu): they share the LAPACK DGETRF calling
+! convention, so -DRECLU_TEST_RECURSIVE imports the recursive routine under the
+! name reclu_lu. The larger sizes in the sweep exercise the blocked recursion.
 program test_reclu_fortran_lapack
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
+#ifdef RECLU_TEST_RECURSIVE
+    use reclu_recursive, only: reclu_lu => reclu_rlu
+#else
     use reclu, only: reclu_lu
+#endif
     implicit none
 
     external :: dgetrf, dgetrs, dgemm
