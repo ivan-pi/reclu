@@ -299,22 +299,19 @@ run() {
 # All benchmarks take a positional START STOP STRIDE range with standard Fortran
 # do-loop semantics (inclusive of STOP). An empty range falls back to each
 # benchmark's built-in default size list.
+# (bench_crossover is deliberately left out -- it is still untested.)
 if [ "$quick" -eq 1 ]; then
     lu_range="8 384 32"
-    cross_range="64 768 128"   # 64,192,320,448,576,704
     dger_range="32 512 96"     # 32,128,224,320,416,512
     idamax_range="32 512 96"
 else
     lu_range="8 500 16"        # 8,24,...,488 (matches the built-in default)
-    cross_range="64 1024 64"   # 64,128,...,1024
     dger_range=""              # bench_dger uses its own default sweep
     idamax_range=""            # bench_idamax* use their own default sweep
 fi
 
 # shellcheck disable=SC2086
 run bench_lu        "$bench_bin/bench_lu"        --min-time "$min_time" $lu_range
-# shellcheck disable=SC2086
-run bench_crossover "$bench_bin/bench_crossover" --min-time "$min_time" $cross_range
 # shellcheck disable=SC2086
 run bench_dger      "$bench_bin/bench_dger"      --min-time "$min_time" $dger_range
 # shellcheck disable=SC2086
@@ -338,7 +335,6 @@ if [ "$make_archive" -eq 1 ]; then
         || ( cd "$parent" && tar czf "$archive" "$base" )
     log "Done."
     printf '%s\n' "$archive"
-    echo "Please send this file back: $archive" >&2
 else
     log "Done. Results in: $output_dir"
     printf '%s\n' "$output_dir"

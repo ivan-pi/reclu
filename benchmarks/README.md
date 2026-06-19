@@ -3,11 +3,12 @@
 ## Collecting results across machines
 
 `collect.sh` is a one-shot data-collection harness meant to be handed to anyone
-willing to test the library: it builds reclu, runs every `bench_*` benchmark,
-records machine and toolchain metadata, and bundles the numeric tables into a
-single `tar.gz` to send back. It needs only the build prerequisites (a Fortran
-compiler, a C++ compiler, CMake, and BLAS) — **gnuplot is not required**, since
-the plots are produced later from the collected `.dat` tables.
+willing to test the library: it builds reclu, runs the `bench_lu`, `bench_dger`,
+and `bench_idamax`/`bench_idamax_tri` benchmarks, records machine and toolchain
+metadata, and bundles the numeric tables into a single `tar.gz` to send back.
+It needs only the build prerequisites (a Fortran compiler, a C++ compiler,
+CMake, and BLAS) — **gnuplot is not required**, since the plots are produced
+later from the collected `.dat` tables.
 
 ```sh
 # full sweep (a few minutes)

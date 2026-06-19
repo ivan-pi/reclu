@@ -1,14 +1,8 @@
 module reclu_benchmark_utils
     !! Shared command-line helpers for the standalone micro-benchmark drivers
-    !! (bench_idamax, bench_idamax_tri, bench_dger).
-    !!
-    !! Built once as an object library (reclu_benchmark_utils) and consumed by
-    !! the individual benchmark executables. It parses an optional
-    !! `--min-time SECONDS` flag and an optional positional `START STOP STRIDE`
-    !! size range. The range follows standard Fortran do-loop semantics
-    !! (`do n = START, STOP, STRIDE`): it is INCLUSIVE, visiting STOP when the
-    !! stride lands on it exactly. With no range given, the caller's built-in
-    !! default size list is used.
+    !! (bench_lu, bench_crossover, bench_dger, bench_idamax, bench_idamax_tri):
+    !! an optional `--min-time SECONDS` flag and an optional positional
+    !! `START STOP STRIDE` size range, falling back to the caller's default list.
     use iso_fortran_env, only: dp => real64
     implicit none
     private
@@ -101,7 +95,7 @@ contains
         character(len=256) :: prog
         call get_command_argument(0, prog)
         write(*, '(A)') "Usage: " // trim(prog) // " [--min-time SECONDS] [START STOP STRIDE]"
-        write(*, '(A)') "Size range is INCLUSIVE: START, START+STRIDE, ..., up to and including STOP."
+        write(*, '(A)') "Size range START STOP STRIDE is inclusive, like the slice START:STOP:STRIDE."
         write(*, '(A)') "With no range given, a built-in default size list is used."
     end subroutine
 

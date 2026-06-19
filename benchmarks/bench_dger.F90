@@ -8,7 +8,7 @@ program bench_dger
 
     ! Default size sweep, used when no size range is given on the command line
     ! (see reclu_benchmark_utils for the START STOP STRIDE option).
-    integer, parameter :: default_sizes(*) = [5, 10, 20, 50, 100, 200, 500]
+    integer, parameter :: default_sizes(*) = [5, 10, 20, 30, 40, 50, 100, 200, 500]
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
     real(dp), parameter :: check_tol = 1.0e-12_dp
