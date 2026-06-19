@@ -25,7 +25,7 @@ program crossover_bench
     use reclu, only: reclu_lu_flops
     use reclu_recursive, only: reclu_rlu
     use reclu_relapack, only: reclu_relapack_dgetrf
-    use reclu_benchmark_utils, only: inclusive_range
+    use reclu_benchmark_utils, only: inclusive_range, next_reps
     implicit none
 
     ! Kernel identifiers.
@@ -128,9 +128,11 @@ contains
         write(*, '()')
     end subroutine sweep_reference
 
-    ! Time one (kernel, crossover, n) point and return GFLOP/s. Doubles the
-    ! repetition count until the elapsed wall time reaches min_time, so the
-    ! measurement clears system_clock granularity. Mirrors bench_lu's scheme.
+    ! Time one (kernel, crossover, n) point and return GFLOP/s. Grows the
+    ! repetition count via next_reps -- extrapolating from each sample toward
+    ! min_time rather than blindly doubling -- until the elapsed wall time
+    ! reaches min_time, so the measurement clears system_clock granularity.
+    ! Mirrors bench_lu's scheme.
     real(dp) function bench_one(kernel_id, cval, n, min_time) result(gflops)
         integer,  intent(in) :: kernel_id, cval, n
         real(dp), intent(in) :: min_time
@@ -167,8 +169,8 @@ contains
             end if
 
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= min_time .or. reps > huge(reps) / 2) exit
-            reps = reps * 2
+            if (elapsed >= min_time .or. reps >= huge(reps)) exit
+            reps = next_reps(reps, elapsed, min_time)
         end do
 
         gflops = flops * real(reps, dp) / (elapsed * 1.0e9_dp)

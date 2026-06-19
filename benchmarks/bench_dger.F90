@@ -3,7 +3,7 @@ program bench_dger
     use reclu_rank1_update_kernels, only: rank1_update_kernel, dger_nested, dger_col, &
         dger_dc, dger_forall, dger_arr, dger_elem, dger_pack, dger_ptr_matmul, &
         dger_reshape, dger_c
-    use reclu_benchmark_utils, only: parse_args
+    use reclu_benchmark_utils, only: parse_args, next_reps
     implicit none
 
     ! Default size sweep: the rank-1 update is on the unblocked path most for
@@ -79,17 +79,19 @@ program bench_dger
             y(i) = real(i, dp)
         end do
 
+        ! The whole-array spread/reshape variants (dger_arr, dger_elem,
+        ! dger_pack, dger_reshape) and the pointer-remap matmul (dger_ptr_matmul)
+        ! materialize m*n temporaries and are an order of magnitude slower than
+        ! the loop-based kernels on every compiler tested, so they dominate the
+        ! sweep runtime (they need the most reps to reach min_time) while telling
+        ! us nothing new. They stay in the correctness checks above for coverage
+        ! but are left out of the timed sweep.
         call report(n, "dger",         bench_blas(n, n, alpha, A, n, x, 1, y, 1))
         call report(n, "dger_c",       bench(dger_c,      alpha, A, x, y))
         call report(n, "dger_nested",  bench(dger_nested,  alpha, A, x, y))
         call report(n, "dger_col",     bench(dger_col,     alpha, A, x, y))
         call report(n, "dger_dc",      bench(dger_dc,      alpha, A, x, y))
         call report(n, "dger_forall",  bench(dger_forall,  alpha, A, x, y))
-        call report(n, "dger_arr",     bench(dger_arr,     alpha, A, x, y))
-        call report(n, "dger_elem",    bench(dger_elem,    alpha, A, x, y))
-        call report(n, "dger_pack",    bench(dger_pack,    alpha, A, x, y))
-        call report(n, "dger_ptr_matmul", bench(dger_ptr_matmul, alpha, A, x, y))
-        call report(n, "dger_reshape", bench(dger_reshape, alpha, A, x, y))
         print '()'
 
         deallocate(A, x, y)
@@ -121,8 +123,8 @@ contains
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= min_time) exit
-            reps = reps * 2
+            if (elapsed >= min_time .or. reps >= huge(reps)) exit
+            reps = next_reps(reps, elapsed, min_time)
         end do
         last_reps = reps
         last_time = elapsed
@@ -146,8 +148,8 @@ contains
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= min_time) exit
-            reps = reps * 2
+            if (elapsed >= min_time .or. reps >= huge(reps)) exit
+            reps = next_reps(reps, elapsed, min_time)
         end do
         last_reps = reps
         last_time = elapsed

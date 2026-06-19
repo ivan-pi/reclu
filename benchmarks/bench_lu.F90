@@ -5,7 +5,7 @@ program lu_bench
     use iso_fortran_env, only: dp => real64, int64
     use reclu, only: reclu_lu, reclu_lu_cxx, reclu_lu_flops
     use reclu_recursive, only: reclu_rlu
-    use reclu_benchmark_utils, only: parse_args, inclusive_range
+    use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps
     implicit none
 
     integer, allocatable :: sizes(:), default_sizes(:)
@@ -118,8 +118,8 @@ contains
             end if
 
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= min_time .or. reps > huge(reps) / 2) exit
-            reps = reps * 2
+            if (elapsed >= min_time .or. reps >= huge(reps)) exit
+            reps = next_reps(reps, elapsed, min_time)
         end do
 
         last_reps = reps

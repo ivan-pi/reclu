@@ -7,9 +7,45 @@ module reclu_benchmark_utils
     implicit none
     private
 
-    public :: parse_args, inclusive_range
+    public :: parse_args, inclusive_range, next_reps
 
 contains
+
+    !! Extrapolate the repetition count for the next timing pass from a single
+    !! (reps, elapsed) measurement, replacing the plain reps*2 doubling the
+    !! drivers used to ramp up with. If `reps` repetitions took `elapsed`
+    !! seconds, a linear cost model predicts that reps * min_time / elapsed
+    !! repetitions clear the `min_time` bar; we scale that by a small safety
+    !! margin so a single extra pass usually lands just past the target instead
+    !! of creeping up to it. The per-step factor is clamped to [2, max_growth]:
+    !! the lower bound keeps things moving when `elapsed` is so small it is
+    !! dominated by system_clock granularity (or exactly zero, where the linear
+    !! model is useless), and the upper bound keeps one noisy sub-tick sample
+    !! from launching an absurd number of reps. The result is capped at
+    !! huge(reps); the caller still checks `elapsed >= min_time` to decide when
+    !! to stop, so overshooting min_time on the final pass is harmless.
+    pure function next_reps(reps, elapsed, min_time) result(nreps)
+        integer,  intent(in) :: reps
+        real(dp), intent(in) :: elapsed, min_time
+        integer :: nreps
+        real(dp), parameter :: margin = 1.2_dp
+        real(dp), parameter :: max_growth = 100.0_dp
+        real(dp) :: factor, predicted
+
+        if (elapsed > 0.0_dp) then
+            factor = margin * min_time / elapsed
+        else
+            factor = max_growth
+        end if
+        factor = min(max(factor, 2.0_dp), max_growth)
+
+        predicted = real(reps, dp) * factor
+        if (predicted >= real(huge(reps), dp)) then
+            nreps = huge(reps)
+        else
+            nreps = ceiling(predicted)
+        end if
+    end function
 
     !! Parse the command line for `--min-time SECONDS` and an optional positional
     !! `START STOP STRIDE` size range. With no range, `default_sizes` is copied

@@ -31,8 +31,11 @@ if (!exists("outfile")) {
     outfile = (dot > 0 ? datafile[1:dot-1] : datafile) . '.png'
 }
 
-# Kernels in plotting order. Edit this list to add/remove kernels.
-strategies = "dger dger_c dger_nested dger_col dger_dc dger_forall dger_arr dger_elem dger_pack dger_ptr_matmul dger_reshape"
+# Kernels in plotting order. Edit this list to add/remove kernels. The
+# whole-array spread/reshape/matmul variants (dger_arr, dger_elem, dger_pack,
+# dger_reshape, dger_ptr_matmul) are no longer timed by bench_dger, so they are
+# left out here; add them back if you re-enable them in the driver.
+strategies = "dger dger_c dger_nested dger_col dger_dc dger_forall"
 ycol   = 3
 ylabel = "throughput (GFLOP/s)"
 
