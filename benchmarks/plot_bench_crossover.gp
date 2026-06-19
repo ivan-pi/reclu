@@ -17,6 +17,11 @@
 #   gnuplot -e "cvals='8 16 24 32'; kindex=1" \
 #           -c benchmarks/plot_bench_crossover.gp cross.dat
 #
+# When the benchmark is built with LAPACK it appends a `dgetrf (reference)`
+# block with a single GFLOP/s column. Overlay it as a baseline by giving its
+# block index in `refindex` (e.g. 2 when all three blocks are present); set it
+# to a negative value to omit. cvals still describes the swept-kernel block.
+#
 # The data file is a positional argument; the image name is that file with its
 # extension replaced by .png (cross.dat -> cross.png).
 #
@@ -47,6 +52,10 @@ if (!exists("cvals")) {
 if (!exists("kindex")) {
     kindex = 0
 }
+# Block index of the dgetrf reference (single GFLOP/s column); negative omits.
+if (!exists("refindex")) {
+    refindex = -1
+}
 
 ncols = words(cvals)
 
@@ -61,6 +70,15 @@ set key top left noenhanced
 set yrange [0:*]
 
 # Column j+1 holds GFLOP/s for the j-th crossover value; title it accordingly.
-plot for [j=1:ncols] datafile index kindex \
-    using 1:(column(j+1)) with linespoints lw 2 pt 7 ps 1.1 \
-    title "crossover ".word(cvals, j)
+# Optionally overlay the dgetrf reference (a dashed black baseline).
+if (refindex >= 0) {
+    plot for [j=1:ncols] datafile index kindex \
+        using 1:(column(j+1)) with linespoints lw 2 pt 7 ps 1.1 \
+        title "crossover ".word(cvals, j), \
+        datafile index refindex using 1:2 with linespoints \
+        lw 2 lc rgb "black" dt 2 pt 4 ps 1.1 title "dgetrf (LAPACK)"
+} else {
+    plot for [j=1:ncols] datafile index kindex \
+        using 1:(column(j+1)) with linespoints lw 2 pt 7 ps 1.1 \
+        title "crossover ".word(cvals, j)
+}

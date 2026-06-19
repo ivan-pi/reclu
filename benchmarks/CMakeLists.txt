@@ -14,6 +14,11 @@ endif()
 add_executable(bench_crossover bench_crossover.F90)
 target_link_libraries(bench_crossover PRIVATE reclu)
 
+if(LAPACK_FOUND)
+    target_link_libraries(bench_crossover PRIVATE ${LAPACK_LIBRARIES})
+    target_compile_definitions(bench_crossover PRIVATE RECLU_BENCH_HAS_LAPACK=1)
+endif()
+
 add_executable(bench_idamax bench_idamax.F90)
 target_link_libraries(bench_idamax PRIVATE reclu)
 

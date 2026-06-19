@@ -37,17 +37,22 @@ cmake --build build
     256 1537 256 > cross.dat
 ```
 
-Options: `--crossover LIST`, `--kernel rlu|relapack|both`, `--min-time SECONDS`,
-and a positional `START STOP STEP` size range (Python range semantics, STOP
-excluded). See `bench_crossover --help`.
+When CMake finds LAPACK, a `dgetrf (reference)` block is appended so the tuned
+crossover can be compared against vendor BLAS on the same plot.
+
+Options: `--crossover LIST`, `--kernel rlu|relapack|dgetrf|both|all`,
+`--min-time SECONDS`, and a positional `START STOP STEP` size range (Python
+range semantics, STOP excluded). See `bench_crossover --help`.
 
 The output is gnuplot-friendly — one `index` block per kernel, a wide table of
-GFLOP/s with one column per crossover value. Plot one kernel's curves with:
+GFLOP/s with one column per crossover value (the reference block has a single
+column). Plot one kernel's curves, optionally overlaying the reference:
 
 ```sh
 # kindex 0 = reclu_rlu, 1 = reclu_relapack_dgetrf (when both are run);
-# cvals must match the --crossover list used.
-gnuplot -e "cvals='8 12 16 20 24 32 48'; kindex=0" \
+# refindex points at the dgetrf block (2 with all three blocks present; omit
+# for no baseline). cvals must match the --crossover list used.
+gnuplot -e "cvals='8 12 16 20 24 32 48'; kindex=0; refindex=2" \
         -c benchmarks/plot_bench_crossover.gp cross.dat
 ```
 

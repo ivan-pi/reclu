@@ -16,6 +16,10 @@
 !! lines, so gnuplot's `index` selects the kernel), each a wide table whose first
 !! column is the matrix size n and whose remaining columns are GFLOP/s, one per
 !! swept crossover value. The crossover values label the columns in a `#` header.
+!!
+!! When built with LAPACK (RECLU_BENCH_HAS_LAPACK) a final `dgetrf (reference)`
+!! block is appended with a single GFLOP/s column -- it has no crossover knob --
+!! so the tuned width can be compared against vendor BLAS on the same plot.
 program crossover_bench
     use iso_fortran_env, only: dp => real64, int64
     use reclu, only: reclu_lu_flops
@@ -24,17 +28,31 @@ program crossover_bench
     implicit none
 
     ! Kernel identifiers.
-    integer, parameter :: KERNEL_RLU = 1, KERNEL_RELAPACK = 2
+    integer, parameter :: KERNEL_RLU = 1, KERNEL_RELAPACK = 2, KERNEL_DGETRF = 3
 
     real(dp), parameter :: default_min_time = 0.5_dp
 
     integer, allocatable :: sizes(:), crossovers(:)
-    logical :: do_rlu, do_relapack
+    logical :: do_rlu, do_relapack, do_dgetrf
     real(dp) :: min_time
 
-    call parse_command_line(sizes, crossovers, min_time, do_rlu, do_relapack)
+#ifdef RECLU_BENCH_HAS_LAPACK
+    interface
+        subroutine dgetrf(m, n, a, lda, ipiv, info)
+            import :: dp
+            integer,  intent(in)    :: m, n, lda
+            real(dp), intent(inout) :: a(lda,n)
+            integer,  intent(inout) :: ipiv(*)
+            integer,  intent(out)   :: info
+        end subroutine
+    end interface
+#endif
 
-    call print_preamble(sizes, crossovers, min_time, do_rlu, do_relapack)
+    call parse_command_line(sizes, crossovers, min_time, &
+        do_rlu, do_relapack, do_dgetrf)
+
+    call print_preamble(sizes, crossovers, min_time, &
+        do_rlu, do_relapack, do_dgetrf)
 
     if (do_rlu) then
         call sweep_kernel(KERNEL_RLU, "reclu_rlu", sizes, crossovers, min_time)
@@ -42,6 +60,10 @@ program crossover_bench
     if (do_relapack) then
         call sweep_kernel(KERNEL_RELAPACK, "reclu_relapack_dgetrf", &
             sizes, crossovers, min_time)
+    end if
+    if (do_dgetrf) then
+        ! LAPACK reference: no crossover knob, so a single GFLOP/s column.
+        call sweep_reference("dgetrf", sizes, min_time)
     end if
 
 contains
@@ -81,6 +103,29 @@ contains
         write(*, '()')
         write(*, '()')
     end subroutine sweep_kernel
+
+    ! Emit a one-column reference block: a kernel with no crossover knob (LAPACK
+    ! dgetrf), measured once per size. Same block layout as sweep_kernel so the
+    ! gnuplot script reads it the same way, just with a single GFLOP/s column.
+    subroutine sweep_reference(name, sizes, min_time)
+        character(len=*), intent(in) :: name
+        integer,          intent(in) :: sizes(:)
+        real(dp),         intent(in) :: min_time
+
+        integer :: i, n
+        real(dp) :: gflops
+
+        write(*, '(A)') "# kernel: " // trim(name) // " (reference)"
+        write(*, '(A,2X,A12)') "#       n", "gflops"
+        do i = 1, size(sizes)
+            n = sizes(i)
+            gflops = bench_one(KERNEL_DGETRF, 0, n, min_time)
+            write(*, '(I9,2X,F12.3)') n, gflops
+        end do
+
+        write(*, '()')
+        write(*, '()')
+    end subroutine sweep_reference
 
     ! Time one (kernel, crossover, n) point and return GFLOP/s. Doubles the
     ! repetition count until the elapsed wall time reaches min_time, so the
@@ -144,15 +189,21 @@ contains
                 blocksize=cval, threshold=cval)
         case (KERNEL_RELAPACK)
             call reclu_relapack_dgetrf(n, n, A, lda, ipiv, info, crossover=cval)
+#ifdef RECLU_BENCH_HAS_LAPACK
+        case (KERNEL_DGETRF)
+            ! Reference LAPACK; cval is ignored (no crossover knob).
+            call dgetrf(n, n, A, lda, ipiv, info)
+#endif
         case default
             info = -1
         end select
     end subroutine factor
 
-    subroutine print_preamble(sizes, crossovers, min_time, do_rlu, do_relapack)
+    subroutine print_preamble(sizes, crossovers, min_time, &
+            do_rlu, do_relapack, do_dgetrf)
         integer,  intent(in) :: sizes(:), crossovers(:)
         real(dp), intent(in) :: min_time
-        logical,  intent(in) :: do_rlu, do_relapack
+        logical,  intent(in) :: do_rlu, do_relapack, do_dgetrf
         integer :: j
 
         write(*, '(A)') "# reclu crossover/blocksize sweep"
@@ -167,22 +218,31 @@ contains
         write(*, '(A)', advance='no') "# kernels:"
         if (do_rlu)      write(*, '(A)', advance='no') " reclu_rlu"
         if (do_relapack) write(*, '(A)', advance='no') " reclu_relapack_dgetrf"
+        if (do_dgetrf)   write(*, '(A)', advance='no') " dgetrf"
         write(*, '()')
         write(*, '(A)') "#"
     end subroutine print_preamble
 
-    subroutine parse_command_line(sizes, crossovers, min_time, do_rlu, do_relapack)
+    subroutine parse_command_line(sizes, crossovers, min_time, &
+            do_rlu, do_relapack, do_dgetrf)
         integer, allocatable, intent(out) :: sizes(:), crossovers(:)
         real(dp),             intent(out) :: min_time
-        logical,              intent(out) :: do_rlu, do_relapack
+        logical,              intent(out) :: do_rlu, do_relapack, do_dgetrf
 
         integer :: argc, i, npos, positional(3)
-        logical :: kernel_set
+        logical :: kernel_set, have_lapack
         character(len=256) :: arg
+
+#ifdef RECLU_BENCH_HAS_LAPACK
+        have_lapack = .true.
+#else
+        have_lapack = .false.
+#endif
 
         min_time = default_min_time
         do_rlu = .true.
         do_relapack = .true.
+        do_dgetrf = have_lapack
         kernel_set = .false.
         argc = command_argument_count()
         npos = 0
@@ -208,7 +268,7 @@ contains
                 i = i + 1
                 if (i > argc) call fail("missing value after --kernel")
                 call get_command_argument(i, arg)
-                call select_kernels(arg, do_rlu, do_relapack)
+                call select_kernels(arg, have_lapack, do_rlu, do_relapack, do_dgetrf)
                 kernel_set = .true.
             case default
                 if (index(arg, '--min-time=') == 1) then
@@ -217,7 +277,7 @@ contains
                     call parse_int_list(arg(len('--crossover=') + 1:), crossovers)
                 else if (index(arg, '--kernel=') == 1) then
                     call select_kernels(arg(len('--kernel=') + 1:), &
-                        do_rlu, do_relapack)
+                        have_lapack, do_rlu, do_relapack, do_dgetrf)
                     kernel_set = .true.
                 else
                     npos = npos + 1
@@ -249,20 +309,29 @@ contains
         end if
     end subroutine parse_command_line
 
-    subroutine select_kernels(text, do_rlu, do_relapack)
+    subroutine select_kernels(text, have_lapack, do_rlu, do_relapack, do_dgetrf)
         character(len=*), intent(in)  :: text
-        logical,          intent(out) :: do_rlu, do_relapack
+        logical,          intent(in)  :: have_lapack
+        logical,          intent(out) :: do_rlu, do_relapack, do_dgetrf
 
+        do_rlu = .false.; do_relapack = .false.; do_dgetrf = .false.
         select case (trim(text))
         case ('rlu', 'reclu_rlu')
-            do_rlu = .true.;  do_relapack = .false.
+            do_rlu = .true.
         case ('relapack', 'reclu_relapack_dgetrf')
-            do_rlu = .false.; do_relapack = .true.
-        case ('both', 'all')
+            do_relapack = .true.
+        case ('dgetrf', 'lapack', 'reference')
+            do_dgetrf = .true.
+        case ('both')
             do_rlu = .true.;  do_relapack = .true.
+        case ('all')
+            do_rlu = .true.;  do_relapack = .true.;  do_dgetrf = .true.
         case default
-            call fail("unknown --kernel value (use rlu, relapack, or both)")
+            call fail("unknown --kernel value (use rlu, relapack, dgetrf, both, or all)")
         end select
+
+        if (do_dgetrf .and. .not. have_lapack) &
+            call fail("dgetrf reference unavailable: built without LAPACK")
     end subroutine select_kernels
 
     ! Parse a comma-separated list of positive integers, e.g. "8,12,16".
@@ -349,7 +418,9 @@ contains
         write(*, '(A)') ""
         write(*, '(A)') "Options:"
         write(*, '(A)') "  --crossover LIST   comma-separated widths (default: 8,12,16,20,24,32,48)"
-        write(*, '(A)') "  --kernel WHICH     rlu | relapack | both        (default: both)"
+        write(*, '(A)') "  --kernel WHICH     rlu | relapack | dgetrf | both | all"
+        write(*, '(A)') "                     (default: all blocked kernels, plus dgetrf if built"
+        write(*, '(A)') "                      with LAPACK; dgetrf is the no-crossover reference)"
         write(*, '(A)') "  --min-time SECONDS minimum wall time per point  (default: 0.5)"
         write(*, '(A)') "  -h, --help         show this message"
         write(*, '(A)') ""
