@@ -20,8 +20,11 @@ program bench_idamax
     ! recurses by splitting into blocks, so the panel handed to the search stays
     ! small (roughly 1..1000) and large N never reach this kernel. The large-N,
     ! memory-bound regime is interesting in its own right but belongs in a
-    ! separate benchmark.
-    integer, parameter :: sizes(*) = [5, 10, 20, 50, 100, 200, 500, 1000]
+    ! separate benchmark. This default list is used when no size range is given
+    ! on the command line (see bench_range.inc for the START STOP STRIDE option).
+    integer, parameter :: default_sizes(*) = [5, 10, 20, 50, 100, 200, 500, 1000]
+    integer, allocatable :: sizes(:)
+    real(dp) :: min_time
 
     real(dp), allocatable :: a(:)
     integer  :: n, k
@@ -33,6 +36,8 @@ program bench_idamax
     real(dp) :: last_time
 
     sink = 0_int64
+
+    call parse_size_args(default_sizes, sizes, min_time)
 
     ! --- Benchmark sweep ---
     ! One result per line: n, kernel name, Gelem/s (billion elements scanned per
@@ -106,12 +111,14 @@ contains
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= 0.5_dp .or. reps > huge(reps)/2) exit
+            if (elapsed >= min_time .or. reps > huge(reps)/2) exit
             reps = reps * 2
         end do
         last_reps = reps
         last_time = elapsed
         bench = real(n, dp) * reps / (elapsed * 1.0e9_dp)
     end function
+
+    include "bench_range.inc"
 
 end program

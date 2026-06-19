@@ -29,11 +29,17 @@ It prints the path of an archive named after the architecture and date, e.g.
 
 The script auto-detects the compilers (override with `FC`/`CXX`) and adds
 `-march=native` (x86-64) or `-mcpu=native` (arm64) so the SIMD paths activate.
-Useful flags: `--bla-vendor OpenBLAS` to pin a BLAS backend (or
-`--blas-libraries /path/to/libblas.so` to point CMake straight at a specific
-library), `--anon` to omit host/user from the metadata, `--no-native` to
-disable the native flags, and `--min-time SEC` to adjust the per-point timing
-budget. See `./benchmarks/collect.sh --help` for the full list.
+Some useful flags:
+
+- `--fflags FLAGS` / `--cxxflags FLAGS` — set Fortran/C++ flags manually; they
+  are appended after the native flag (later flags win, so they override it), and
+  with `--no-native` you get full manual control.
+- `--bla-vendor OpenBLAS` — pin a BLAS backend, or `--blas-libraries
+  /path/to/libblas.so` to point CMake straight at a specific library.
+- `--min-time SEC` — per-point timing budget; `--quick` for a fast smoke test.
+- `--anon` — omit host/user from the metadata.
+
+**Run `./benchmarks/collect.sh --help` to see all available options.**
 
 Once results come back, the collected `.dat` files feed straight into the
 gnuplot scripts described below.
@@ -93,6 +99,21 @@ column). Plot one kernel's curves, optionally overlaying the reference:
 gnuplot -e "cvals='8 12 16 20 24 32 48'; kindex=0; refindex=2" \
         -c benchmarks/plot_bench_crossover.gp cross.dat
 ```
+
+## Kernel micro-benchmark size ranges
+
+`bench_idamax`, `bench_idamax_tri`, and `bench_dger` take an optional
+`--min-time SECONDS` flag and a positional `START STOP STRIDE` size range. Unlike
+`bench_lu`/`bench_crossover` (Python range semantics, STOP excluded), this range
+is **inclusive** — STOP is visited when the stride lands on it exactly. With no
+range given, each falls back to its built-in default size list.
+
+```sh
+# sizes 64, 128, 192, ..., 1024 (1024 included), 0.2 s per point
+./build/benchmarks/bench_dger --min-time 0.2 64 1024 64 > dger.dat
+```
+
+See `bench_idamax --help` for the usage summary.
 
 ## Julia packages
 

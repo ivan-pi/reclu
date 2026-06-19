@@ -25,7 +25,11 @@ program bench_idamax_tri
 
     ! Matrix order N. The pass touches N(N+1)/2 elements, so the largest sizes
     ! here already scan as many elements as the largest panel in bench_idamax.
-    integer, parameter :: sizes(*) = [5, 10, 20, 30, 40, 50, 100, 200]
+    ! This default list is used when no size range is given on the command line
+    ! (see bench_range.inc for the START STOP STRIDE option).
+    integer, parameter :: default_sizes(*) = [5, 10, 20, 30, 40, 50, 100, 200]
+    integer, allocatable :: sizes(:)
+    real(dp) :: min_time
 
     real(dp), allocatable :: a(:,:)
     integer  :: n, k
@@ -37,6 +41,8 @@ program bench_idamax_tri
     real(dp) :: last_time
 
     sink = 0_int64
+
+    call parse_size_args(default_sizes, sizes, min_time)
 
     ! --- Benchmark sweep ---
     ! One result per line: N, kernel name, Gelem/s (billion elements scanned per
@@ -115,12 +121,14 @@ contains
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= 0.5_dp .or. reps > huge(reps)/2) exit
+            if (elapsed >= min_time .or. reps > huge(reps)/2) exit
             reps = reps * 2
         end do
         last_reps = reps
         last_time = elapsed
         bench = elems * reps / (elapsed * 1.0e9_dp)
     end function
+
+    include "bench_range.inc"
 
 end program

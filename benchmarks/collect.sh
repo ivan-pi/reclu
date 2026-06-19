@@ -22,6 +22,11 @@
 #       --min-time SEC   Per-point timing budget passed to the benchmarks
 #                        (default: 0.5, or 0.2 with --quick)
 #       --no-native      Do not add -march=native / -mcpu=native
+#       --fflags FLAGS   Extra Fortran flags, appended after the native flag
+#                        (later flags win, so this overrides it; combine with
+#                        --no-native for full manual control)
+#       --cxxflags FLAGS Extra C++ flags, appended after the native flag
+#                        (same override semantics as --fflags)
 #       --bla-vendor V   Pass -DBLA_VENDOR=V to CMake (e.g. OpenBLAS, Intel10_64lp)
 #       --blas-libraries PATH
 #                        Pass -DBLAS_LIBRARIES=PATH to point CMake straight at a
@@ -47,6 +52,8 @@ jobs=""
 quick=0
 min_time=""
 native=1
+extra_fflags=""
+extra_cxxflags=""
 bla_vendor=""
 blas_libraries=""
 make_archive=1
@@ -64,6 +71,8 @@ while [ $# -gt 0 ]; do
         --quick)         quick=1; shift ;;
         --min-time)      min_time=$2; shift 2 ;;
         --no-native)     native=0; shift ;;
+        --fflags)        extra_fflags=$2; shift 2 ;;
+        --cxxflags)      extra_cxxflags=$2; shift 2 ;;
         --bla-vendor)    bla_vendor=$2; shift 2 ;;
         --blas-libraries) blas_libraries=$2; shift 2 ;;
         --no-archive)    make_archive=0; shift ;;
@@ -212,7 +221,17 @@ if [ "$native" -eq 1 ]; then
         *) native_flag="" ;;
     esac
 fi
+# Final per-language flags: native base first, then any user-supplied overrides
+# (compilers let later flags win, so --fflags/--cxxflags override the native
+# base; --no-native drops the base entirely for full manual control).
+fflags="$native_flag"
+cxxflags="$native_flag"
+[ -n "$extra_fflags" ]   && fflags="${fflags:+$fflags }$extra_fflags"
+[ -n "$extra_cxxflags" ] && cxxflags="${cxxflags:+$cxxflags }$extra_cxxflags"
+
 meta "native_flags" "${native_flag:-(none)}"
+meta "fortran_flags" "${fflags:-(none)}"
+meta "cxx_flags" "${cxxflags:-(none)}"
 meta "bench_min_time" "$min_time"
 meta "quick_mode" "$quick"
 
@@ -230,9 +249,8 @@ set -- -B "$build_dir" -S "$repo_root" \
 [ -n "$cxx" ] && set -- "$@" -DCMAKE_CXX_COMPILER="$cxx"
 [ -n "$bla_vendor" ] && set -- "$@" -DBLA_VENDOR="$bla_vendor"
 [ -n "$blas_libraries" ] && set -- "$@" -DBLAS_LIBRARIES="$blas_libraries"
-if [ -n "$native_flag" ]; then
-    set -- "$@" -DCMAKE_Fortran_FLAGS="$native_flag" -DCMAKE_CXX_FLAGS="$native_flag"
-fi
+[ -n "$fflags" ]   && set -- "$@" -DCMAKE_Fortran_FLAGS="$fflags"
+[ -n "$cxxflags" ] && set -- "$@" -DCMAKE_CXX_FLAGS="$cxxflags"
 
 # Keep the full configure log -- it records which BLAS/LAPACK CMake found.
 cmake "$@" 2>&1 | tee "$output_dir/cmake-configure.log"
@@ -278,16 +296,19 @@ run() {
     fi
 }
 
+# Note: bench_lu/bench_crossover use Python range semantics (STOP excluded);
+# bench_dger/bench_idamax* use inclusive ranges (STOP included). An empty range
+# falls back to each benchmark's built-in default size list.
 if [ "$quick" -eq 1 ]; then
     lu_range="8 384 32"
     cross_range="64 769 128"
-    dger_range="64 1025 128"
-    idamax_range="64 4097 256"
+    dger_range="32 512 96"     # inclusive: 32,128,224,320,416,512
+    idamax_range="32 512 96"   # inclusive
 else
     lu_range="8 500 16"
     cross_range="64 1025 64"
-    dger_range=""        # bench_dger uses its own default sweep
-    idamax_range=""      # bench_idamax* use their own default sweep
+    dger_range=""              # bench_dger uses its own default sweep
+    idamax_range=""            # bench_idamax* use their own default sweep
 fi
 
 # shellcheck disable=SC2086
@@ -295,11 +316,11 @@ run bench_lu        "$bench_bin/bench_lu"        --min-time "$min_time" $lu_rang
 # shellcheck disable=SC2086
 run bench_crossover "$bench_bin/bench_crossover" --min-time "$min_time" $cross_range
 # shellcheck disable=SC2086
-run bench_dger      "$bench_bin/bench_dger"      $dger_range
+run bench_dger      "$bench_bin/bench_dger"      --min-time "$min_time" $dger_range
 # shellcheck disable=SC2086
-run bench_idamax    "$bench_bin/bench_idamax"    $idamax_range
+run bench_idamax    "$bench_bin/bench_idamax"    --min-time "$min_time" $idamax_range
 # shellcheck disable=SC2086
-run bench_idamax_tri "$bench_bin/bench_idamax_tri" $idamax_range
+run bench_idamax_tri "$bench_bin/bench_idamax_tri" --min-time "$min_time" $idamax_range
 
 # ---------------------------------------------------------------------------
 # Finish: show metadata and bundle.

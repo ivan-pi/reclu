@@ -5,7 +5,11 @@ program bench_dger
         dger_reshape, dger_c
     implicit none
 
-    integer, parameter :: sizes(*) = [5, 10, 20, 50, 100, 200, 500]
+    ! Default size sweep, used when no size range is given on the command line
+    ! (see bench_range.inc for the START STOP STRIDE option).
+    integer, parameter :: default_sizes(*) = [5, 10, 20, 50, 100, 200, 500]
+    integer, allocatable :: sizes(:)
+    real(dp) :: min_time
     real(dp), parameter :: check_tol = 1.0e-12_dp
 
     real(dp), allocatable :: A(:,:), A_ref(:,:), x(:), y(:)
@@ -25,6 +29,8 @@ program bench_dger
             real(dp), intent(inout) :: a(lda,*)
         end subroutine
     end interface
+
+    call parse_size_args(default_sizes, sizes, min_time)
 
     ! dger_c is now subtract-only (A -= x*y^T, the DGETF2 update); driving every
     ! variant -- and the reference BLAS DGER -- with alpha = -1 keeps the
@@ -112,7 +118,7 @@ contains
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= 0.5_dp) exit
+            if (elapsed >= min_time) exit
             reps = reps * 2
         end do
         last_reps = reps
@@ -137,7 +143,7 @@ contains
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= 0.5_dp) exit
+            if (elapsed >= min_time) exit
             reps = reps * 2
         end do
         last_reps = reps
@@ -155,5 +161,7 @@ contains
             error stop 1
         end if
     end subroutine
+
+    include "bench_range.inc"
 
 end program

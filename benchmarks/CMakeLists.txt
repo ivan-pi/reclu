@@ -25,6 +25,13 @@ target_link_libraries(bench_idamax PRIVATE reclu)
 add_executable(bench_idamax_tri bench_idamax_tri.F90)
 target_link_libraries(bench_idamax_tri PRIVATE reclu)
 
+# These three share the size-range parser via a Fortran `include` of
+# bench_range.inc; make the benchmarks source dir part of the include search
+# path so it is found regardless of the build directory layout.
+foreach(_t bench_dger bench_idamax bench_idamax_tri)
+    target_include_directories(${_t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+endforeach()
+
 # --- C++ kernel micro-benchmarks (fetches Google Benchmark; requires internet)
 if(RECLU_BUILD_CXX_BENCH)
     include(FetchContent)
