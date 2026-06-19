@@ -16,3 +16,20 @@ target_link_libraries(bench_idamax PRIVATE reclu)
 
 add_executable(bench_idamax_tri bench_idamax_tri.F90)
 target_link_libraries(bench_idamax_tri PRIVATE reclu)
+
+# --- C++ kernel micro-benchmarks (fetches Google Benchmark; requires internet)
+if(RECLU_BUILD_CXX_BENCH)
+    include(FetchContent)
+    set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+    set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+    set(BENCHMARK_ENABLE_WERROR  OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(googlebenchmark
+        GIT_REPOSITORY https://github.com/google/benchmark.git
+        GIT_TAG v1.9.5)
+    FetchContent_MakeAvailable(googlebenchmark)
+
+    add_executable(bench_kernels bench_kernels.cpp)
+    target_link_libraries(bench_kernels PRIVATE benchmark::benchmark)
+    target_include_directories(bench_kernels PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_compile_features(bench_kernels PRIVATE cxx_std_17)
+endif()

@@ -122,23 +122,6 @@ if(RECLU_BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
 endif()
 
-# --- C++ kernel micro-benchmarks (fetches Google Benchmark; requires internet)
-if(RECLU_BUILD_CXX_BENCH)
-    include(FetchContent)
-    set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
-    set(BENCHMARK_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
-    set(BENCHMARK_ENABLE_WERROR  OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(googlebenchmark
-        GIT_REPOSITORY https://github.com/google/benchmark.git
-        GIT_TAG v1.9.5)
-    FetchContent_MakeAvailable(googlebenchmark)
-
-    add_executable(bench_kernels benchmarks/bench_kernels.cpp)
-    target_link_libraries(bench_kernels PRIVATE benchmark::benchmark)
-    target_include_directories(bench_kernels PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_compile_features(bench_kernels PRIVATE cxx_std_17)
-endif()
-
 # --- Tests -------------------------------------------------------------------
 if(RECLU_BUILD_TESTS)
     enable_testing()
@@ -227,3 +210,47 @@ if(RECLU_BUILD_TESTS)
             "test_reclu_relapack")
     endif()
 endif()
+
+# --- Install -----------------------------------------------------------------
+# Installs the reclu library, the public C header, the generated Fortran .mod
+# files, and a CMake package config so downstream projects can consume reclu
+# with find_package(reclu) and link against reclu::reclu.
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+install(TARGETS reclu
+    EXPORT reclu-targets
+    ARCHIVE  DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY  DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME  DESTINATION ${CMAKE_INSTALL_BINDIR}
+    INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+install(FILES include/reclu.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+# Fortran module (.mod) files needed by downstream `use reclu`, etc.
+install(DIRECTORY ${reclu_mod_dir}/
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    FILES_MATCHING PATTERN "*.mod")
+
+set(reclu_install_cmakedir ${CMAKE_INSTALL_LIBDIR}/cmake/reclu)
+
+install(EXPORT reclu-targets
+    FILE reclu-targets.cmake
+    NAMESPACE reclu::
+    DESTINATION ${reclu_install_cmakedir})
+
+configure_package_config_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/reclu-config.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/reclu-config.cmake
+    INSTALL_DESTINATION ${reclu_install_cmakedir})
+
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/reclu-config-version.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion)
+
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/reclu-config.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/reclu-config-version.cmake
+    DESTINATION ${reclu_install_cmakedir})

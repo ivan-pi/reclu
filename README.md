@@ -43,6 +43,47 @@ the standard CMake `BLA_VENDOR` variable to
 select the BLAS/LAPACK backend (e.g. `-DBLA_VENDOR=OpenBLAS`). LAPACK is
 optional; when found it enables the additional comparison/drop-in tests.
 
+### Installing
+
+The project provides install rules and a CMake package config:
+
+```sh
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/your/prefix
+cmake --build build
+cmake --install build
+```
+
+This installs the library, the public header `reclu.h`, the Fortran `.mod`
+files, and a package config. Downstream CMake projects can then consume it with:
+
+```cmake
+find_package(reclu REQUIRED)
+target_link_libraries(your_target PRIVATE reclu::reclu)
+```
+
+The imported target re-resolves its BLAS dependency, so no extra wiring is
+needed (pass `-DBLA_VENDOR=...` to the consumer if you need a specific backend).
+
+### Fortran Package Manager (fpm)
+
+The library also ships an [`fpm`](https://fpm.fortran-lang.org/) manifest, so it
+can be built and consumed as an fpm package:
+
+```sh
+fpm build
+fpm install --prefix /your/prefix
+```
+
+BLAS is linked via the generic `-lblas`; if your BLAS is published under a
+different name, override the link flag, e.g.
+`fpm build --link-flag -lopenblas`. To depend on reclu from another fpm
+project, add it to that project's `fpm.toml`:
+
+```toml
+[dependencies]
+reclu = { git = "https://github.com/ivan-pi/reclu.git" }
+```
+
 ### Build options
 
 | Option                        | Default | Description                                                                                  |

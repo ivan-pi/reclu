@@ -1,0 +1,26 @@
+name = "reclu"
+version = "0.1.0"
+license = "see LICENSE"
+author = "Ivan Pribec"
+maintainer = "ivan.pribec@gmail.com"
+copyright = "Copyright 2024, Ivan Pribec"
+description = "Recursive LU factorization with partial pivoting"
+categories = ["numerical", "linear-algebra"]
+keywords = ["lu", "factorization", "lapack", "blas", "linear-algebra"]
+
+[build]
+auto-executables = false
+auto-tests = false
+auto-examples = false
+link = ["blas"]
+
+[preprocess]
+[preprocess.cpp]
+macros = ["RECLU_USE_DGER_C=1"]
+
+[library]
+source-dir = "src"
+include-dir = "include"
+
+[install]
+library = true

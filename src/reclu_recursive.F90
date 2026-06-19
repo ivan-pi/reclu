@@ -28,6 +28,8 @@ module reclu_recursive
     ! The DLASWP-style batched row interchange. Public so reclu_relapack can
     ! reuse it and so it can be unit tested directly.
     public :: apply_perm
+    ! Re-exported so reclu_relapack can share the same BLAS interfaces.
+    public :: dtrsm, dgemm
 
     ! Defaults mirroring RecursiveFactorization.jl. `blocksize` is the column
     ! width below which the unblocked kernel is used; `threshold` is the problem
@@ -36,7 +38,29 @@ module reclu_recursive
     integer, parameter :: DEFAULT_BLOCKSIZE = 16
     integer, parameter :: DEFAULT_THRESHOLD = 48
 
-    external :: dtrsm, dgemm  ! BLAS level 3
+    ! Explicit interfaces for the external BLAS level-3 routines called below.
+    interface
+        ! Triangular solve with multiple RHS: B := alpha * op(A)^{-1} * B.
+        subroutine dtrsm(side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb)
+            import :: dp
+            character, intent(in)    :: side, uplo, transa, diag
+            integer,   intent(in)    :: m, n, lda, ldb
+            real(dp),  intent(in)    :: alpha
+            real(dp),  intent(in)    :: a(lda, *)
+            real(dp),  intent(inout) :: b(ldb, *)
+        end subroutine dtrsm
+
+        ! General matrix-matrix product: C := alpha*op(A)*op(B) + beta*C.
+        subroutine dgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, &
+                beta, c, ldc)
+            import :: dp
+            character, intent(in)    :: transa, transb
+            integer,   intent(in)    :: m, n, k, lda, ldb, ldc
+            real(dp),  intent(in)    :: alpha, beta
+            real(dp),  intent(in)    :: a(lda, *), b(ldb, *)
+            real(dp),  intent(inout) :: c(ldc, *)
+        end subroutine dgemm
+    end interface
 
 contains
 
