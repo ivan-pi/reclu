@@ -53,6 +53,11 @@ contains
     pure integer function find_pivot_maxloc(a, n) result(ip)
         integer,  intent(in) :: n
         real(dp), intent(in) :: a(n)
+        ! Guard the empty case: per F2023 MAXLOC of a zero-size array is 0,
+        ! but ifx's MAXLOC(..., dim=1) returns the lower bound (1) instead,
+        ! so we return 0 explicitly rather than rely on the intrinsic here.
+        ip = 0
+        if (n < 1) return
         ip = maxloc(abs(a), dim=1)
     end function
 
