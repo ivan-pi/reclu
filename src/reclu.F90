@@ -96,7 +96,8 @@ contains
             real(dp), intent(inout) :: A(lda,n)
 #if RECLU_USE_DGER_C
             ! Trailing update A(k+1:m,k+1:n) -= A(k+1:m,k) * A(k,k+1:n) via the
-            ! C/NEON dger_c kernel. The pivot column A(k+1:m,k) is contiguous
+            ! architecture-opaque C dger_c kernel (AVX2/NEON/scalar, selected at
+            ! compile time in dger.hpp). The pivot column A(k+1:m,k) is contiguous
             ! (incx = 1); the pivot row A(k,k+1:n) has stride lda, passed as
             ! incy so the kernel reads it in place. Passing the element
             ! addresses with lda keeps the trailing block in place too, so no

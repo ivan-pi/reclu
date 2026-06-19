@@ -15,7 +15,7 @@
 //     cmake --build build --target bench_kernels
 //     ./build/bench_kernels
 
-#include "dger_neon.hpp"
+#include "dger.hpp"
 
 #include <benchmark/benchmark.h>
 
@@ -88,15 +88,17 @@ void BM_Dger_LU_Walk(benchmark::State& state) {
 } // namespace
 
 // Sweep MR (row vectors) x JBS (jammed columns) over panel sizes 40/48/120.
-// MR*JBS is the number of independent FMA chains -- aim for ~12-16 on M2 while
-// keeping JBS + MR well under the 32 NEON registers (watch for stack spills).
+// MR*JBS is the number of independent FMA chains -- aim to cover the FMA
+// latency*throughput product while keeping JBS + MR well under the target's
+// vector register file (16 on x86-64 AVX2, 32 on AArch64 NEON) so the ay[]/vx[]
+// arrays stay register-resident (watch for stack spills in the asm).
 #define RECLU_DGER_SIZES Arg(40)->Arg(48)->Arg(120)
 #define RECLU_BENCH_DGER(MR, JBS) \
     BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, Dger<MR, JBS>)->RECLU_DGER_SIZES
 
-RECLU_BENCH_DGER(1, 4);   // current production tile (single row vector)
-RECLU_BENCH_DGER(1, 6);
-RECLU_BENCH_DGER(2, 4);
+RECLU_BENCH_DGER(1, 4);   // single row vector
+RECLU_BENCH_DGER(1, 6);   // production tile on NEON (dger_c)
+RECLU_BENCH_DGER(2, 4);   // production tile on AVX2 (dger_c)
 RECLU_BENCH_DGER(2, 6);
 RECLU_BENCH_DGER(2, 8);
 RECLU_BENCH_DGER(3, 4);

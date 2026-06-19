@@ -18,9 +18,13 @@ option(RECLU_EXPORT_LAPACK_SYMBOLS
     "Export drop-ins under the bare LAPACK names dgetf2/dgetrf (otherwise reclu_dgetf2/reclu_dgetrf)"
     OFF)
 option(RECLU_USE_DO_CONCURRENT "Use do concurrent for the trailing-submatrix update" ON)
-# Use the C/NEON dger_c kernel for the Fortran LU trailing-submatrix update
-# instead of the pure-Fortran rank1_update fallback.
-option(RECLU_USE_DGER_C "Use the C/NEON dger_c kernel in the Fortran LU trailing update" ON)
+# Use the architecture-opaque C dger_c kernel (AVX2/NEON/scalar, selected in
+# dger.hpp) for the LU trailing-submatrix update instead of the scalar baseline:
+# in the Fortran kernel (in place of the pure-Fortran rank1_update fallback) and
+# in the C++ kernel (in place of the #pragma omp simd loop in generic_lu.cpp).
+# Turn OFF -- together with RECLU_USE_ISPC / RECLU_USE_VECTORCLASS -- to compile
+# in no SIMD-intrinsic update path at all.
+option(RECLU_USE_DGER_C "Use the C dger_c kernel (AVX2/NEON/scalar) in the LU trailing update (otherwise the scalar baseline)" ON)
 
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
@@ -43,12 +47,14 @@ find_package(BLAS REQUIRED)
 # --- Library -----------------------------------------------------------------
 # Single target combining the C++ kernels and both Fortran layers (unblocked
 # panel and recursively blocked driver). Architecture-specific SIMD paths
-# (NEON, AVX) activate via the compiler's own predefined macros (__ARM_NEON,
-# __AVX__); pass architecture flags through CMAKE_CXX_FLAGS / CMAKE_Fortran_FLAGS
-# (e.g. -march=native) rather than relying on CMake feature detection.
+# (AVX2, NEON) activate via the compiler's own predefined macros
+# (__AVX2__/__FMA__, __ARM_NEON), falling back to a portable scalar path
+# otherwise; pass architecture flags through CMAKE_CXX_FLAGS /
+# CMAKE_Fortran_FLAGS (e.g. -march=native) rather than relying on CMake feature
+# detection.
 add_library(reclu
     src/generic_lu.cpp
-    src/dger_neon.cpp
+    src/dger.cpp
     src/find_pivot.cpp
     src/reclu.F90
     src/reclu_dgetf2.F90
@@ -63,7 +69,9 @@ target_include_directories(reclu PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 
-target_compile_features(reclu PUBLIC cxx_std_11)
+# C++17 is required for the `if constexpr` tail-handling switch in
+# src/dger_avx2.hpp (the vec_rem template flag).
+target_compile_features(reclu PUBLIC cxx_std_17)
 
 # Emit/consume .mod files from a dedicated directory and expose it so
 # downstream targets can `use reclu`, `use reclu_recursive`, etc.

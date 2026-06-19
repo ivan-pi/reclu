@@ -1,9 +1,18 @@
 #include "reclu.h"
 
-#include "dger_neon.hpp"
-
 #include <cmath>
 #include <limits>
+
+#ifdef RECLU_USE_DGER_C
+/* Rank-1 trailing-submatrix update, exported with C linkage from src/dger.cpp
+ * (which selects the AVX2/NEON/scalar kernel and tile internally). It is a
+ * stable in-tree ABI symbol rather than part of the public header, so -- like
+ * update_ispc below -- it is forward-declared here instead of being included
+ * from a kernel header. Going through this symbol keeps the architecture choice
+ * in one place. */
+extern "C" void dger_c(int m, int n,
+    const double *x, const double *y, int incy, double *A, int lda);
+#endif
 
 #ifdef RECLU_USE_ISPC
 /* Experimental ISPC trailing-update kernel (experiments/ispc/update_ispc.ispc).
@@ -99,8 +108,12 @@ inline void scale_column(const MatrixView A, int k, double Akk) {
 /* Rank-1 update of the trailing submatrix:
  *     A(i,j) -= A(i,k) * A(k,j)   for i,j in k+1..rows-1, k+1..cols-1.
  *
- * The pivot column is read once; each trailing column is a contiguous
- * stride-1 loop. Columns j > k never alias column k, so __restrict is safe. */
+ * The default is the portable scalar baseline below (one #pragma omp simd
+ * column loop per trailing column); enabling RECLU_USE_DGER_C routes it through
+ * the stable dger_c kernel instead, and RECLU_USE_ISPC / RECLU_USE_VECTORCLASS
+ * select the experimental kernels. With all of those off, no SIMD-intrinsic
+ * path is compiled in. The pivot column is read once and reused across the
+ * trailing columns. */
 inline void update_trailing(const MatrixView A, int k) {
 
 #ifdef RECLU_USE_ISPC
@@ -111,16 +124,18 @@ inline void update_trailing(const MatrixView A, int k) {
     /* Experimental path: delegate the rank-1 update to the VCL kernel, which
      * performs the identical A(i,j) -= A(i,k)*A(k,j) over the trailing block. */
     update_vc(A.rows, A.cols, A.data, A.lda, k);
-#elif defined(__ARM_NEON)
-    /* NEON path: the register-tiled rank-1 update from src/dger_neon.hpp (the
-     * same <1, 6> tile the exported dger_c uses). The trailing
-     * block A(k+1:, k+1:) -= A(k+1:, k) * A(k, k+1:): the pivot column is
-     * contiguous (incx = 1) and the pivot row is read in place with incy = lda,
-     * so no operand is copied. */
-    dger_kernel<1, 6>(
-        A.rows - k - 1, A.cols - k - 1,
+#elif defined(RECLU_USE_DGER_C)
+    /* Rank-1 update of the trailing block via the stable dger_c symbol, which
+     * picks the AVX2/NEON/scalar kernel internally:
+     *     A(k+1:, k+1:) -= A(k+1:, k) * A(k, k+1:).
+     * The pivot column is contiguous (incx = 1) and the pivot row is read in
+     * place with incy = lda, so no operand is copied. */
+    dger_c(A.rows - k - 1, A.cols - k - 1,
         &A(k + 1, k), &A(k, k + 1), A.lda, &A(k + 1, k + 1), A.lda);
 #else
+    /* Scalar baseline: the pivot column is read once; each trailing column is a
+     * contiguous stride-1 loop. Columns j > k never alias column k, so __restrict
+     * is safe and the inner loop vectorizes under #pragma omp simd. */
     const int m = A.rows;
     const int n = A.cols;
     const double *__restrict pivcol = A.col(k);
