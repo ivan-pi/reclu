@@ -95,11 +95,13 @@ replace the C++ `update_trailing` kernel — and CMake errors if both are set.
   and the C++17 requirement, confined to this translation unit).
 - VCL version2 requires C++17; the CMake block raises the `reclu` target's C++
   standard accordingly when the experiment is enabled.
-- The kernel computes `A22 -= x * a^T` over the trailing block — a rank-1 update
-  (outer product) — but it is deliberately *not* named after a BLAS routine: it
-  resembles DGER yet is not a strict DGER (the scalar is hard-wired to -1 and the
-  signature is column-range based rather than the BLAS form). The per-column step
-  is a fused multiply-subtract (`y -= a * x`), not a Level-1 DAXPY.
+- The kernel computes `A := alpha*x*y**T + A` with `alpha = -1` over the
+  trailing block — a rank-1 update (outer product) — and its variables follow
+  that BLAS DGER naming: `x` is the pivot column, `y` the pivot row, `A` the
+  trailing matrix. It is deliberately *not* named after a BLAS routine though:
+  it is not a strict DGER (the scalar is hard-wired to -1 and the signature is
+  column-range based rather than the BLAS form). The per-column step is a fused
+  multiply-subtract (`A -= x * y`), not a Level-1 DAXPY.
 - VCL emits fused multiply-add for the update, so results can differ from the
   non-FMA scalar C++ path by a rounding ulp — the same caveat as the ISPC
   experiment. The factorization stays correct (reconstruction error at the
