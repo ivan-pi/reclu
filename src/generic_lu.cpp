@@ -12,6 +12,13 @@
 extern "C" void update_ispc(int m, int n, double *A, int lda, int k);
 #endif
 
+#ifdef RECLU_USE_VECTORCLASS
+/* Experimental VCL (Agner Fog's vector class library) trailing-update kernel
+ * (experiments/vectorclass/update_vc.cpp). Declared with C linkage so this
+ * translation unit need not include <vectorclass.h>. x86-64 only. */
+extern "C" void update_vc(int m, int n, double *A, int lda, int k);
+#endif
+
 namespace {
 
 /* Lightweight, non-owning view of a column-major matrix: storage, leading
@@ -100,6 +107,10 @@ inline void update_trailing(const MatrixView A, int k) {
     /* Experimental path: delegate the rank-1 update to the ISPC kernel, which
      * performs the identical A(i,j) -= A(i,k)*A(k,j) over the trailing block. */
     update_ispc(A.rows, A.cols, A.data, A.lda, k);
+#elif defined(RECLU_USE_VECTORCLASS)
+    /* Experimental path: delegate the rank-1 update to the VCL kernel, which
+     * performs the identical A(i,j) -= A(i,k)*A(k,j) over the trailing block. */
+    update_vc(A.rows, A.cols, A.data, A.lda, k);
 #elif defined(__ARM_NEON)
     /* NEON path: the register-tiled rank-1 update from src/dger_neon.hpp (the
      * same <1, 6> tile the exported dger_c uses). The trailing

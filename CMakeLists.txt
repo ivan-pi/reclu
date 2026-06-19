@@ -30,6 +30,13 @@ set(RECLU_ISPC_TARGET "avx2-i64x4" CACHE STRING
 set(RECLU_ISPC_JBS "4" CACHE STRING
     "Column block width (JBS) for the blocked ISPC update kernel")
 
+# Experimental: replace the C++ `update_trailing` kernel with the kernel in
+# experiments/vectorclass/update_vc.cpp, written with Agner Fog's Vector Class
+# Library (VCL). x86-64 only. The supporting build logic and its tuning cache
+# variables live in experiments/vectorclass/CMakeLists.txt, pulled in below only
+# when this option is ON. See that folder's README.
+option(RECLU_USE_VECTORCLASS "Use the experimental VCL (vector class) update kernel" OFF)
+
 # BLAS is a mandatory dependency (required by the recursive LU kernel).
 find_package(BLAS REQUIRED)
 
@@ -97,6 +104,11 @@ if(RECLU_USE_ISPC)
     message(STATUS "reclu: using experimental ISPC update kernels "
                    "(${CMAKE_ISPC_COMPILER}, --target=${RECLU_ISPC_TARGET}, "
                    "JBS=${RECLU_ISPC_JBS})")
+endif()
+
+# --- Experimental VCL (vector class) kernel ----------------------------------
+if(RECLU_USE_VECTORCLASS)
+    add_subdirectory(experiments/vectorclass)
 endif()
 
 # --- LAPACK (optional) -------------------------------------------------------
