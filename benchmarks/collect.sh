@@ -21,9 +21,13 @@
 #       --quick          Smaller/faster sweeps (good for a first smoke test)
 #       --min-time SEC   Per-point timing budget passed to the benchmarks
 #                        (default: 0.5, or 0.2 with --quick)
-#       --fflags FLAGS   Fortran flags (default: -O2). Replaces the default
-#                        entirely -- e.g. --fflags "-O3 -march=native".
-#       --cxxflags FLAGS C++ flags (default: -O2). Replaces the default entirely.
+#       --fflags FLAGS   Fortran compiler flags. By default none are passed and
+#                        the build uses CMAKE_BUILD_TYPE=Release. Setting either
+#                        --fflags or --cxxflags instead makes the given flags the
+#                        single source of truth (no build type); the other
+#                        language then defaults to -O2. E.g. --fflags
+#                        "-O3 -march=native".
+#       --cxxflags FLAGS C++ compiler flags (see --fflags).
 #       --bla-vendor V   Pass -DBLA_VENDOR=V to CMake (e.g. OpenBLAS, Intel10_64lp)
 #       --blas-libraries PATH
 #                        Pass -DBLAS_LIBRARIES=PATH to point CMake straight at a
@@ -48,8 +52,8 @@ build_dir="$repo_root/build-bench"
 jobs=""
 quick=0
 min_time=""
-fflags="-O2"
-cxxflags="-O2"
+fflags=""
+cxxflags=""
 bla_vendor=""
 blas_libraries=""
 make_archive=1
@@ -206,12 +210,21 @@ if have git && git -C "$repo_root" rev-parse --git-dir >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------------------
-# Compiler flags. --fflags/--cxxflags are the single source of truth; when not
-# given they default to -O2. Pass e.g. --fflags "-O3 -march=native" to light up
-# the architecture-specific SIMD paths.
+# Compiler flags. With neither --fflags nor --cxxflags the build just uses
+# CMAKE_BUILD_TYPE=Release (CMake's own -O3 -DNDEBUG defaults). Supplying either
+# one makes the given flags the single source of truth (no build type, so they
+# are not overridden); the other language then defaults to -O2.
 # ---------------------------------------------------------------------------
-meta "fortran_flags" "$fflags"
-meta "cxx_flags" "$cxxflags"
+custom_flags=0
+if [ -n "$fflags" ] || [ -n "$cxxflags" ]; then
+    custom_flags=1
+    fflags=${fflags:--O2}
+    cxxflags=${cxxflags:--O2}
+    meta "fortran_flags" "$fflags"
+    meta "cxx_flags" "$cxxflags"
+else
+    meta "build_type" "Release (CMake defaults)"
+fi
 meta "bench_min_time" "$min_time"
 meta "quick_mode" "$quick"
 
@@ -221,8 +234,6 @@ meta "quick_mode" "$quick"
 log "Configuring (build dir: $build_dir)"
 rm -rf "$build_dir"
 
-# No CMAKE_BUILD_TYPE: it would inject its own -O3, which would override our
-# flags. Leaving it empty keeps --fflags/--cxxflags the single source of truth.
 set -- -B "$build_dir" -S "$repo_root" \
     -DRECLU_BUILD_BENCHMARKS=ON \
     -DRECLU_BUILD_TESTS=OFF \
@@ -230,8 +241,12 @@ set -- -B "$build_dir" -S "$repo_root" \
 [ -n "$cxx" ] && set -- "$@" -DCMAKE_CXX_COMPILER="$cxx"
 [ -n "$bla_vendor" ] && set -- "$@" -DBLA_VENDOR="$bla_vendor"
 [ -n "$blas_libraries" ] && set -- "$@" -DBLAS_LIBRARIES="$blas_libraries"
-[ -n "$fflags" ]   && set -- "$@" -DCMAKE_Fortran_FLAGS="$fflags"
-[ -n "$cxxflags" ] && set -- "$@" -DCMAKE_CXX_FLAGS="$cxxflags"
+if [ "$custom_flags" -eq 1 ]; then
+    # Custom flags are authoritative: no CMAKE_BUILD_TYPE, whose -O3 would win.
+    set -- "$@" -DCMAKE_Fortran_FLAGS="$fflags" -DCMAKE_CXX_FLAGS="$cxxflags"
+else
+    set -- "$@" -DCMAKE_BUILD_TYPE=Release
+fi
 
 # Keep the full configure log -- it records which BLAS/LAPACK CMake found.
 cmake "$@" 2>&1 | tee "$output_dir/cmake-configure.log"

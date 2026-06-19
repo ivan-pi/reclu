@@ -31,8 +31,10 @@ It prints the path of an archive named after the architecture and date, e.g.
 The script auto-detects the compilers (override with `FC`/`CXX`). Some useful
 flags:
 
-- `--fflags FLAGS` / `--cxxflags FLAGS` — Fortran/C++ compiler flags. These are
-  the single source of truth and default to `-O2`; pass e.g.
+- `--fflags FLAGS` / `--cxxflags FLAGS` — Fortran/C++ compiler flags. With
+  neither given, the build just uses `CMAKE_BUILD_TYPE=Release` (CMake's `-O3
+  -DNDEBUG` defaults). Supplying either makes the given flags the single source
+  of truth (no build type, so nothing overrides them); pass e.g.
   `--fflags "-O3 -march=native"` (or `-mcpu=native` on arm64) to light up the
   architecture-specific SIMD paths.
 - `--bla-vendor OpenBLAS` — pin a BLAS backend, or `--blas-libraries
