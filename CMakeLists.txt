@@ -19,9 +19,12 @@ option(RECLU_EXPORT_LAPACK_SYMBOLS
     OFF)
 option(RECLU_USE_DO_CONCURRENT "Use do concurrent for the trailing-submatrix update" ON)
 # Use the architecture-opaque C dger_c kernel (AVX2/NEON/scalar, selected in
-# dger.hpp) for the Fortran LU trailing-submatrix update instead of the
-# pure-Fortran rank1_update fallback.
-option(RECLU_USE_DGER_C "Use the C dger_c kernel (AVX2/NEON/scalar) in the Fortran LU trailing update" ON)
+# dger.hpp) for the LU trailing-submatrix update instead of the scalar baseline:
+# in the Fortran kernel (in place of the pure-Fortran rank1_update fallback) and
+# in the C++ kernel (in place of the #pragma omp simd loop in generic_lu.cpp).
+# Turn OFF -- together with RECLU_USE_ISPC / RECLU_USE_VECTORCLASS -- to compile
+# in no SIMD-intrinsic update path at all.
+option(RECLU_USE_DGER_C "Use the C dger_c kernel (AVX2/NEON/scalar) in the LU trailing update (otherwise the scalar baseline)" ON)
 
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.

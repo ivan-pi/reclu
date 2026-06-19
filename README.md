@@ -93,7 +93,7 @@ reclu = { git = "https://github.com/ivan-pi/reclu.git" }
 | `RECLU_BUILD_CXX_BENCH`       | `OFF`   | Build the C++ kernel micro-benchmarks (fetches Google Benchmark from the internet).          |
 | `RECLU_EXPORT_LAPACK_SYMBOLS` | `OFF`   | Export both drop-ins under the bare LAPACK names `dgetf2`/`dgetrf` (otherwise the `reclu_` prefixed names). |
 | `RECLU_USE_DO_CONCURRENT`     | `ON`    | Use `do concurrent` for the trailing-submatrix update (vectorization hint).                  |
-| `RECLU_USE_DGER_C`            | `ON`    | Use the C `dger_c` kernel (AVX2/NEON/scalar) in the Fortran LU trailing update (otherwise a pure-Fortran fallback). |
+| `RECLU_USE_DGER_C`            | `ON`    | Use the C `dger_c` kernel (AVX2/NEON/scalar) in the Fortran and C++ LU trailing update (otherwise the scalar baseline; turn off with the ISPC/VCL options too for no SIMD-intrinsic path). |
 | `RECLU_USE_ISPC`              | `OFF`   | Replace the C++ update kernel with the experimental ISPC kernel.                             |
 | `RECLU_USE_VECTORCLASS`       | `OFF`   | Replace the C++ update kernel with the experimental VCL (vector class) kernel (x86-64 only). |
 

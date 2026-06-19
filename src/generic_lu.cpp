@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 
+#ifdef RECLU_USE_DGER_C
 /* Rank-1 trailing-submatrix update, exported with C linkage from src/dger.cpp
  * (which selects the AVX2/NEON/scalar kernel and tile internally). It is a
  * stable in-tree ABI symbol rather than part of the public header, so -- like
@@ -11,6 +12,7 @@
  * in one place. */
 extern "C" void dger_c(int m, int n,
     const double *x, const double *y, int incy, double *A, int lda);
+#endif
 
 #ifdef RECLU_USE_ISPC
 /* Experimental ISPC trailing-update kernel (experiments/ispc/update_ispc.ispc).
@@ -106,8 +108,11 @@ inline void scale_column(const MatrixView A, int k, double Akk) {
 /* Rank-1 update of the trailing submatrix:
  *     A(i,j) -= A(i,k) * A(k,j)   for i,j in k+1..rows-1, k+1..cols-1.
  *
- * Delegated to the stable dger_c kernel (or, when enabled, an experimental
- * ISPC/VCL kernel); the pivot column is read once and reused across the
+ * The default is the portable scalar baseline below (one #pragma omp simd
+ * column loop per trailing column); enabling RECLU_USE_DGER_C routes it through
+ * the stable dger_c kernel instead, and RECLU_USE_ISPC / RECLU_USE_VECTORCLASS
+ * select the experimental kernels. With all of those off, no SIMD-intrinsic
+ * path is compiled in. The pivot column is read once and reused across the
  * trailing columns. */
 inline void update_trailing(const MatrixView A, int k) {
 
@@ -119,7 +124,7 @@ inline void update_trailing(const MatrixView A, int k) {
     /* Experimental path: delegate the rank-1 update to the VCL kernel, which
      * performs the identical A(i,j) -= A(i,k)*A(k,j) over the trailing block. */
     update_vc(A.rows, A.cols, A.data, A.lda, k);
-#else
+#elif defined(RECLU_USE_DGER_C)
     /* Rank-1 update of the trailing block via the stable dger_c symbol, which
      * picks the AVX2/NEON/scalar kernel internally:
      *     A(k+1:, k+1:) -= A(k+1:, k) * A(k, k+1:).
@@ -127,6 +132,22 @@ inline void update_trailing(const MatrixView A, int k) {
      * place with incy = lda, so no operand is copied. */
     dger_c(A.rows - k - 1, A.cols - k - 1,
         &A(k + 1, k), &A(k, k + 1), A.lda, &A(k + 1, k + 1), A.lda);
+#else
+    /* Scalar baseline: the pivot column is read once; each trailing column is a
+     * contiguous stride-1 loop. Columns j > k never alias column k, so __restrict
+     * is safe and the inner loop vectorizes under #pragma omp simd. */
+    const int m = A.rows;
+    const int n = A.cols;
+    const double *__restrict pivcol = A.col(k);
+
+    for (int j = k + 1; j < n; j++) {
+        const double akj = A(k, j);
+        double *__restrict colj = A.col(j);
+        #pragma omp simd
+        for (int i = k + 1; i < m; i++) {
+            colj[i] -= pivcol[i] * akj;
+        }
+    }
 #endif
 }
 
