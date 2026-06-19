@@ -36,9 +36,9 @@ target_link_libraries(bench_idamax PRIVATE reclu)
 add_executable(bench_idamax_tri bench_idamax_tri.F90)
 target_link_libraries(bench_idamax_tri PRIVATE reclu)
 
-# These three consume the shared size-range parser module. Linking the object
-# library pulls in its objects and the module include path.
-foreach(_t bench_dger bench_idamax bench_idamax_tri)
+# These benchmarks consume the shared size-range parser module. Linking the
+# object library pulls in its objects and the module include path.
+foreach(_t bench_lu bench_crossover bench_dger bench_idamax bench_idamax_tri)
     target_link_libraries(${_t} PRIVATE reclu_benchmark_utils)
 endforeach()
 

@@ -85,8 +85,9 @@ When CMake finds LAPACK, a `dgetrf (reference)` block is appended so the tuned
 crossover can be compared against vendor BLAS on the same plot.
 
 Options: `--crossover LIST`, `--kernel rlu|relapack|dgetrf|both|all`,
-`--min-time SECONDS`, and a positional `START STOP STEP` size range (Python
-range semantics, STOP excluded). See `bench_crossover --help`.
+`--min-time SECONDS`, and a positional `START STOP STEP` size range with
+standard Fortran do-loop semantics (inclusive of STOP). See
+`bench_crossover --help`.
 
 The output is gnuplot-friendly — one `index` block per kernel, a wide table of
 GFLOP/s with one column per crossover value (the reference block has a single
@@ -100,20 +101,22 @@ gnuplot -e "cvals='8 12 16 20 24 32 48'; kindex=0; refindex=2" \
         -c benchmarks/plot_bench_crossover.gp cross.dat
 ```
 
-## Kernel micro-benchmark size ranges
+## Benchmark size ranges
 
-`bench_idamax`, `bench_idamax_tri`, and `bench_dger` take an optional
-`--min-time SECONDS` flag and a positional `START STOP STRIDE` size range. Unlike
-`bench_lu`/`bench_crossover` (Python range semantics, STOP excluded), this range
-is **inclusive** — STOP is visited when the stride lands on it exactly. With no
-range given, each falls back to its built-in default size list.
+All the standalone benchmarks (`bench_lu`, `bench_crossover`, `bench_dger`,
+`bench_idamax`, `bench_idamax_tri`) take an optional `--min-time SECONDS` flag
+and a positional `START STOP STRIDE` size range. The range follows standard
+Fortran do-loop semantics (`do n = START, STOP, STRIDE`) — it is **inclusive**,
+visiting STOP when the stride lands on it exactly. With no range given, each
+falls back to its built-in default size list.
 
 ```sh
 # sizes 64, 128, 192, ..., 1024 (1024 included), 0.2 s per point
 ./build/benchmarks/bench_dger --min-time 0.2 64 1024 64 > dger.dat
 ```
 
-See `bench_idamax --help` for the usage summary.
+See each program's `--help` for its usage summary (`bench_crossover` also takes
+`--crossover` and `--kernel`).
 
 ## Julia packages
 

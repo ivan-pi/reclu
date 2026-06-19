@@ -296,17 +296,17 @@ run() {
     fi
 }
 
-# Note: bench_lu/bench_crossover use Python range semantics (STOP excluded);
-# bench_dger/bench_idamax* use inclusive ranges (STOP included). An empty range
-# falls back to each benchmark's built-in default size list.
+# All benchmarks take a positional START STOP STRIDE range with standard Fortran
+# do-loop semantics (inclusive of STOP). An empty range falls back to each
+# benchmark's built-in default size list.
 if [ "$quick" -eq 1 ]; then
     lu_range="8 384 32"
-    cross_range="64 769 128"
-    dger_range="32 512 96"     # inclusive: 32,128,224,320,416,512
-    idamax_range="32 512 96"   # inclusive
+    cross_range="64 768 128"   # 64,192,320,448,576,704
+    dger_range="32 512 96"     # 32,128,224,320,416,512
+    idamax_range="32 512 96"
 else
-    lu_range="8 500 16"
-    cross_range="64 1025 64"
+    lu_range="8 500 16"        # 8,24,...,488 (matches the built-in default)
+    cross_range="64 1024 64"   # 64,128,...,1024
     dger_range=""              # bench_dger uses its own default sweep
     idamax_range=""            # bench_idamax* use their own default sweep
 fi

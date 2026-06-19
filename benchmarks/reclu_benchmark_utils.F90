@@ -5,10 +5,10 @@ module reclu_benchmark_utils
     !! Built once as an object library (reclu_benchmark_utils) and consumed by
     !! the individual benchmark executables. It parses an optional
     !! `--min-time SECONDS` flag and an optional positional `START STOP STRIDE`
-    !! size range. Unlike bench_lu/bench_crossover (which use Python range
-    !! semantics, STOP excluded), the range here is INCLUSIVE: STOP is visited
-    !! when the stride lands on it exactly. With no range given, the caller's
-    !! built-in default size list is used.
+    !! size range. The range follows standard Fortran do-loop semantics
+    !! (`do n = START, STOP, STRIDE`): it is INCLUSIVE, visiting STOP when the
+    !! stride lands on it exactly. With no range given, the caller's built-in
+    !! default size list is used.
     use iso_fortran_env, only: dp => real64
     implicit none
     private
@@ -66,31 +66,17 @@ contains
         end if
     end subroutine
 
-    !! Inclusive integer range: START, START+STRIDE, ..., up to and including
-    !! STOP (STOP is visited only when the stride lands on it exactly).
+    !! Inclusive integer range, i.e. the values of `do n = first, last, step`:
+    !! first, first+step, ..., up to and including last when the stride lands on
+    !! it exactly. Errors out on a zero stride or an empty range.
     subroutine build_sizes_inclusive(first, last, step, sizes)
         integer,              intent(in)  :: first, last, step
         integer, allocatable, intent(out) :: sizes(:)
-        integer :: count, i, n
+        integer :: n
 
         if (step == 0) call size_fail("size stride must be nonzero")
-
-        count = 0
-        n = first
-        do while ((step > 0 .and. n <= last) .or. (step < 0 .and. n >= last))
-            if (n <= 0) call size_fail("benchmark sizes must be positive integers")
-            count = count + 1
-            n = n + step
-        end do
-
-        if (count == 0) call size_fail("size range is empty")
-
-        allocate(sizes(count))
-        n = first
-        do i = 1, count
-            sizes(i) = n
-            n = n + step
-        end do
+        sizes = [(n, n = first, last, step)]
+        if (size(sizes) == 0) call size_fail("size range is empty")
     end subroutine
 
     subroutine parse_size_int(text, n)
