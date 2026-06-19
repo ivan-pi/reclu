@@ -23,18 +23,18 @@ It prints the path of an archive named after the architecture and date, e.g.
 
 | Entry                  | Contents                                             |
 | ---------------------- | ---------------------------------------------------- |
-| `metadata.txt`         | CPU, OS, compiler/BLAS versions, native flags, git commit |
+| `metadata.txt`         | CPU, OS, compiler/BLAS versions, compiler flags, git commit |
 | `data/bench_*.dat`     | The gnuplot-friendly tables from each benchmark      |
 | `data/lscpu.txt`       | Full CPU description (Linux)                          |
 | `cmake-configure.log`  | Configure log (records which BLAS/LAPACK was found)  |
 
-The script auto-detects the compilers (override with `FC`/`CXX`) and adds
-`-march=native` (x86-64) or `-mcpu=native` (arm64) so the SIMD paths activate.
-Some useful flags:
+The script auto-detects the compilers (override with `FC`/`CXX`). Some useful
+flags:
 
-- `--fflags FLAGS` / `--cxxflags FLAGS` — set Fortran/C++ flags manually; they
-  are appended after the native flag (later flags win, so they override it), and
-  with `--no-native` you get full manual control.
+- `--fflags FLAGS` / `--cxxflags FLAGS` — Fortran/C++ compiler flags. These are
+  the single source of truth and default to `-O2`; pass e.g.
+  `--fflags "-O3 -march=native"` (or `-mcpu=native` on arm64) to light up the
+  architecture-specific SIMD paths.
 - `--bla-vendor OpenBLAS` — pin a BLAS backend, or `--blas-libraries
   /path/to/libblas.so` to point CMake straight at a specific library.
 - `--min-time SEC` — per-point timing budget; `--quick` for a fast smoke test.

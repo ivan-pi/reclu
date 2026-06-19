@@ -21,12 +21,9 @@
 #       --quick          Smaller/faster sweeps (good for a first smoke test)
 #       --min-time SEC   Per-point timing budget passed to the benchmarks
 #                        (default: 0.5, or 0.2 with --quick)
-#       --no-native      Do not add -march=native / -mcpu=native
-#       --fflags FLAGS   Extra Fortran flags, appended after the native flag
-#                        (later flags win, so this overrides it; combine with
-#                        --no-native for full manual control)
-#       --cxxflags FLAGS Extra C++ flags, appended after the native flag
-#                        (same override semantics as --fflags)
+#       --fflags FLAGS   Fortran flags (default: -O2). Replaces the default
+#                        entirely -- e.g. --fflags "-O3 -march=native".
+#       --cxxflags FLAGS C++ flags (default: -O2). Replaces the default entirely.
 #       --bla-vendor V   Pass -DBLA_VENDOR=V to CMake (e.g. OpenBLAS, Intel10_64lp)
 #       --blas-libraries PATH
 #                        Pass -DBLAS_LIBRARIES=PATH to point CMake straight at a
@@ -51,9 +48,8 @@ build_dir="$repo_root/build-bench"
 jobs=""
 quick=0
 min_time=""
-native=1
-extra_fflags=""
-extra_cxxflags=""
+fflags="-O2"
+cxxflags="-O2"
 bla_vendor=""
 blas_libraries=""
 make_archive=1
@@ -70,9 +66,8 @@ while [ $# -gt 0 ]; do
         -j|--jobs)       jobs=$2; shift 2 ;;
         --quick)         quick=1; shift ;;
         --min-time)      min_time=$2; shift 2 ;;
-        --no-native)     native=0; shift ;;
-        --fflags)        extra_fflags=$2; shift 2 ;;
-        --cxxflags)      extra_cxxflags=$2; shift 2 ;;
+        --fflags)        fflags=$2; shift 2 ;;
+        --cxxflags)      cxxflags=$2; shift 2 ;;
         --bla-vendor)    bla_vendor=$2; shift 2 ;;
         --blas-libraries) blas_libraries=$2; shift 2 ;;
         --no-archive)    make_archive=0; shift ;;
@@ -211,27 +206,12 @@ if have git && git -C "$repo_root" rev-parse --git-dir >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------------------
-# Architecture-appropriate "native" flags so the SIMD paths light up.
+# Compiler flags. --fflags/--cxxflags are the single source of truth; when not
+# given they default to -O2. Pass e.g. --fflags "-O3 -march=native" to light up
+# the architecture-specific SIMD paths.
 # ---------------------------------------------------------------------------
-native_flag=""
-if [ "$native" -eq 1 ]; then
-    case "$arch" in
-        x86_64|amd64) native_flag="-march=native" ;;
-        arm64|aarch64) native_flag="-mcpu=native" ;;
-        *) native_flag="" ;;
-    esac
-fi
-# Final per-language flags: native base first, then any user-supplied overrides
-# (compilers let later flags win, so --fflags/--cxxflags override the native
-# base; --no-native drops the base entirely for full manual control).
-fflags="$native_flag"
-cxxflags="$native_flag"
-[ -n "$extra_fflags" ]   && fflags="${fflags:+$fflags }$extra_fflags"
-[ -n "$extra_cxxflags" ] && cxxflags="${cxxflags:+$cxxflags }$extra_cxxflags"
-
-meta "native_flags" "${native_flag:-(none)}"
-meta "fortran_flags" "${fflags:-(none)}"
-meta "cxx_flags" "${cxxflags:-(none)}"
+meta "fortran_flags" "$fflags"
+meta "cxx_flags" "$cxxflags"
 meta "bench_min_time" "$min_time"
 meta "quick_mode" "$quick"
 
@@ -241,8 +221,9 @@ meta "quick_mode" "$quick"
 log "Configuring (build dir: $build_dir)"
 rm -rf "$build_dir"
 
+# No CMAKE_BUILD_TYPE: it would inject its own -O3, which would override our
+# flags. Leaving it empty keeps --fflags/--cxxflags the single source of truth.
 set -- -B "$build_dir" -S "$repo_root" \
-    -DCMAKE_BUILD_TYPE=Release \
     -DRECLU_BUILD_BENCHMARKS=ON \
     -DRECLU_BUILD_TESTS=OFF \
     -DCMAKE_Fortran_COMPILER="$fc"
