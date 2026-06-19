@@ -3,10 +3,11 @@ program bench_dger
     use reclu_rank1_update_kernels, only: rank1_update_kernel, dger_nested, dger_col, &
         dger_dc, dger_forall, dger_arr, dger_elem, dger_pack, dger_ptr_matmul, &
         dger_reshape, dger_c
+    use reclu_benchmark_utils, only: parse_size_args
     implicit none
 
     ! Default size sweep, used when no size range is given on the command line
-    ! (see bench_range.inc for the START STOP STRIDE option).
+    ! (see reclu_benchmark_utils for the START STOP STRIDE option).
     integer, parameter :: default_sizes(*) = [5, 10, 20, 50, 100, 200, 500]
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
@@ -161,7 +162,5 @@ contains
             error stop 1
         end if
     end subroutine
-
-    include "bench_range.inc"
 
 end program

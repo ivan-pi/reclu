@@ -14,6 +14,7 @@ program bench_idamax
         find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
     use reclu_pivot_kernels, only: find_pivot_idamax
     use reclu_pivot_kernels, only: find_pivot_c
+    use reclu_benchmark_utils, only: parse_size_args
     implicit none
 
     ! The pivot search is dominated by the small sizes: an LU factorization
@@ -21,7 +22,8 @@ program bench_idamax
     ! small (roughly 1..1000) and large N never reach this kernel. The large-N,
     ! memory-bound regime is interesting in its own right but belongs in a
     ! separate benchmark. This default list is used when no size range is given
-    ! on the command line (see bench_range.inc for the START STOP STRIDE option).
+    ! on the command line (see reclu_benchmark_utils for the START STOP STRIDE
+    ! option).
     integer, parameter :: default_sizes(*) = [5, 10, 20, 50, 100, 200, 500, 1000]
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
@@ -118,7 +120,5 @@ contains
         last_time = elapsed
         bench = real(n, dp) * reps / (elapsed * 1.0e9_dp)
     end function
-
-    include "bench_range.inc"
 
 end program

@@ -1,5 +1,16 @@
 cmake_minimum_required(VERSION 3.15)
 
+# Shared benchmark helpers (command-line size-range parsing), built once as an
+# object library and consumed by the kernel micro-benchmark drivers below. Its
+# .mod is emitted to a dedicated directory exposed on the INTERFACE include
+# path, mirroring how the main reclu library publishes its modules.
+add_library(reclu_benchmark_utils OBJECT reclu_benchmark_utils.F90)
+set(bench_mod_dir ${CMAKE_CURRENT_BINARY_DIR}/bench_mod)
+set_target_properties(reclu_benchmark_utils PROPERTIES
+    Fortran_MODULE_DIRECTORY ${bench_mod_dir})
+target_include_directories(reclu_benchmark_utils
+    PUBLIC $<BUILD_INTERFACE:${bench_mod_dir}>)
+
 add_executable(bench_dger bench_dger.F90)
 target_link_libraries(bench_dger PRIVATE reclu)
 
@@ -25,11 +36,10 @@ target_link_libraries(bench_idamax PRIVATE reclu)
 add_executable(bench_idamax_tri bench_idamax_tri.F90)
 target_link_libraries(bench_idamax_tri PRIVATE reclu)
 
-# These three share the size-range parser via a Fortran `include` of
-# bench_range.inc; make the benchmarks source dir part of the include search
-# path so it is found regardless of the build directory layout.
+# These three consume the shared size-range parser module. Linking the object
+# library pulls in its objects and the module include path.
 foreach(_t bench_dger bench_idamax bench_idamax_tri)
-    target_include_directories(${_t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(${_t} PRIVATE reclu_benchmark_utils)
 endforeach()
 
 # --- C++ kernel micro-benchmarks (fetches Google Benchmark; requires internet)
