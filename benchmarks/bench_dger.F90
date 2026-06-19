@@ -7,11 +7,10 @@ program bench_dger
     implicit none
 
     ! Default size sweep: the rank-1 update is on the unblocked path most for
-    ! N < 100, so sample that range densely and keep a few larger points for
-    ! reference. (Used when no size range is given on the command line; see
-    ! reclu_benchmark_utils for the START STOP STRIDE option.)
-    integer, parameter :: default_sizes(*) = &
-        [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 500]
+    ! N < 100, so concentrate there with one larger point for reference. (Used
+    ! when no size range is given on the command line; see reclu_benchmark_utils
+    ! for the START STOP STRIDE option.)
+    integer, parameter :: default_sizes(*) = [10, 20, 40, 60, 80, 100, 200]
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
     real(dp), parameter :: check_tol = 1.0e-12_dp
