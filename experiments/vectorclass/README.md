@@ -45,10 +45,10 @@ kernel handles them explicitly:
 - **Row remainder** (fewer than `vec_size` rows left): VCL's `load_partial` /
   `store_partial` perform masked loads and stores. A scalar fallback is
   available through the `vec_rem` template parameter (default masked).
-- **Column remainder** (fewer than `JBS` columns left): a trailing per-column
-  vectorized axpy. The original sketch left this as a `FIXME`; it is completed
-  here so the kernel is correct for any column count, not only multiples of
-  `JBS`.
+- **Column remainder** (fewer than `JBS` columns left): a trailing single-column
+  vectorized rank-1 update. The original sketch left this as a `FIXME`; it is
+  completed here so the kernel is correct for any column count, not only
+  multiples of `JBS`.
 
 ## Building
 
@@ -95,10 +95,11 @@ replace the C++ `update_trailing` kernel — and CMake errors if both are set.
   and the C++17 requirement, confined to this translation unit).
 - VCL version2 requires C++17; the CMake block raises the `reclu` target's C++
   standard accordingly when the experiment is enabled.
-- The kernel is named `dymax_vc` (rank-1 update / "daxpy-max") rather than after
-  a BLAS routine on purpose: it computes `A22 -= x * y^T`, which resembles DGER
-  but is not a strict DGER (the scalar is hard-wired to -1 and the signature
-  differs), and the inner per-column step is an axpy (`y -= a * x`).
+- The kernel computes `A22 -= x * a^T` over the trailing block — a rank-1 update
+  (outer product) — but it is deliberately *not* named after a BLAS routine: it
+  resembles DGER yet is not a strict DGER (the scalar is hard-wired to -1 and the
+  signature is column-range based rather than the BLAS form). The per-column step
+  is a fused multiply-subtract (`y -= a * x`), not a Level-1 DAXPY.
 - VCL emits fused multiply-add for the update, so results can differ from the
   non-FMA scalar C++ path by a rounding ulp — the same caveat as the ISPC
   experiment. The factorization stays correct (reconstruction error at the
