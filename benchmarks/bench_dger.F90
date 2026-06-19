@@ -3,9 +3,16 @@ program bench_dger
     use reclu_rank1_update_kernels, only: rank1_update_kernel, dger_nested, dger_col, &
         dger_dc, dger_forall, dger_arr, dger_elem, dger_pack, dger_ptr_matmul, &
         dger_reshape, dger_c
+    use reclu_benchmark_utils, only: parse_args
     implicit none
 
-    integer, parameter :: sizes(*) = [5, 10, 20, 50, 100, 200, 500]
+    ! Default size sweep: the rank-1 update is on the unblocked path most for
+    ! N < 100, so concentrate there with one larger point for reference. (Used
+    ! when no size range is given on the command line; see reclu_benchmark_utils
+    ! for the START STOP STRIDE option.)
+    integer, parameter :: default_sizes(*) = [10, 20, 40, 60, 80, 100, 200]
+    integer, allocatable :: sizes(:)
+    real(dp) :: min_time
     real(dp), parameter :: check_tol = 1.0e-12_dp
 
     real(dp), allocatable :: A(:,:), A_ref(:,:), x(:), y(:)
@@ -25,6 +32,8 @@ program bench_dger
             real(dp), intent(inout) :: a(lda,*)
         end subroutine
     end interface
+
+    call parse_args(default_sizes, sizes, min_time)
 
     ! dger_c is now subtract-only (A -= x*y^T, the DGETF2 update); driving every
     ! variant -- and the reference BLAS DGER -- with alpha = -1 keeps the
@@ -112,7 +121,7 @@ contains
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= 0.5_dp) exit
+            if (elapsed >= min_time) exit
             reps = reps * 2
         end do
         last_reps = reps
@@ -137,7 +146,7 @@ contains
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= 0.5_dp) exit
+            if (elapsed >= min_time) exit
             reps = reps * 2
         end do
         last_reps = reps

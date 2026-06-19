@@ -1,5 +1,52 @@
 # Benchmarks
 
+## Collecting results across machines
+
+`collect.sh` is a one-shot data-collection harness meant to be handed to anyone
+willing to test the library: it builds reclu, runs the `bench_lu`, `bench_dger`,
+and `bench_idamax`/`bench_idamax_tri` benchmarks, records machine and toolchain
+metadata, and bundles the numeric tables into a single `tar.gz` to send back.
+It needs only the build prerequisites (a Fortran compiler, a C++ compiler,
+CMake, and BLAS) — **gnuplot is not required**, since the plots are produced
+later from the collected `.dat` tables.
+
+```sh
+# full sweep (a few minutes)
+./benchmarks/collect.sh
+
+# quick smoke test first
+./benchmarks/collect.sh --quick
+```
+
+It prints the path of an archive named after the architecture and date, e.g.
+`reclu-results-x86_64-linux-20260619.tar.gz`. Inside:
+
+| Entry                  | Contents                                             |
+| ---------------------- | ---------------------------------------------------- |
+| `metadata.txt`         | CPU, OS, compiler/BLAS versions, compiler flags, git commit |
+| `data/bench_*.dat`     | The gnuplot-friendly tables from each benchmark      |
+| `data/lscpu.txt`       | Full CPU description (Linux)                          |
+| `cmake-configure.log`  | Configure log (records which BLAS/LAPACK was found)  |
+
+The script auto-detects the compilers (override with `FC`/`CXX`). Some useful
+flags:
+
+- `--fflags FLAGS` / `--cxxflags FLAGS` — Fortran/C++ compiler flags. With
+  neither given, the build just uses `CMAKE_BUILD_TYPE=Release` (CMake's `-O3
+  -DNDEBUG` defaults). Supplying either makes the given flags the single source
+  of truth (no build type, so nothing overrides them); pass e.g.
+  `--fflags "-O3 -march=native"` (or `-mcpu=native` on arm64) to light up the
+  architecture-specific SIMD paths.
+- `--bla-vendor OpenBLAS` — pin a BLAS backend, or `--blas-libraries
+  /path/to/libblas.so` to point CMake straight at a specific library.
+- `--min-time SEC` — per-point timing budget; `--quick` for a fast smoke test.
+- `--anon` — omit host/user from the metadata.
+
+**Run `./benchmarks/collect.sh --help` to see all available options.**
+
+Once results come back, the collected `.dat` files feed straight into the
+gnuplot scripts described below.
+
 The Fortran/C++ benchmarks (`bench_*`) are built by CMake along with the rest
 of the project. The Julia scripts (`perf_*.jl`) are standalone and drive
 reclu's compiled kernels through `ccall`, so they need reclu built as a
@@ -41,8 +88,9 @@ When CMake finds LAPACK, a `dgetrf (reference)` block is appended so the tuned
 crossover can be compared against vendor BLAS on the same plot.
 
 Options: `--crossover LIST`, `--kernel rlu|relapack|dgetrf|both|all`,
-`--min-time SECONDS`, and a positional `START STOP STEP` size range (Python
-range semantics, STOP excluded). See `bench_crossover --help`.
+`--min-time SECONDS`, and a positional `START STOP STEP` size range with
+standard Fortran do-loop semantics (inclusive of STOP). See
+`bench_crossover --help`.
 
 The output is gnuplot-friendly — one `index` block per kernel, a wide table of
 GFLOP/s with one column per crossover value (the reference block has a single
@@ -55,6 +103,23 @@ column). Plot one kernel's curves, optionally overlaying the reference:
 gnuplot -e "cvals='8 12 16 20 24 32 48'; kindex=0; refindex=2" \
         -c benchmarks/plot_bench_crossover.gp cross.dat
 ```
+
+## Benchmark size ranges
+
+All the standalone benchmarks (`bench_lu`, `bench_crossover`, `bench_dger`,
+`bench_idamax`, `bench_idamax_tri`) take an optional `--min-time SECONDS` flag
+and a positional `START STOP STRIDE` size range. The range follows standard
+Fortran do-loop semantics (`do n = START, STOP, STRIDE`) — it is **inclusive**,
+visiting STOP when the stride lands on it exactly. With no range given, each
+falls back to its built-in default size list.
+
+```sh
+# sizes 64, 128, 192, ..., 1024 (1024 included), 0.2 s per point
+./build/benchmarks/bench_dger --min-time 0.2 64 1024 64 > dger.dat
+```
+
+See each program's `--help` for its usage summary (`bench_crossover` also takes
+`--crossover` and `--kernel`).
 
 ## Julia packages
 

@@ -1,0 +1,109 @@
+module reclu_benchmark_utils
+    !! Shared command-line helpers for the standalone micro-benchmark drivers
+    !! (bench_lu, bench_crossover, bench_dger, bench_idamax, bench_idamax_tri):
+    !! an optional `--min-time SECONDS` flag and an optional positional
+    !! `START STOP STRIDE` size range, falling back to the caller's default list.
+    use iso_fortran_env, only: dp => real64
+    implicit none
+    private
+
+    public :: parse_args, inclusive_range
+
+contains
+
+    !! Parse the command line for `--min-time SECONDS` and an optional positional
+    !! `START STOP STRIDE` size range. With no range, `default_sizes` is copied
+    !! into `sizes`; `--help`/`-h` prints usage and stops the program.
+    subroutine parse_args(default_sizes, sizes, min_time)
+        integer,              intent(in)  :: default_sizes(:)
+        integer, allocatable, intent(out) :: sizes(:)
+        real(dp),             intent(out) :: min_time
+        integer :: argc, i, npos, positional(3)
+        character(len=128) :: arg
+
+        min_time = 0.5_dp
+        argc = command_argument_count()
+        npos = 0
+
+        i = 1
+        do while (i <= argc)
+            call get_command_argument(i, arg)
+            select case (trim(arg))
+            case ('-h', '--help')
+                call print_usage()
+                stop
+            case ('--min-time')
+                i = i + 1
+                if (i > argc) call fail("missing value after --min-time")
+                call get_command_argument(i, arg)
+                call read_real(arg, min_time)
+            case default
+                if (index(arg, '--min-time=') == 1) then
+                    call read_real(arg(len('--min-time=') + 1:), min_time)
+                else
+                    npos = npos + 1
+                    if (npos > size(positional)) then
+                        call fail("expected size range as START STOP STRIDE")
+                    end if
+                    call read_int(arg, positional(npos))
+                end if
+            end select
+            i = i + 1
+        end do
+
+        if (npos == 0) then
+            sizes = default_sizes
+        else if (npos == 3) then
+            sizes = inclusive_range(positional(1), positional(2), positional(3))
+        else
+            call fail("expected size range as START STOP STRIDE")
+        end if
+    end subroutine
+
+    !! The values of `do n = first, last, step` as an array: first, first+step,
+    !! ..., up to and including last when the stride lands on it exactly. Errors
+    !! out on a zero stride or an empty range.
+    impure function inclusive_range(first, last, step) result(values)
+        integer, intent(in)  :: first, last, step
+        integer, allocatable :: values(:)
+        integer :: n
+
+        if (step == 0) call fail("stride must be nonzero")
+        values = [(n, n = first, last, step)]
+        if (size(values) == 0) call fail("range is empty")
+    end function
+
+    subroutine read_int(text, n)
+        character(len=*), intent(in)  :: text
+        integer,          intent(out) :: n
+        integer :: ios
+        read(text, *, iostat=ios) n
+        if (ios /= 0) call fail("expected an integer value")
+    end subroutine
+
+    subroutine read_real(text, x)
+        character(len=*), intent(in)  :: text
+        real(dp),         intent(out) :: x
+        integer :: ios
+        read(text, *, iostat=ios) x
+        if (ios /= 0 .or. x <= 0.0_dp) then
+            call fail("expected a positive real value for --min-time")
+        end if
+    end subroutine
+
+    subroutine print_usage()
+        character(len=256) :: prog
+        call get_command_argument(0, prog)
+        write(*, '(A)') "Usage: " // trim(prog) // " [--min-time SECONDS] [START STOP STRIDE]"
+        write(*, '(A)') "Size range START STOP STRIDE is inclusive, like the slice START:STOP:STRIDE."
+        write(*, '(A)') "With no range given, a built-in default size list is used."
+    end subroutine
+
+    subroutine fail(message)
+        character(len=*), intent(in) :: message
+        write(*, '(A,1X,A)') "ERROR:", trim(message)
+        call print_usage()
+        error stop 1
+    end subroutine
+
+end module reclu_benchmark_utils

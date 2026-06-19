@@ -25,6 +25,7 @@ program crossover_bench
     use reclu, only: reclu_lu_flops
     use reclu_recursive, only: reclu_rlu
     use reclu_relapack, only: reclu_relapack_dgetrf
+    use reclu_benchmark_utils, only: inclusive_range
     implicit none
 
     ! Kernel identifiers.
@@ -301,9 +302,9 @@ contains
 
         ! Default size range: blocked LU only pulls ahead at moderate sizes.
         if (npos == 0) then
-            call build_sizes(64, 1025, 64, sizes)
+            sizes = inclusive_range(64, 1024, 64)
         else if (npos == 3) then
-            call build_sizes(positional(1), positional(2), positional(3), sizes)
+            sizes = inclusive_range(positional(1), positional(2), positional(3))
         else
             call fail("expected size range as START STOP STEP")
         end if
@@ -366,31 +367,6 @@ contains
         end do
     end subroutine parse_int_list
 
-    subroutine build_sizes(first, last, step, sizes)
-        integer,              intent(in)  :: first, last, step
-        integer, allocatable, intent(out) :: sizes(:)
-        integer :: count, i, n
-
-        if (step == 0) call fail("size step must be nonzero")
-
-        count = 0
-        n = first
-        do while ((step > 0 .and. n < last) .or. (step < 0 .and. n > last))
-            if (n <= 0) call fail("benchmark sizes must be positive integers")
-            count = count + 1
-            n = n + step
-        end do
-
-        if (count == 0) call fail("size range is empty")
-
-        allocate(sizes(count))
-        n = first
-        do i = 1, count
-            sizes(i) = n
-            n = n + step
-        end do
-    end subroutine build_sizes
-
     subroutine parse_min_time(text, min_time)
         character(len=*), intent(in)  :: text
         real(dp),         intent(out) :: min_time
@@ -424,8 +400,8 @@ contains
         write(*, '(A)') "  --min-time SECONDS minimum wall time per point  (default: 0.5)"
         write(*, '(A)') "  -h, --help         show this message"
         write(*, '(A)') ""
-        write(*, '(A)') "Size range uses Python range semantics (STOP excluded);"
-        write(*, '(A)') "default is 64 1025 64 (i.e. 64, 128, ..., 1024)."
+        write(*, '(A)') "Size range is INCLUSIVE (standard Fortran do n = START, STOP, STEP);"
+        write(*, '(A)') "default is 64 1024 64 (i.e. 64, 128, ..., 1024)."
     end subroutine print_usage
 
     subroutine fail(message)

@@ -5,10 +5,10 @@ program lu_bench
     use iso_fortran_env, only: dp => real64, int64
     use reclu, only: reclu_lu, reclu_lu_cxx, reclu_lu_flops
     use reclu_recursive, only: reclu_rlu
+    use reclu_benchmark_utils, only: parse_args, inclusive_range
     implicit none
 
-    real(dp), parameter :: default_min_time = 0.5_dp
-    integer, allocatable :: sizes(:)
+    integer, allocatable :: sizes(:), default_sizes(:)
     real(dp) :: min_time
 
     integer :: n, lda, k
@@ -37,7 +37,10 @@ program lu_bench
         end subroutine
     end interface
 
-    call parse_command_line(sizes, min_time)
+    ! Default sweep when no size range is given: do n = 8, 500, 16, i.e.
+    ! 8, 24, 40, ..., 488 (standard Fortran do-loop semantics, inclusive STOP).
+    default_sizes = inclusive_range(8, 500, 16)
+    call parse_args(default_sizes, sizes, min_time)
 
     write(*, '(A6, 2X, A6, 2X, A, T34, A9, 2X, A12, 2X, A12)') &
         "n", "lda", "kernel", "GFLOP/s", "iters", "time(s)"
@@ -123,111 +126,5 @@ contains
         last_time = elapsed
         bench = flops * real(reps, dp) / (elapsed * 1.0e9_dp)
     end function
-
-    subroutine parse_command_line(sizes, min_time)
-        integer, allocatable, intent(out) :: sizes(:)
-        real(dp),            intent(out) :: min_time
-        integer :: argc, i, npos, positional(3)
-        character(len=128) :: arg
-
-        min_time = default_min_time
-        argc = command_argument_count()
-        npos = 0
-
-        i = 1
-        do while (i <= argc)
-            call get_command_argument(i, arg)
-            select case (trim(arg))
-            case ('-h', '--help')
-                call print_usage()
-                stop
-            case ('--min-time')
-                i = i + 1
-                if (i > argc) call fail("missing value after --min-time")
-                call get_command_argument(i, arg)
-                call parse_min_time(arg, min_time)
-            case default
-                if (index(arg, '--min-time=') == 1) then
-                    call parse_min_time(arg(len('--min-time=') + 1:), min_time)
-                else
-                    npos = npos + 1
-                    if (npos > size(positional)) then
-                        call fail("expected size range as START STOP STEP")
-                    end if
-                    call parse_integer(arg, positional(npos))
-                end if
-            end select
-            i = i + 1
-        end do
-
-        if (npos == 0) then
-            call build_sizes(8, 500, 16, sizes)
-        else if (npos == 3) then
-            call build_sizes(positional(1), positional(2), positional(3), sizes)
-        else
-            call fail("expected size range as START STOP STEP")
-        end if
-    end subroutine
-
-    subroutine build_sizes(first, last, step, sizes)
-        integer,              intent(in)  :: first, last, step
-        integer, allocatable, intent(out) :: sizes(:)
-        integer :: count, i, n
-
-        if (step == 0) call fail("size step must be nonzero")
-
-        count = 0
-        n = first
-        do while ((step > 0 .and. n < last) .or. (step < 0 .and. n > last))
-            if (n <= 0) call fail("benchmark sizes must be positive integers")
-            count = count + 1
-            n = n + step
-        end do
-
-        if (count == 0) call fail("size range is empty")
-
-        allocate(sizes(count))
-        n = first
-        do i = 1, count
-            sizes(i) = n
-            n = n + step
-        end do
-    end subroutine
-
-    subroutine parse_min_time(text, min_time)
-        character(len=*), intent(in)  :: text
-        real(dp),         intent(out) :: min_time
-        integer :: ios
-
-        read(text, *, iostat=ios) min_time
-        if (ios /= 0 .or. min_time <= 0.0_dp) then
-            call fail("expected a positive real value for --min-time")
-        end if
-    end subroutine
-
-    subroutine parse_integer(text, n)
-        character(len=*), intent(in)  :: text
-        integer,          intent(out) :: n
-        integer :: ios
-
-        read(text, *, iostat=ios) n
-        if (ios /= 0) then
-            call fail("expected integer size-range values")
-        end if
-    end subroutine
-
-    subroutine print_usage()
-        write(*, '(A)') "Usage: bench_lu [--min-time SECONDS] [START STOP STEP]"
-        write(*, '(A)') "Sizes use Python range semantics: START, START+STEP, ..., STOP excluded."
-        write(*, '(A)') "Defaults: sizes = 8 500 16 (i.e. 8, 24, 40, ..., 496), min-time = 0.5 s"
-    end subroutine
-
-    subroutine fail(message)
-        character(len=*), intent(in) :: message
-
-        write(*, '(A,1X,A)') "ERROR:", trim(message)
-        call print_usage()
-        error stop 1
-    end subroutine
 
 end program

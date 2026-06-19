@@ -14,14 +14,19 @@ program bench_idamax
         find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
     use reclu_pivot_kernels, only: find_pivot_idamax
     use reclu_pivot_kernels, only: find_pivot_c
+    use reclu_benchmark_utils, only: parse_args
     implicit none
 
     ! The pivot search is dominated by the small sizes: an LU factorization
     ! recurses by splitting into blocks, so the panel handed to the search stays
-    ! small (roughly 1..1000) and large N never reach this kernel. The large-N,
-    ! memory-bound regime is interesting in its own right but belongs in a
-    ! separate benchmark.
-    integer, parameter :: sizes(*) = [5, 10, 20, 50, 100, 200, 500, 1000]
+    ! small (roughly 1..1000) and large N never reach this kernel. The unblocked
+    ! path is triggered most for N < 100, so the default list concentrates there
+    ! with one larger point for reference. (Used when no size range is given on
+    ! the command line; see reclu_benchmark_utils for the START STOP STRIDE
+    ! option.)
+    integer, parameter :: default_sizes(*) = [10, 20, 40, 60, 80, 100, 200]
+    integer, allocatable :: sizes(:)
+    real(dp) :: min_time
 
     real(dp), allocatable :: a(:)
     integer  :: n, k
@@ -33,6 +38,8 @@ program bench_idamax
     real(dp) :: last_time
 
     sink = 0_int64
+
+    call parse_args(default_sizes, sizes, min_time)
 
     ! --- Benchmark sweep ---
     ! One result per line: n, kernel name, Gelem/s (billion elements scanned per
@@ -106,7 +113,7 @@ contains
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= 0.5_dp .or. reps > huge(reps)/2) exit
+            if (elapsed >= min_time .or. reps > huge(reps)/2) exit
             reps = reps * 2
         end do
         last_reps = reps
