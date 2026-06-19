@@ -122,7 +122,7 @@ inline void rank1_update_block(
 // column for the tail (which completes the original kernel's FIXME, making the
 // result correct for any column count rather than only multiples of JBS).
 template<typename Vector, int JBS, bool vec_rem = true>
-inline void dymax_vc(
+inline void rank1_update(
         int k,
         int nn,
         const double *__restrict x,
@@ -167,5 +167,5 @@ void update_vc(int m, int n, double *A, int lda, int k) {
 
     const std::size_t len = static_cast<std::size_t>(m - k - 1);
 
-    dymax_vc<Vector, JBS>(k, n, x, y, lda, A22, lda, len);
+    rank1_update<Vector, JBS>(k, n, x, y, lda, A22, lda, len);
 }

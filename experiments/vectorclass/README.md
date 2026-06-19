@@ -27,7 +27,7 @@ differs.
 ### Column blocking (JBS)
 
 The update is still a sequence of rank-1 (BLAS-2) updates, but rather than
-sweeping one trailing column at a time, `dymax_vc` processes `JBS` columns per
+sweeping one trailing column at a time, `rank1_update` processes `JBS` columns per
 pass. Within the row loop it loads the pivot-column vector `xv` once and reuses
 it across the `JBS` columns, issuing `JBS` independent `fnmadd` chains. That
 keeps more work in flight (latency hiding) and amortizes the `xv` load and loop
