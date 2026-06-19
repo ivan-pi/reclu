@@ -1,5 +1,43 @@
 # Benchmarks
 
+## Collecting results across machines
+
+`collect.sh` is a one-shot data-collection harness meant to be handed to anyone
+willing to test the library: it builds reclu, runs every `bench_*` benchmark,
+records machine and toolchain metadata, and bundles the numeric tables into a
+single `tar.gz` to send back. It needs only the build prerequisites (a Fortran
+compiler, a C++ compiler, CMake, and BLAS) — **gnuplot is not required**, since
+the plots are produced later from the collected `.dat` tables.
+
+```sh
+# full sweep (a few minutes)
+./benchmarks/collect.sh
+
+# quick smoke test first
+./benchmarks/collect.sh --quick
+```
+
+It prints the path of an archive named after the architecture and date, e.g.
+`reclu-results-x86_64-linux-20260619.tar.gz`. Inside:
+
+| Entry                  | Contents                                             |
+| ---------------------- | ---------------------------------------------------- |
+| `metadata.txt`         | CPU, OS, compiler/BLAS versions, native flags, git commit |
+| `data/bench_*.dat`     | The gnuplot-friendly tables from each benchmark      |
+| `data/lscpu.txt`       | Full CPU description (Linux)                          |
+| `cmake-configure.log`  | Configure log (records which BLAS/LAPACK was found)  |
+
+The script auto-detects the compilers (override with `FC`/`CXX`) and adds
+`-march=native` (x86-64) or `-mcpu=native` (arm64) so the SIMD paths activate.
+Useful flags: `--bla-vendor OpenBLAS` to pin a BLAS backend (or
+`--blas-libraries /path/to/libblas.so` to point CMake straight at a specific
+library), `--anon` to omit host/user from the metadata, `--no-native` to
+disable the native flags, and `--min-time SEC` to adjust the per-point timing
+budget. See `./benchmarks/collect.sh --help` for the full list.
+
+Once results come back, the collected `.dat` files feed straight into the
+gnuplot scripts described below.
+
 The Fortran/C++ benchmarks (`bench_*`) are built by CMake along with the rest
 of the project. The Julia scripts (`perf_*.jl`) are standalone and drive
 reclu's compiled kernels through `ccall`, so they need reclu built as a
