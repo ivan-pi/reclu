@@ -6,9 +6,12 @@ program bench_dger
     use reclu_benchmark_utils, only: parse_size_args
     implicit none
 
-    ! Default size sweep, used when no size range is given on the command line
-    ! (see reclu_benchmark_utils for the START STOP STRIDE option).
-    integer, parameter :: default_sizes(*) = [5, 10, 20, 30, 40, 50, 100, 200, 500]
+    ! Default size sweep: the rank-1 update is on the unblocked path most for
+    ! N < 100, so sample that range densely and keep a few larger points for
+    ! reference. (Used when no size range is given on the command line; see
+    ! reclu_benchmark_utils for the START STOP STRIDE option.)
+    integer, parameter :: default_sizes(*) = &
+        [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 500]
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
     real(dp), parameter :: check_tol = 1.0e-12_dp

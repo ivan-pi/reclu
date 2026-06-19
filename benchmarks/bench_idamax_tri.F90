@@ -26,9 +26,12 @@ program bench_idamax_tri
 
     ! Matrix order N. The pass touches N(N+1)/2 elements, so the largest sizes
     ! here already scan as many elements as the largest panel in bench_idamax.
-    ! This default list is used when no size range is given on the command line
-    ! (see reclu_benchmark_utils for the START STOP STRIDE option).
-    integer, parameter :: default_sizes(*) = [5, 10, 20, 30, 40, 50, 100, 200]
+    ! The unblocked path matters most for N < 100, so the default list samples
+    ! that range densely and keeps a couple of larger points for reference.
+    ! (Used when no size range is given on the command line; see
+    ! reclu_benchmark_utils for the START STOP STRIDE option.)
+    integer, parameter :: default_sizes(*) = &
+        [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200]
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
 

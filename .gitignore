@@ -71,3 +71,6 @@ Testing/
 # benchmark collection output (benchmarks/collect.sh)
 reclu-results/
 reclu-results-*.tar.gz
+
+# generated plots
+*.png

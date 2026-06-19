@@ -19,12 +19,13 @@ program bench_idamax
 
     ! The pivot search is dominated by the small sizes: an LU factorization
     ! recurses by splitting into blocks, so the panel handed to the search stays
-    ! small (roughly 1..1000) and large N never reach this kernel. The large-N,
-    ! memory-bound regime is interesting in its own right but belongs in a
-    ! separate benchmark. This default list is used when no size range is given
-    ! on the command line (see reclu_benchmark_utils for the START STOP STRIDE
-    ! option).
-    integer, parameter :: default_sizes(*) = [5, 10, 20, 50, 100, 200, 500, 1000]
+    ! small (roughly 1..1000) and large N never reach this kernel. The unblocked
+    ! path is triggered most for N < 100, so the default list samples that range
+    ! densely and keeps only a few larger points for reference. (Used when no
+    ! size range is given on the command line; see reclu_benchmark_utils for the
+    ! START STOP STRIDE option.)
+    integer, parameter :: default_sizes(*) = &
+        [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 500, 1000]
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
 
