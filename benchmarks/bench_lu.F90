@@ -5,7 +5,7 @@ program lu_bench
     use iso_fortran_env, only: dp => real64, int64
     use reclu, only: reclu_lu, reclu_lu_cxx, reclu_lu_flops
     use reclu_recursive, only: reclu_rlu
-    use reclu_benchmark_utils, only: parse_size_args, build_sizes_inclusive
+    use reclu_benchmark_utils, only: parse_args, inclusive_range
     implicit none
 
     integer, allocatable :: sizes(:), default_sizes(:)
@@ -39,8 +39,8 @@ program lu_bench
 
     ! Default sweep when no size range is given: do n = 8, 500, 16, i.e.
     ! 8, 24, 40, ..., 488 (standard Fortran do-loop semantics, inclusive STOP).
-    call build_sizes_inclusive(8, 500, 16, default_sizes)
-    call parse_size_args(default_sizes, sizes, min_time)
+    default_sizes = inclusive_range(8, 500, 16)
+    call parse_args(default_sizes, sizes, min_time)
 
     write(*, '(A6, 2X, A6, 2X, A, T34, A9, 2X, A12, 2X, A12)') &
         "n", "lda", "kernel", "GFLOP/s", "iters", "time(s)"

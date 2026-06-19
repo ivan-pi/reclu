@@ -3,7 +3,7 @@ program bench_dger
     use reclu_rank1_update_kernels, only: rank1_update_kernel, dger_nested, dger_col, &
         dger_dc, dger_forall, dger_arr, dger_elem, dger_pack, dger_ptr_matmul, &
         dger_reshape, dger_c
-    use reclu_benchmark_utils, only: parse_size_args
+    use reclu_benchmark_utils, only: parse_args
     implicit none
 
     ! Default size sweep: the rank-1 update is on the unblocked path most for
@@ -33,7 +33,7 @@ program bench_dger
         end subroutine
     end interface
 
-    call parse_size_args(default_sizes, sizes, min_time)
+    call parse_args(default_sizes, sizes, min_time)
 
     ! dger_c is now subtract-only (A -= x*y^T, the DGETF2 update); driving every
     ! variant -- and the reference BLAS DGER -- with alpha = -1 keeps the

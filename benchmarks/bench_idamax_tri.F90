@@ -21,7 +21,7 @@ program bench_idamax_tri
         find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
     use reclu_pivot_kernels, only: find_pivot_idamax
     use reclu_pivot_kernels, only: find_pivot_c
-    use reclu_benchmark_utils, only: parse_size_args
+    use reclu_benchmark_utils, only: parse_args
     implicit none
 
     ! Matrix order N. The pass touches N(N+1)/2 elements, so the largest sizes
@@ -45,7 +45,7 @@ program bench_idamax_tri
 
     sink = 0_int64
 
-    call parse_size_args(default_sizes, sizes, min_time)
+    call parse_args(default_sizes, sizes, min_time)
 
     ! --- Benchmark sweep ---
     ! One result per line: N, kernel name, Gelem/s (billion elements scanned per

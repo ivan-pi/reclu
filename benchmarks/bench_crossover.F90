@@ -25,7 +25,7 @@ program crossover_bench
     use reclu, only: reclu_lu_flops
     use reclu_recursive, only: reclu_rlu
     use reclu_relapack, only: reclu_relapack_dgetrf
-    use reclu_benchmark_utils, only: build_sizes_inclusive
+    use reclu_benchmark_utils, only: inclusive_range
     implicit none
 
     ! Kernel identifiers.
@@ -302,9 +302,9 @@ contains
 
         ! Default size range: blocked LU only pulls ahead at moderate sizes.
         if (npos == 0) then
-            call build_sizes_inclusive(64, 1024, 64, sizes)
+            sizes = inclusive_range(64, 1024, 64)
         else if (npos == 3) then
-            call build_sizes_inclusive(positional(1), positional(2), positional(3), sizes)
+            sizes = inclusive_range(positional(1), positional(2), positional(3))
         else
             call fail("expected size range as START STOP STEP")
         end if

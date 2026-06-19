@@ -14,7 +14,7 @@ program bench_idamax
         find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
     use reclu_pivot_kernels, only: find_pivot_idamax
     use reclu_pivot_kernels, only: find_pivot_c
-    use reclu_benchmark_utils, only: parse_size_args
+    use reclu_benchmark_utils, only: parse_args
     implicit none
 
     ! The pivot search is dominated by the small sizes: an LU factorization
@@ -39,7 +39,7 @@ program bench_idamax
 
     sink = 0_int64
 
-    call parse_size_args(default_sizes, sizes, min_time)
+    call parse_args(default_sizes, sizes, min_time)
 
     ! --- Benchmark sweep ---
     ! One result per line: n, kernel name, Gelem/s (billion elements scanned per
