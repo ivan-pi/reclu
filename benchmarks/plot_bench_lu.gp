@@ -33,8 +33,9 @@ if (!exists("outfile")) {
 
 # Kernels in plotting order. Override on the command line to match your data,
 # e.g. gnuplot -e "strategies='reclu dgetrf'" -c plot_bench_lu.gp lu.dat
+# dgemm/dtrsm are the level-3 BLAS upper bounds (cf. plot them as ceilings).
 if (!exists("strategies")) {
-    strategies = "reclu reclu_cxx reclu_rlu dgetrf LinearAlgebra RF_generic_lufact RecursiveFactorization"
+    strategies = "reclu reclu_cxx reclu_rlu dgetrf dgemm dtrsm LinearAlgebra RF_generic_lufact RecursiveFactorization"
 }
 ycol   = 4
 ylabel = "throughput (GFLOP/s)"
