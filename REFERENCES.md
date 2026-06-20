@@ -22,36 +22,14 @@ A recursive factorization in Julia was also published earlier by Jason Riedy,
 based on Toledo's work:
 <https://groups.google.com/g/julia-users/c/DJRxApmpJmU/m/NqepNaX5ARIJ>
 
-### Relation to Dongarra & Luszczek's globally recursive LU
+Another recursive LU formulation, made recursive and parallel at the global
+scope:
 
 > Dongarra, J., & Luszczek, P. (2012). *Anatomy of a Globally Recursive
 > Embedded LINPACK Benchmark.* In 2012 IEEE Conference on High Performance
 > Extreme Computing (HPEC), 1–6.
 > https://doi.org/10.1109/HPEC.2012.6408679
-
-- Slides: [Anatomy of a Globally Recursive Embedded LINPACK Benchmark (Luszczek, 2012-10-05)](https://icl.utk.edu/newsletter/presentations/2012/Luszczek-Anatomy-of-a-Globally-Recursive-Embedded-LINPACK-benchmark-2012-10-05.pdf)
-
-The **sequential skeleton** of our `reclu_rlu`/`reckernel`
-(`src/reclu_recursive.F90`) matches the recursive `DGETRFR` of this paper
-(their Fig. 5) step for step: recurse on the left half, apply the pivots
-forward to the right panel (DLASWP), triangular solve (DTRSM), Schur-complement
-update (DGEMM), recurse on the right half, then apply the pivots backward to the
-already-factored left panel (DLASWP). Both are the same Toledo (1997) /
-Gustavson (1997) right-looking recursion cited above.
-
-We deliberately **do not** adopt the paper's actual contribution. Its novelty is
-a formulation that is recursive *and parallel in the global scope*, using
-lock-free synchronization (`WaitForFlag`/`SignalFlag` over cache-coherency
-guarantees) and cyclic assignment of data to threads to remove the
-blocking-factor load imbalance. Our `reclu_recursive` is single-threaded;
-global-scope parallelism over the recursion is left as future work. Two further
-differences from `DGETRFR`: it recurses down to a single column (`N == 1`, then
-IDAMAX/DSCAL), whereas we cross over to the unblocked `reclu_lu` kernel at a
-`blocksize`/`threshold`; and it splits exactly in half (`N/2`), whereas our
-`nsplit` rounds to a SIMD-friendly multiple (matching
-RecursiveFactorization.jl). The paper's measured performance also leans on a
-hand-written ARM assembly DGEMM, while we delegate DTRSM/DGEMM to an external
-BLAS.
+> ([slides](https://icl.utk.edu/newsletter/presentations/2012/Luszczek-Anatomy-of-a-Globally-Recursive-Embedded-LINPACK-benchmark-2012-10-05.pdf))
 
 ## Related recursive LU implementations
 
