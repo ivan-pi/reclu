@@ -35,7 +35,7 @@ if (!exists("outfile")) {
 # override it on the command line with
 #   gnuplot -e 'strategies="findmax blas turbo neon"' -c plot_bench_idamax.gp ...
 if (!exists("strategies")) {
-    strategies = "idamax maxloc loop_runmax reclu loop_cmp chunk8 chunk16 chunk32"
+    strategies = "idamax maxloc loop_runmax reclu loop_cmp chunk8 chunk16 chunk32 find_pivot_c"
 }
 ycol   = 3
 ylabel = "throughput (Gelem/s)"

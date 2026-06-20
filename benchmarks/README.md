@@ -192,7 +192,7 @@ table instead, pass the strategy list on the command line with gnuplot's `-e`
 flag (which runs before `-c` and takes precedence over the script's default):
 
 ```sh
-gnuplot -e 'strategies="findmax blas turbo neon"' \
+gnuplot -e 'strategies="findmax blas turbo find_pivot_c"' \
         -c benchmarks/plot_bench_idamax.gp idamax.dat
 ```
 

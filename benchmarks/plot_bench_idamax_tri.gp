@@ -31,7 +31,7 @@ if (!exists("outfile")) {
 }
 
 # Strategies in plotting order. Edit this list to add/remove strategies.
-strategies = "idamax maxloc loop_runmax reclu loop_cmp chunk8 chunk16 chunk32"
+strategies = "idamax maxloc loop_runmax reclu loop_cmp chunk8 chunk16 chunk32 find_pivot_c"
 ycol   = 3
 ylabel = "throughput (Gelem/s)"
 
