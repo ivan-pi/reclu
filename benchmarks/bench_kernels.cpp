@@ -7,7 +7,9 @@
 // inside DGETF2 -- the regime worth tuning the MR x JBS register tile for.
 //
 // Each (MR, JBS) tile is injected as a template argument, so adding a variant is
-// a single RECLU_BENCH_DGER(...) line.
+// a single RECLU_BENCH_DGER(...) line. Two references run the same LU walk to
+// bracket the kernels: a naive doubly-nested loop (DgerNaive, lower bound) and
+// reference BLAS DGER (DgerBlas, upper bound).
 //
 // Build with the C++ benchmarks enabled (fetches Google Benchmark):
 //
@@ -35,6 +37,47 @@ struct Dger {
         dger_kernel<MR, JBS>(m, n, x, y, incy, A, lda);
     }
 };
+
+// Canonical rank-1 update: the textbook doubly-nested loop, A -= x * y^T over
+// the column-major panel. No tiling, no intrinsics -- just the column-major
+// traversal order. Serves as the naive lower bound the tuned kernels must beat
+// (with BLAS as the upper-bound baseline below).
+struct DgerNaive {
+    void operator()(int m, int n,
+                    const double* __restrict__ x, const double* __restrict__ y,
+                    int incy, double* __restrict__ A, int lda) const {
+        for (int j = 0; j < n; ++j) {
+            double* __restrict__ col = &A[j * lda];
+            for (int i = 0; i < m; ++i) {
+                col[i] -= x[i] * y[j * incy];
+            }
+        }
+    }
+};
+
+#ifdef RECLU_BENCH_HAS_BLAS
+// Reference BLAS DGER, called through its raw Fortran interface (gfortran name
+// mangling: lowercase + trailing underscore, all arguments by reference). No
+// cblas dependency. Reference BLAS uses 32-bit INTEGER for the dimension/stride
+// arguments, matching the kernel's int signature.
+extern "C" void dger_(const int* m, const int* n, const double* alpha,
+                      const double* x, const int* incx,
+                      const double* y, const int* incy,
+                      double* a, const int* lda);
+
+// Same callable shape as Dger<MR, JBS> so it slots into the LU walk unchanged.
+// The kernel computes A -= x * y^T, so DGER is invoked with alpha = -1 and the
+// pivot column's unit stride (incx = 1).
+struct DgerBlas {
+    void operator()(int m, int n,
+                    const double* x, const double* y, int incy,
+                    double* A, int lda) const {
+        const int incx = 1;
+        const double alpha = -1.0;
+        dger_(&m, &n, &alpha, x, &incx, y, &incy, A, &lda);
+    }
+};
+#endif // RECLU_BENCH_HAS_BLAS
 
 // Replay the LU trailing-update walk over an N x N panel held in A (column-major,
 // leading dimension lda). At step k: x = pivot column A(k+1:N, k) (contiguous),
@@ -103,5 +146,15 @@ RECLU_BENCH_DGER(2, 6);
 RECLU_BENCH_DGER(2, 8);
 RECLU_BENCH_DGER(3, 4);
 RECLU_BENCH_DGER(4, 4);
+
+// Naive doubly-nested loop over the same LU walk: the lower-bound reference the
+// tuned kernels are expected to beat.
+BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, DgerNaive)->RECLU_DGER_SIZES;
+
+#ifdef RECLU_BENCH_HAS_BLAS
+// Reference BLAS DGER over the same LU walk, as an external baseline for the
+// register-tiled kernels above.
+BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, DgerBlas)->RECLU_DGER_SIZES;
+#endif
 
 BENCHMARK_MAIN();
