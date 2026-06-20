@@ -8,12 +8,13 @@
 !! from whichever BLAS was linked, they make that library's ceiling visible on
 !! the same plot.
 !!
-!! Leading-dimension padding can be requested through the BENCH_LU_PAD
-!! environment variable: undefined (or empty) means no padding (lda = n), a
-!! positive integer p sets lda = n + p for every size. Alignment of the columns
-!! is a known source of measurement bias for SIMD kernels, so exposing it as a
-!! deliberate, documented factor (rather than always lda = n) lets it be varied
-!! and reported instead of hiding in the result.
+!! Leading-dimension alignment can be requested through the BENCH_LU_PAD
+!! environment variable: undefined (or empty) means no rounding (lda = n), a
+!! positive integer p rounds lda up to the next multiple of p (so that
+!! mod(lda, p) == 0) for every size. Alignment of the columns is a known source
+!! of measurement bias for SIMD kernels, so exposing it as a deliberate,
+!! documented factor (rather than always lda = n) lets it be varied and
+!! reported instead of hiding in the result.
 program lu_bench
     use iso_fortran_env, only: dp => real64, int64
     use reclu, only: reclu_lu, reclu_lu_cxx, reclu_lu_flops
@@ -64,14 +65,20 @@ program lu_bench
     pad = read_pad()
 
     if (pad > 0) write(*, '(A,I0,A)') &
-        "# BENCH_LU_PAD = ", pad, "  (lda = n + pad)"
+        "# BENCH_LU_PAD = ", pad, "  (lda rounded up to a multiple of pad)"
     write(*, '(A6, 2X, A6, 2X, A, T34, A9, 2X, A12, 2X, A12)') &
         "n", "lda", "kernel", "GFLOP/s", "iters", "time(s)"
     write(*, '(A)') repeat('-', 70)
 
     do k = 1, size(sizes)
         n = sizes(k)
-        lda = n + pad
+        ! Round lda up to a multiple of pad (column alignment); pad == 0 (unset)
+        ! leaves lda = n.
+        if (pad > 0) then
+            lda = ((n + pad - 1) / pad) * pad
+        else
+            lda = n
+        end if
 
         ! Flop counts shared by the run: the LU count is the same for every LU
         ! factorization of this n-by-n matrix, so compute it once. The GEMM and
@@ -159,8 +166,9 @@ contains
         trsm_a = 2.0_dp * trsm_a - 1.0_dp
     end subroutine
 
-    ! Leading-dimension padding from BENCH_LU_PAD: unset/empty -> 0 (lda = n);
-    ! otherwise a positive integer. Any other value is a hard error.
+    ! Leading-dimension alignment from BENCH_LU_PAD: unset/empty -> 0 (lda = n);
+    ! otherwise a positive integer that lda is rounded up to a multiple of. Any
+    ! other value is a hard error.
     integer function read_pad() result(pad)
         character(len=64) :: val
         integer :: length, status, ios

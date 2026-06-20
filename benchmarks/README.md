@@ -144,17 +144,17 @@ time, swapping the BLAS backend (`--bla-vendor`, `--blas-libraries`) shifts the
 ceiling visibly on the same plot. `plot_bench_lu.gp` plots them alongside the LU
 curves by default.
 
-## Leading-dimension padding (`BENCH_LU_PAD`)
+## Leading-dimension alignment (`BENCH_LU_PAD`)
 
 Column alignment is a known source of measurement bias for the SIMD kernels, so
-`bench_lu` can pad the leading dimension. Set the `BENCH_LU_PAD` environment
-variable to a positive integer `p` to use `lda = n + p` for every size; leaving
-it unset (or empty) keeps `lda = n`. The chosen padding is echoed as a `#`
-comment line at the top of the table, and the `lda` column always records the
-value actually used.
+`bench_lu` can align the leading dimension. Set the `BENCH_LU_PAD` environment
+variable to a positive integer `p` to round `lda` **up to the next multiple of
+`p`** (so `mod(lda, p) == 0`) for every size; leaving it unset (or empty) keeps
+`lda = n`. The chosen alignment is echoed as a `#` comment line at the top of
+the table, and the `lda` column always records the value actually used.
 
 ```sh
-# pad the leading dimension by 8 elements (lda = n + 8)
+# align the leading dimension to a multiple of 8 elements (64-byte rows)
 BENCH_LU_PAD=8 ./build/benchmarks/bench_lu --min-time 0.2 128 1024 128 > lu.dat
 ```
 
