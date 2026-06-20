@@ -14,16 +14,27 @@ contains
     !! Extrapolate the repetition count for the next timing pass from a single
     !! (reps, elapsed) measurement, replacing the plain reps*2 doubling the
     !! drivers used to ramp up with. If `reps` repetitions took `elapsed`
-    !! seconds, a linear cost model predicts that reps * min_time / elapsed
+    !! seconds, a proportional cost model (time grows linearly with reps, with
+    !! negligible fixed overhead) predicts that reps * min_time / elapsed
     !! repetitions clear the `min_time` bar; we scale that by a small safety
     !! margin so a single extra pass usually lands just past the target instead
-    !! of creeping up to it. The per-step factor is clamped to [2, max_growth]:
-    !! the lower bound keeps things moving when `elapsed` is so small it is
-    !! dominated by system_clock granularity (or exactly zero, where the linear
-    !! model is useless), and the upper bound keeps one noisy sub-tick sample
-    !! from launching an absurd number of reps. The result is capped at
-    !! huge(reps); the caller still checks `elapsed >= min_time` to decide when
-    !! to stop, so overshooting min_time on the final pass is harmless.
+    !! of creeping up to it.
+    !!
+    !! The callers only invoke this while `elapsed < min_time`, so the predicted
+    !! factor is always > margin (> 1) and forward progress is guaranteed without
+    !! a lower clamp -- importantly, when a sample already spans most of min_time
+    !! the factor stays near 1.2 instead of being forced up to a full doubling,
+    !! which would overshoot. The factor is only capped from *above* by
+    !! max_growth, which bounds the jump when `elapsed` is so small it is
+    !! dominated by system_clock granularity (or exactly zero, where the model is
+    !! useless): there the next pass still spans at most ~max_growth * elapsed,
+    !! well under min_time, so a large cap never makes a pass run long -- it just
+    !! means the loop takes another (cheap) sample and re-extrapolates from it.
+    !! Each pass thus refines the estimate from a progressively more reliable
+    !! sample rather than betting everything on the first tiny one. The result is
+    !! capped at huge(reps); the caller still checks `elapsed >= min_time` to
+    !! decide when to stop, so overshooting min_time on the final pass is
+    !! harmless.
     pure function next_reps(reps, elapsed, min_time) result(nreps)
         integer,  intent(in) :: reps
         real(dp), intent(in) :: elapsed, min_time
@@ -33,17 +44,18 @@ contains
         real(dp) :: factor, predicted
 
         if (elapsed > 0.0_dp) then
-            factor = margin * min_time / elapsed
+            factor = min(margin * min_time / elapsed, max_growth)
         else
             factor = max_growth
         end if
-        factor = min(max(factor, 2.0_dp), max_growth)
 
         predicted = real(reps, dp) * factor
         if (predicted >= real(huge(reps), dp)) then
             nreps = huge(reps)
         else
-            nreps = ceiling(predicted)
+            ! max(.., reps+1) guarantees progress even for a degenerate call
+            ! with factor <= 1; in normal use factor > margin makes it a no-op.
+            nreps = max(ceiling(predicted), reps + 1)
         end if
     end function
 
