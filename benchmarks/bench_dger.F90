@@ -71,12 +71,12 @@ program bench_dger
             A(1, i+1) = real(i, dp)   ! pivot row    (strided y, stride lda)
         end do
 
-        call report(n, "dger_blas",   bench(dger_blas,   n+1, A))
-        call report(n, "dger_c",      bench(dger_c,      n+1, A))
-        call report(n, "dger_nested", bench(dger_nested, n+1, A))
-        call report(n, "dger_col",    bench(dger_col,    n+1, A))
-        call report(n, "dger_dc",     bench(dger_dc,     n+1, A))
-        call report(n, "dger_forall", bench(dger_forall, n+1, A))
+        call report(n, "dger_blas",   bench(dger_blas,   A))
+        call report(n, "dger_c",      bench(dger_c,      A))
+        call report(n, "dger_nested", bench(dger_nested, A))
+        call report(n, "dger_col",    bench(dger_col,    A))
+        call report(n, "dger_dc",     bench(dger_dc,     A))
+        call report(n, "dger_forall", bench(dger_forall, A))
         print '()'
 
         deallocate(A)
@@ -92,18 +92,30 @@ contains
             n, name, gflops, last_reps, last_time
     end subroutine
 
-    ! Times `routine` on the nb x nb trailing block A(2:lda,2:lda), with the
-    ! pivot column A(2,1) (contiguous) and pivot row A(1,2) (stride lda) -- the
-    ! in-place, aliased layout reclu_lu uses. amat is taken assumed-size with an
-    ! explicit leading dimension so passing the element addresses needs no copy.
-    real(dp) function bench(routine, lda, amat)
+    ! Times `routine` on the nb x nb trailing block of the padded (square) matrix
+    ! amat, with nb = lda - 1 and lda = size(amat,1). The block A(2:,2:), the
+    ! pivot column A(2:,1) and the pivot row A(1,2:) are all slices of amat -- the
+    ! in-place, aliased layout reclu_lu uses (pivot row read with stride lda).
+    real(dp) function bench(routine, amat)
+        procedure(rank1_update_kernel)      :: routine
+        real(dp), intent(inout), contiguous :: amat(:,:)
+        integer :: lda, nb
+        lda = size(amat,1)
+        nb  = lda - 1
+        ! An *element* of an assumed-shape array may not be sequence-associated to
+        ! the kernel's assumed-size dummies (F2018 15.5.2.4), and the pivot row
+        ! must be passed in place (stride lda), not copied -- so hand the
+        ! contiguous matrix to an explicit-shape view that can address its slices.
+        bench = bench_block(routine, nb, lda, amat)
+    end function
+
+    real(dp) function bench_block(routine, nb, lda, amat)
         procedure(rank1_update_kernel) :: routine
-        integer, intent(in)     :: lda
+        integer, intent(in)     :: nb, lda
         real(dp), intent(inout) :: amat(lda,*)
         integer(int64) :: t0, t1, rate
-        integer        :: reps, i, nb
+        integer        :: reps, i
         real(dp)       :: elapsed
-        nb = lda - 1
         reps = 1
         do
             amat(2:lda, 2:lda) = 0.0_dp   ! reset the block; pivot row/col persist
@@ -118,7 +130,7 @@ contains
         end do
         last_reps = reps
         last_time = elapsed
-        bench = 2.0_dp * nb * nb * reps / (elapsed * 1.0e9_dp)
+        bench_block = 2.0_dp * nb * nb * reps / (elapsed * 1.0e9_dp)
     end function
 
     subroutine check(name, kernel, a, expected, x, y)
