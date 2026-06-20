@@ -1,8 +1,8 @@
 #include "dger.hpp"
 
-// Rank-1 update  A -= x * y^T  (the LU trailing-submatrix update, with the
-// DGETF2 -one scale baked in). x is the (contiguous) pivot column; y is the
-// pivot row, passed with incy = lda so it is read in place. The architecture is
+// Rank-1 update  A -= x * y^T  (the LU trailing-submatrix update). x is the
+// (contiguous) pivot column; y is the pivot row, passed with incy = lda so it
+// is read in place. The architecture is
 // selected entirely inside dger.hpp; dger_dispatch picks the production
 // <MR, JBS> tile per instruction set so both ABI entry points below inline the
 // same kernel body. See dger_neon.hpp / dger_avx2.hpp for the operand contract
