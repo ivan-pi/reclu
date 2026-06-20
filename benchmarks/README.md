@@ -133,16 +133,21 @@ falls back to its built-in default size list.
 See each program's `--help` for its usage summary (`bench_crossover` also takes
 `--crossover` and `--kernel`).
 
-## Level-3 BLAS upper bounds (`bench_lu`)
+## Level-3 BLAS upper bounds (`bench_lu --bounds`)
 
-`bench_lu` also times square `dgemm` (`C := C - A*B`, `2n³` flop) and `dtrsm`
-(`solve L*X = B` in place, `n³` flop) at each size, reported as the `dgemm` and
-`dtrsm` rows. They are the level-3 building blocks of a blocked/recursive LU, so
-their rates are practical **upper bounds** on what the LU kernels can reach on
-the linked BLAS — and since they come from whichever BLAS was found at configure
-time, swapping the BLAS backend (`--bla-vendor`, `--blas-libraries`) shifts the
-ceiling visibly on the same plot. `plot_bench_lu.gp` plots them alongside the LU
-curves by default.
+With the `--bounds` flag (off by default), `bench_lu` also times square `dgemm`
+(`C := C - A*B`, `2n³` flop) and `dtrsm` (`solve L*X = B` in place,
+`n²(n-1)` flop) at each size, reported as the `dgemm` and `dtrsm` rows. They are
+the level-3 building blocks of a blocked/recursive LU, so their rates are
+practical **upper bounds** on what the LU kernels can reach on the linked BLAS —
+and since they come from whichever BLAS was found at configure time, swapping the
+BLAS backend (`--bla-vendor`, `--blas-libraries`) shifts the ceiling visibly on
+the same plot. `plot_bench_lu.gp` plots them alongside the LU curves whenever the
+rows are present.
+
+```sh
+./build/benchmarks/bench_lu --bounds --min-time 0.2 128 1024 128 > lu.dat
+```
 
 ## Leading-dimension alignment (`BENCH_LU_PAD`)
 

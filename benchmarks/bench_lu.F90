@@ -2,11 +2,11 @@
 !! reclu_lu (unblocked) routine on a square-size sweep and, when available, the
 !! recursively blocked reclu_rlu and the reference LAPACK DGETRF alongside it.
 !!
-!! Two level-3 BLAS kernels, DGEMM and DTRSM, are timed as well. They are the
-!! building blocks of a blocked/recursive LU, so their rates are practical upper
-!! bounds on what any LU built on this BLAS can reach -- and, because they come
-!! from whichever BLAS was linked, they make that library's ceiling visible on
-!! the same plot.
+!! With the --bounds flag, two level-3 BLAS kernels, DGEMM and DTRSM, are timed
+!! as well (off by default). They are the building blocks of a blocked/recursive
+!! LU, so their rates are practical upper bounds on what any LU built on this
+!! BLAS can reach -- and, because they come from whichever BLAS was linked, they
+!! make that library's ceiling visible on the same plot.
 !!
 !! Leading-dimension alignment can be requested through the BENCH_LU_PAD
 !! environment variable: undefined (or empty) means no rounding (lda = n), a
@@ -24,6 +24,7 @@ program lu_bench
 
     integer, allocatable :: sizes(:), default_sizes(:)
     real(dp) :: min_time
+    logical :: do_bounds
 
     integer :: n, lda, k, pad
     integer :: last_reps
@@ -61,7 +62,9 @@ program lu_bench
     ! Default sweep when no size range is given: do n = 8, 500, 16, i.e.
     ! 8, 24, 40, ..., 488 (standard Fortran do-loop semantics, inclusive STOP).
     default_sizes = inclusive_range(8, 500, 16)
-    call parse_args(default_sizes, sizes, min_time)
+    call parse_args(default_sizes, sizes, min_time, &
+        flag_name="--bounds", flag_present=do_bounds, &
+        flag_help="With --bounds, also time the DGEMM/DTRSM level-3 BLAS upper bounds.")
     pad = read_pad()
 
     if (pad > 0) write(*, '(A,I0,A)') &
@@ -80,13 +83,9 @@ program lu_bench
             lda = n
         end if
 
-        ! Flop counts shared by the run: the LU count is the same for every LU
-        ! factorization of this n-by-n matrix, so compute it once. The GEMM and
-        ! TRSM counts are the exact operation counts of the square shapes timed
-        ! below (TRSM is unit-diagonal, hence n^2*(n-1), not n^3).
-        lu_flops   = reclu_lu_flops(n, n)
-        gemm_flops = 2.0_dp * real(n, dp)**3
-        trsm_flops = real(n, dp)**2 * real(n - 1, dp)
+        ! The LU flop count is the same for every LU factorization of this
+        ! n-by-n matrix, so compute it once.
+        lu_flops = reclu_lu_flops(n, n)
 
         call report(n, lda, "reclu", bench(reclu_lu, n, n, lda, lu_flops))
         call report(n, lda, "reclu_cxx", bench(reclu_lu_cxx, n, n, lda, lu_flops))
@@ -94,13 +93,20 @@ program lu_bench
 #ifdef RECLU_BENCH_HAS_LAPACK
         call report(n, lda, "dgetrf", bench(dgetrf, n, n, lda, lu_flops, initial_reps=3))
 #endif
-        ! Level-3 BLAS upper bounds (square shapes the size of the problem).
-        call setup_gemm(n, lda)
-        call report(n, lda, "dgemm", &
-            bench(gemm_wrap, n, n, lda, gemm_flops, initial_reps=3))
-        call setup_trsm(n, lda)
-        call report(n, lda, "dtrsm", &
-            bench(trsm_wrap, n, n, lda, trsm_flops, initial_reps=3))
+        ! Level-3 BLAS upper bounds (square shapes the size of the problem),
+        ! opt-in via --bounds. The GEMM and TRSM flop counts are the exact
+        ! operation counts of those shapes (TRSM is unit-diagonal, hence
+        ! n^2*(n-1), not n^3).
+        if (do_bounds) then
+            gemm_flops = 2.0_dp * real(n, dp)**3
+            trsm_flops = real(n, dp)**2 * real(n - 1, dp)
+            call setup_gemm(n, lda)
+            call report(n, lda, "dgemm", &
+                bench(gemm_wrap, n, n, lda, gemm_flops, initial_reps=3))
+            call setup_trsm(n, lda)
+            call report(n, lda, "dtrsm", &
+                bench(trsm_wrap, n, n, lda, trsm_flops, initial_reps=3))
+        end if
         print '()'
     end do
 

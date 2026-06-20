@@ -65,14 +65,25 @@ contains
     !! Parse the command line for `--min-time SECONDS` and an optional positional
     !! `START STOP STRIDE` size range. With no range, `default_sizes` is copied
     !! into `sizes`; `--help`/`-h` prints usage and stops the program.
-    subroutine parse_args(default_sizes, sizes, min_time)
+    !!
+    !! A single optional boolean flag can be recognised too: pass its spelling in
+    !! `flag_name` (e.g. "--bounds") and a logical in `flag_present`, which is set
+    !! `.true.` when the flag appears (and `.false.` otherwise). `flag_help`, if
+    !! given, is an extra usage line describing it.
+    subroutine parse_args(default_sizes, sizes, min_time, flag_name, &
+            flag_present, flag_help)
         integer,              intent(in)  :: default_sizes(:)
         integer, allocatable, intent(out) :: sizes(:)
         real(dp),             intent(out) :: min_time
+        character(len=*), intent(in),  optional :: flag_name
+        logical,          intent(out), optional :: flag_present
+        character(len=*), intent(in),  optional :: flag_help
         integer :: argc, i, npos, positional(3)
+        logical :: is_flag
         character(len=128) :: arg
 
         min_time = 0.5_dp
+        if (present(flag_present)) flag_present = .false.
         argc = command_argument_count()
         npos = 0
 
@@ -81,7 +92,7 @@ contains
             call get_command_argument(i, arg)
             select case (trim(arg))
             case ('-h', '--help')
-                call print_usage()
+                call print_usage(flag_help)
                 stop
             case ('--min-time')
                 i = i + 1
@@ -89,7 +100,16 @@ contains
                 call get_command_argument(i, arg)
                 call read_real(arg, min_time)
             case default
-                if (index(arg, '--min-time=') == 1) then
+                is_flag = .false.
+                if (present(flag_name)) then
+                    if (trim(arg) == trim(flag_name)) then
+                        if (present(flag_present)) flag_present = .true.
+                        is_flag = .true.
+                    end if
+                end if
+                if (is_flag) then
+                    continue
+                else if (index(arg, '--min-time=') == 1) then
                     call read_real(arg(len('--min-time=') + 1:), min_time)
                 else
                     npos = npos + 1
@@ -142,12 +162,14 @@ contains
         end if
     end subroutine
 
-    subroutine print_usage()
+    subroutine print_usage(flag_help)
+        character(len=*), intent(in), optional :: flag_help
         character(len=256) :: prog
         call get_command_argument(0, prog)
         write(*, '(A)') "Usage: " // trim(prog) // " [--min-time SECONDS] [START STOP STRIDE]"
         write(*, '(A)') "Size range START STOP STRIDE is inclusive, like the slice START:STOP:STRIDE."
         write(*, '(A)') "With no range given, a built-in default size list is used."
+        if (present(flag_help)) write(*, '(A)') trim(flag_help)
     end subroutine
 
     subroutine fail(message)
