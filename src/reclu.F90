@@ -7,6 +7,15 @@
 ! update rounds differently from the non-FMA reference, so results can differ
 ! by a rounding unit and exact-zero singularity detection is not guaranteed
 ! for near-singular inputs. Outputs follow Fortran (1-based) indexing.
+! The rank-1 trailing-update kernel is selected at compile time via the
+! RECLU_RANK1_UPDATE macro (a procedure name from src/rank1_update_kernels.inc,
+! which is textually included into reclu_lu below so the chosen kernel is
+! inlined rather than called across a module boundary). The default, dger_c,
+! matches the historical RECLU_USE_DGER_C=ON behaviour. Other choices:
+! dger_blas (reference BLAS DGER), dger_nested, dger_dc, dger_col, dger_forall.
+#ifndef RECLU_RANK1_UPDATE
+#define RECLU_RANK1_UPDATE dger_c
+#endif
 module reclu
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
@@ -80,67 +89,30 @@ contains
             real(dp), intent(inout) :: A(lda,n)
             real(dp), value :: alpha
             integer :: i
-#if USE_DO_CONCURRENT
-            do concurrent(i = k+1:m)
-                A(i,k) = A(i,k)*alpha
-            end do
-#else
             do i = k+1, m
                 A(i,k) = A(i,k)*alpha
             end do
-#endif
         end subroutine
 
         subroutine update_trailing(m, n, A, lda, k)
             integer, intent(in) :: m, n, lda, k
             real(dp), intent(inout) :: A(lda,n)
-#if RECLU_USE_DGER_C
             ! Trailing update A(k+1:m,k+1:n) -= A(k+1:m,k) * A(k,k+1:n) via the
-            ! architecture-opaque C dger_c kernel (AVX2/NEON/scalar, selected at
-            ! compile time in dger.hpp). The pivot column A(k+1:m,k) is contiguous
-            ! (incx = 1); the pivot row A(k,k+1:n) has stride lda, passed as
-            ! incy so the kernel reads it in place. Passing the element
-            ! addresses with lda keeps the trailing block in place too, so no
-            ! array-section temporaries are created for either operand.
-            interface
-                subroutine dger_c_kernel(m, n, x, y, incy, a, lda) &
-                        bind(c, name='dger_c')
-                    import :: c_int, c_double
-                    integer(c_int), value         :: m, n, incy, lda
-                    real(c_double), intent(in)    :: x(*), y(*)
-                    real(c_double), intent(inout) :: a(*)
-                end subroutine
-            end interface
-            call dger_c_kernel(m - k, n - k, &
-                A(k+1,k), A(k,k+1), lda, A(k+1,k+1), lda)
-#else
-            ! Use another subroutine to provide aliasing guarantees
-            call rank1_update(m, n, A, lda, A(1:m,k), A(k,1:n), k)
-#endif
+            ! compile-time-selected kernel (RECLU_RANK1_UPDATE; default dger_c).
+            ! The pivot column A(k+1,k) is contiguous (incx = 1); the pivot row
+            ! A(k,k+1) has stride lda, passed as incy so the kernel reads it in
+            ! place. Passing the element addresses with lda keeps the trailing
+            ! block in place too, so no array-section temporaries are created for
+            ! any operand.
+            call RECLU_RANK1_UPDATE(m - k, n - k, &
+                A(k+1,k+1), lda, A(k+1,k), A(k,k+1), lda)
         end subroutine
 
-        subroutine rank1_update(m, n, A, lda, b, c, k)
-            integer, intent(in) :: m, n, lda, k
-            real(dp), intent(inout) :: A(lda,n)
-            real(dp), intent(in) :: b(m), c(:)
-            integer :: i, j
-            ! `do concurrent` is used here purely to assert that the iterations
-            ! are independent, so the compiler may vectorize the loops without
-            ! the aliasing checks a plain loop would require (the b/c copies
-            ! supplied by update_trailing back that assertion up). It is NOT a
-            ! request for multi-threading or GPU offload.
-#if USE_DO_CONCURRENT
-            do concurrent(j = k+1:n, i = k+1:m)
-                A(i,j) = A(i,j) - b(i) * c(j)
-            end do
-#else
-            do j = k+1, n
-                do i = k+1, m
-                    A(i,j) = A(i,j) - A(i,k)*A(k,j)
-                end do
-            end do
-#endif
-        end subroutine
+        ! Rank-1 update kernel menu (dger_nested, dger_dc, dger_col, dger_forall,
+        ! dger_blas, dger_c); RECLU_RANK1_UPDATE picks which one update_trailing
+        ! calls. Included here, rather than used from reclu_rank1_update_kernels,
+        ! so the selected kernel inlines into reclu_lu without cross-module LTO.
+#include "rank1_update_kernels.inc"
 
     end subroutine reclu_lu
 

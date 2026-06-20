@@ -92,8 +92,8 @@ reclu = { git = "https://github.com/ivan-pi/reclu.git" }
 | `RECLU_BUILD_BENCHMARKS`      | `OFF`   | Build the standalone Fortran micro-benchmarks.                                               |
 | `RECLU_BUILD_CXX_BENCH`       | `OFF`   | Build the C++ kernel micro-benchmarks (fetches Google Benchmark from the internet).          |
 | `RECLU_EXPORT_LAPACK_SYMBOLS` | `OFF`   | Export both drop-ins under the bare LAPACK names `dgetf2`/`dgetrf` (otherwise the `reclu_` prefixed names). |
-| `RECLU_USE_DO_CONCURRENT`     | `ON`    | Use `do concurrent` for the trailing-submatrix update (vectorization hint).                  |
-| `RECLU_USE_DGER_C`            | `ON`    | Use the C `dger_c` kernel (AVX2/NEON/scalar) in the Fortran and C++ LU trailing update (otherwise the scalar baseline; turn off with the ISPC/VCL options too for no SIMD-intrinsic path). |
+| `RECLU_RANK1_KERNEL`          | `dger_c`| Rank-1 trailing-update kernel compiled into the **Fortran** unblocked LU (`reclu_lu`): one of `dger_c`, `dger_blas` (reference BLAS DGER), `dger_dc`, `dger_nested`, `dger_col`, `dger_forall`. The named procedure (from `src/rank1_update_kernels.inc`) is inlined, so swapping it has no dispatch overhead. |
+| `RECLU_USE_DGER_C`            | `ON`    | Use the C `dger_c` kernel (AVX2/NEON/scalar) in the **C++** LU trailing update (otherwise the scalar baseline; turn off with the ISPC/VCL options too for no SIMD-intrinsic path). The Fortran kernel is chosen with `RECLU_RANK1_KERNEL`. |
 | `RECLU_USE_ISPC`              | `OFF`   | Replace the C++ update kernel with the experimental ISPC kernel.                             |
 | `RECLU_USE_VECTORCLASS`       | `OFF`   | Replace the C++ update kernel with the experimental VCL (vector class) kernel (x86-64 only). |
 
@@ -175,7 +175,8 @@ full contract.
 | `src/reclu_dgetf2.F90`              | Unblocked `DGETF2` drop-in (`reclu_dgetf2`).      |
 | `src/reclu_dgetrf.F90`              | Blocked `DGETRF` drop-in (`reclu_dgetrf`).        |
 | `src/reclu_pivot_kernels.F90`       | Pivot-search kernels for the Fortran LU.          |
-| `src/reclu_rank1_update_kernels.F90`| Rank-1 trailing-update kernels for the Fortran LU.|
+| `src/reclu_rank1_update_kernels.F90`| Rank-1 trailing-update kernel menu (`dger_c`, `dger_blas`, `dger_dc`, ...) for the Fortran LU; bodies in `rank1_update_kernels.inc`. |
+| `src/rank1_update_kernels.inc`      | Shared rank-1 update kernel bodies, included into both the menu module and `reclu_lu` (so the selected kernel inlines). |
 | `src/generic_lu.cpp`                | C++ implementation.                               |
 | `src/dger.cpp`                      | Rank-1 update (`dger_c`) kernel: exports the C ABI symbol, dispatches via `dger.hpp`. |
 | `src/dger.hpp`                      | Architecture-opaque dispatch for the rank-1 update kernel (AVX2/NEON/scalar). |

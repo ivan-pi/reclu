@@ -17,14 +17,27 @@ option(RECLU_BUILD_CXX_BENCH "Build the C++ kernel micro-benchmarks (fetches Goo
 option(RECLU_EXPORT_LAPACK_SYMBOLS
     "Export drop-ins under the bare LAPACK names dgetf2/dgetrf (otherwise reclu_dgetf2/reclu_dgetrf)"
     OFF)
-option(RECLU_USE_DO_CONCURRENT "Use do concurrent for the trailing-submatrix update" ON)
+
+# Compile-time selection of the rank-1 trailing-update kernel for the *Fortran*
+# unblocked LU (reclu_lu). The named procedure comes from
+# src/rank1_update_kernels.inc (also exposed via the reclu_rank1_update_kernels
+# module and timed by bench_dger); it is textually included into reclu_lu so the
+# choice is inlined rather than dispatched. Valid names:
+#   dger_c      C SIMD kernel (AVX2/NEON/scalar, dger.hpp)   [default]
+#   dger_blas   reference BLAS DGER
+#   dger_dc     do concurrent loops
+#   dger_nested classic nested loops
+#   dger_col    column-wise array syntax
+#   dger_forall forall
+set(RECLU_RANK1_KERNEL "dger_c" CACHE STRING
+    "Rank-1 trailing-update kernel for the unblocked LU (dger_c, dger_blas, dger_dc, dger_nested, dger_col, dger_forall)")
+
 # Use the architecture-opaque C dger_c kernel (AVX2/NEON/scalar, selected in
-# dger.hpp) for the LU trailing-submatrix update instead of the scalar baseline:
-# in the Fortran kernel (in place of the pure-Fortran rank1_update fallback) and
-# in the C++ kernel (in place of the #pragma omp simd loop in generic_lu.cpp).
-# Turn OFF -- together with RECLU_USE_ISPC / RECLU_USE_VECTORCLASS -- to compile
-# in no SIMD-intrinsic update path at all.
-option(RECLU_USE_DGER_C "Use the C dger_c kernel (AVX2/NEON/scalar) in the LU trailing update (otherwise the scalar baseline)" ON)
+# dger.hpp) for the *C++* LU trailing-submatrix update, in place of the
+# #pragma omp simd loop in generic_lu.cpp. Turn OFF -- together with
+# RECLU_USE_ISPC / RECLU_USE_VECTORCLASS -- to compile in no SIMD-intrinsic
+# update path at all.
+option(RECLU_USE_DGER_C "Use the C dger_c kernel (AVX2/NEON/scalar) in the C++ LU trailing update (otherwise the scalar baseline)" ON)
 
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
@@ -86,12 +99,11 @@ target_link_libraries(reclu PUBLIC BLAS::BLAS)
 if(RECLU_EXPORT_LAPACK_SYMBOLS)
     target_compile_definitions(reclu PRIVATE RECLU_EXPORT_LAPACK_SYMBOLS=1)
 endif()
-if(RECLU_USE_DO_CONCURRENT)
-    target_compile_definitions(reclu PRIVATE USE_DO_CONCURRENT=1)
-endif()
 if(RECLU_USE_DGER_C)
     target_compile_definitions(reclu PRIVATE RECLU_USE_DGER_C=1)
 endif()
+# Fortran rank-1 trailing-update kernel (see RECLU_RANK1_KERNEL above).
+target_compile_definitions(reclu PRIVATE RECLU_RANK1_UPDATE=${RECLU_RANK1_KERNEL})
 
 # --- Experimental ISPC kernels -----------------------------------------------
 if(RECLU_USE_ISPC)
@@ -158,6 +170,13 @@ if(RECLU_BUILD_TESTS)
     add_executable(test_find_pivot test/test_find_pivot.F90)
     target_link_libraries(test_find_pivot PRIVATE reclu)
     add_test(NAME find_pivot COMMAND test_find_pivot)
+
+    # Rank-1 trailing-update kernels: every kernel must agree on the in-place
+    # update, including the strided (incy /= 1) and sub-block (lda > m) cases the
+    # LU panel actually exercises. BLAS DGER comes transitively via reclu.
+    add_executable(test_rank1_update test/test_rank1_update.F90)
+    target_link_libraries(test_rank1_update PRIVATE reclu)
+    add_test(NAME rank1_update COMMAND test_rank1_update)
 
     # Row-interchange helpers (apply_perm / laswp).
     add_executable(test_permutation test/test_permutation.f90)
