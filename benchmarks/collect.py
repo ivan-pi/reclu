@@ -382,8 +382,6 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except KeyboardInterrupt:
-        sys.exit(130)
     except subprocess.CalledProcessError as exc:
         sys.exit(
             f"collect.py: command failed (exit {exc.returncode}): {subprocess.list2cmdline(exc.cmd)}"
