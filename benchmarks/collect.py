@@ -164,7 +164,10 @@ def find_benchmark(build_dir, name):
 
 def parse_args(argv=None):
     """Parse the command-line options (argv defaults to sys.argv[1:])."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument(
         "-o",
         "--output",
@@ -229,20 +232,16 @@ def main(argv=None):
     )
 
     if not have("cmake"):
-        log("cmake not found on PATH -- please install CMake >= 3.15")
-        return 1
+        sys.exit("collect.py: cmake not found on PATH -- install CMake >= 3.15")
     if args.run_tests and not have("ctest"):
-        log("ctest not found on PATH -- required with --run-tests")
-        return 1
+        sys.exit("collect.py: ctest not found on PATH -- required with --run-tests")
 
     fc = pick_compiler(args.fc, "FC", FORTRAN_CANDIDATES)
     if not fc:
-        log("no Fortran compiler found (set FC=... or pass --fc)")
-        return 1
+        sys.exit("collect.py: no Fortran compiler found (set FC=... or pass --fc)")
     cxx = pick_compiler(args.cxx, "CXX", CXX_CANDIDATES)
     if not cxx:
-        log("no C++ compiler found (set CXX=... or pass --cxx)")
-        return 1
+        sys.exit("collect.py: no C++ compiler found (set CXX=... or pass --cxx)")
 
     for stale in (output_dir, build_dir):
         if stale.exists():
@@ -381,4 +380,11 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except subprocess.CalledProcessError as exc:
+        sys.exit(
+            f"collect.py: command failed (exit {exc.returncode}): {subprocess.list2cmdline(exc.cmd)}"
+        )
