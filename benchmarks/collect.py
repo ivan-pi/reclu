@@ -7,6 +7,8 @@ and archives the numeric tables together with machine/toolchain metadata so
 results can be compared across architectures. It needs only the build
 prerequisites -- a Fortran compiler, a C++ compiler, CMake (>= 3.15), and
 BLAS. gnuplot is not required; plots are made later from the .dat tables.
+
+Run `python3 benchmarks/collect.py --help` to see all available options.
 """
 
 import argparse
