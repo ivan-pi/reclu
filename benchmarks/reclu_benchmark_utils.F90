@@ -7,9 +7,60 @@ module reclu_benchmark_utils
     implicit none
     private
 
-    public :: parse_args, inclusive_range
+    public :: parse_args, inclusive_range, next_reps, fill_tiled
 
 contains
+
+    !! Fill each rep-slice work(:,:,i) by cycling through the pre-drawn `tiles`.
+    !! The destructive LU drivers need a fresh matrix per rep; tiling a few
+    !! random matrices (instead of random_number over the whole work array) makes
+    !! each fill a cheap copy while keeping the pivot path varied across reps.
+    subroutine fill_tiled(work, tiles)
+        real(dp), intent(out) :: work(:,:,:)
+        real(dp), intent(in)  :: tiles(:,:,:)
+        integer :: i, ntiles
+        ntiles = size(tiles, 3)
+        do i = 1, size(work, 3)
+            work(:,:,i) = tiles(:,:, mod(i - 1, ntiles) + 1)
+        end do
+    end subroutine
+
+    !! Predict the rep count for the next timing pass from one (reps, elapsed)
+    !! sample, replacing plain reps*2 doubling. Principles:
+    !!
+    !!   * Cost is modelled as proportional to reps, so reps*min_time/elapsed
+    !!     reps clear the bar; `margin` overshoots a little to land past min_time
+    !!     in a single pass.
+    !!   * Callers only call this while elapsed < min_time, so the factor is
+    !!     always > margin > 1 -- progress needs no lower clamp, and a sample
+    !!     already near min_time grows gently rather than always doubling.
+    !!   * `max_growth` caps the jump from a sub-tick or zero `elapsed`; the next
+    !!     pass then spans at most ~max_growth*elapsed (< min_time), so it never
+    !!     runs long -- the loop just re-extrapolates from a better sample.
+    !!   * The result is capped at huge(reps).
+    pure function next_reps(reps, elapsed, min_time) result(nreps)
+        integer,  intent(in) :: reps
+        real(dp), intent(in) :: elapsed, min_time
+        integer :: nreps
+        real(dp), parameter :: margin = 1.2_dp
+        real(dp), parameter :: max_growth = 100.0_dp
+        real(dp) :: factor, predicted
+
+        if (elapsed > 0.0_dp) then
+            factor = min(margin * min_time / elapsed, max_growth)
+        else
+            factor = max_growth
+        end if
+
+        predicted = real(reps, dp) * factor
+        if (predicted >= real(huge(reps), dp)) then
+            nreps = huge(reps)
+        else
+            ! max(.., reps+1) guarantees progress even for a degenerate call
+            ! with factor <= 1; in normal use factor > margin makes it a no-op.
+            nreps = max(ceiling(predicted), reps + 1)
+        end if
+    end function
 
     !! Parse the command line for `--min-time SECONDS` and an optional positional
     !! `START STOP STRIDE` size range. With no range, `default_sizes` is copied

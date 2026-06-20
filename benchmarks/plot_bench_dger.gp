@@ -32,7 +32,7 @@ if (!exists("outfile")) {
 }
 
 # Kernels in plotting order. Edit this list to add/remove kernels.
-strategies = "dger dger_c dger_nested dger_col dger_dc dger_forall dger_arr dger_elem dger_pack dger_ptr_matmul dger_reshape"
+strategies = "dger dger_c dger_nested dger_col dger_dc dger_forall"
 ycol   = 3
 ylabel = "throughput (GFLOP/s)"
 

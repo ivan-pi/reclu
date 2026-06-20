@@ -14,7 +14,7 @@ program bench_idamax
         find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
     use reclu_pivot_kernels, only: find_pivot_idamax
     use reclu_pivot_kernels, only: find_pivot_c
-    use reclu_benchmark_utils, only: parse_args
+    use reclu_benchmark_utils, only: parse_args, next_reps
     implicit none
 
     ! The pivot search is dominated by the small sizes: an LU factorization
@@ -89,7 +89,7 @@ contains
     ! The kernels are pure and the input is loop invariant, so an optimizing
     ! compiler is free to hoist the call out of the timing loop and evaluate it
     ! once -- which would report a meaningless near-infinite rate (and, since
-    ! `elapsed` then stays ~0, spin the rep-doubling loop until `reps`
+    ! `elapsed` then stays ~0, spin the rep-scaling loop until `reps`
     ! overflows). To prevent that we work on a private copy and feed each
     ! result back into a single element via the host-associated `sink`, giving a
     ! genuine loop-carried dependency the optimizer must respect. The
@@ -113,8 +113,8 @@ contains
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= min_time .or. reps > huge(reps)/2) exit
-            reps = reps * 2
+            if (elapsed >= min_time .or. reps >= huge(reps)) exit
+            reps = next_reps(reps, elapsed, min_time)
         end do
         last_reps = reps
         last_time = elapsed

@@ -25,7 +25,7 @@ program crossover_bench
     use reclu, only: reclu_lu_flops
     use reclu_recursive, only: reclu_rlu
     use reclu_relapack, only: reclu_relapack_dgetrf
-    use reclu_benchmark_utils, only: inclusive_range
+    use reclu_benchmark_utils, only: inclusive_range, next_reps, fill_tiled
     implicit none
 
     ! Kernel identifiers.
@@ -128,14 +128,17 @@ contains
         write(*, '()')
     end subroutine sweep_reference
 
-    ! Time one (kernel, crossover, n) point and return GFLOP/s. Doubles the
-    ! repetition count until the elapsed wall time reaches min_time, so the
-    ! measurement clears system_clock granularity. Mirrors bench_lu's scheme.
+    ! Time one (kernel, crossover, n) point and return GFLOP/s. Grows the
+    ! repetition count via next_reps -- extrapolating from each sample toward
+    ! min_time rather than blindly doubling -- until the elapsed wall time
+    ! reaches min_time, so the measurement clears system_clock granularity.
+    ! Mirrors bench_lu's scheme.
     real(dp) function bench_one(kernel_id, cval, n, min_time) result(gflops)
         integer,  intent(in) :: kernel_id, cval, n
         real(dp), intent(in) :: min_time
 
-        real(dp), allocatable :: work(:,:,:)
+        integer,  parameter :: ntiles = 16
+        real(dp), allocatable :: work(:,:,:), tiles(:,:,:)
         integer,  allocatable :: ipiv(:)
         integer(int64) :: t0, t1, rate
         integer :: reps, i, info, lda
@@ -146,11 +149,17 @@ contains
         allocate(ipiv(n))
         reps = 1
 
+        ! A small set of distinct random matrices, drawn once and tiled across
+        ! the rep slices by fill_tiled (see reclu_benchmark_utils) so the
+        ! per-rep fill is a cheap copy rather than a full random_number pass.
+        allocate(tiles(lda, n, ntiles))
+        call random_number(tiles)
+        tiles = 2.0_dp * tiles - 1.0_dp
+
         do
             if (allocated(work)) deallocate(work)
             allocate(work(lda, n, reps))
-            call random_number(work)
-            work = 2.0_dp * work - 1.0_dp
+            call fill_tiled(work, tiles)
 
             info = 0
             call system_clock(t0, rate)
@@ -167,8 +176,8 @@ contains
             end if
 
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= min_time .or. reps > huge(reps) / 2) exit
-            reps = reps * 2
+            if (elapsed >= min_time .or. reps >= huge(reps)) exit
+            reps = next_reps(reps, elapsed, min_time)
         end do
 
         gflops = flops * real(reps, dp) / (elapsed * 1.0e9_dp)
