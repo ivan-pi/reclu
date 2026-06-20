@@ -7,8 +7,9 @@
 // inside DGETF2 -- the regime worth tuning the MR x JBS register tile for.
 //
 // Each (MR, JBS) tile is injected as a template argument, so adding a variant is
-// a single RECLU_BENCH_DGER(...) line. Reference BLAS DGER runs the same LU walk
-// as an external baseline (see DgerBlas below).
+// a single RECLU_BENCH_DGER(...) line. Two references run the same LU walk to
+// bracket the kernels: a naive doubly-nested loop (DgerNaive, lower bound) and
+// reference BLAS DGER (DgerBlas, upper bound).
 //
 // Build with the C++ benchmarks enabled (fetches Google Benchmark):
 //
@@ -34,6 +35,24 @@ struct Dger {
                     const double* x, const double* y, int incy,
                     double* A, int lda) const {
         dger_kernel<MR, JBS>(m, n, x, y, incy, A, lda);
+    }
+};
+
+// Canonical rank-1 update: the textbook doubly-nested loop, A -= x * y^T over
+// the column-major panel. No tiling, no intrinsics -- just the column-major
+// traversal order. Serves as the naive lower bound the tuned kernels must beat
+// (with BLAS as the upper-bound baseline below).
+struct DgerNaive {
+    void operator()(int m, int n,
+                    const double* x, const double* y, int incy,
+                    double* A, int lda) const {
+        for (int j = 0; j < n; ++j) {
+            const double yj = y[j * incy];
+            double* col = &A[j * lda];
+            for (int i = 0; i < m; ++i) {
+                col[i] -= x[i] * yj;
+            }
+        }
     }
 };
 
@@ -128,6 +147,10 @@ RECLU_BENCH_DGER(2, 6);
 RECLU_BENCH_DGER(2, 8);
 RECLU_BENCH_DGER(3, 4);
 RECLU_BENCH_DGER(4, 4);
+
+// Naive doubly-nested loop over the same LU walk: the lower-bound reference the
+// tuned kernels are expected to beat.
+BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, DgerNaive)->RECLU_DGER_SIZES;
 
 #ifdef RECLU_BENCH_HAS_BLAS
 // Reference BLAS DGER over the same LU walk, as an external baseline for the
