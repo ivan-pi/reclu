@@ -14,9 +14,8 @@
 ! is no alpha argument; the BLAS adapter supplies alpha = -1. The including scope
 ! must provide `dp` by host association.
 !
-! The architecture-opaque C kernel dger_c is NOT defined here: it is an external
-! routine implemented in src/dger.cpp under the Fortran ABI and declared via
-! src/dger_c_interface.inc, so it is called directly with no Fortran wrapper.
+! This file holds the Fortran/BLAS kernels (dger_nested, dger_dc, dger_col,
+! dger_forall, dger_blas); the C kernel dger_c is external (dger_c_interface.inc).
 !
 ! x is dimensioned x(m) explicitly -- pinning the extent helps the compiler.
 
