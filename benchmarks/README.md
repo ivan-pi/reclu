@@ -142,11 +142,13 @@ the level-3 building blocks of a blocked/recursive LU, so their rates are
 practical **upper bounds** on what the LU kernels can reach on the linked BLAS —
 and since they come from whichever BLAS was found at configure time, swapping the
 BLAS backend (`--bla-vendor`, `--blas-libraries`) shifts the ceiling visibly on
-the same plot. `plot_bench_lu.gp` plots them alongside the LU curves whenever the
-rows are present.
+the same plot. `plot_bench_lu.gp` does not plot them by default; pass the
+strategy list to include them:
 
 ```sh
 ./build/benchmarks/bench_lu --bounds --min-time 0.2 128 1024 128 > lu.dat
+gnuplot -e "strategies='reclu reclu_rlu dgetrf dgemm dtrsm'" \
+        -c benchmarks/plot_bench_lu.gp lu.dat
 ```
 
 ## Leading-dimension alignment (`BENCH_LU_PAD`)
