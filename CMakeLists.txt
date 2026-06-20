@@ -39,6 +39,11 @@ set(RECLU_RANK1_KERNEL "dger_c" CACHE STRING
 # update path at all.
 option(RECLU_USE_DGER_C "Use the C dger_c kernel (AVX2/NEON/scalar) in the C++ LU trailing update (otherwise the scalar baseline)" ON)
 
+# Use the architecture-opaque C find_pivot_c kernel (AVX2/NEON/scalar, selected
+# in find_pivot.cpp) for the *C++* LU partial-pivot search, in place of the
+# scalar running-max loop in generic_lu.cpp. Turn OFF for the scalar baseline.
+option(RECLU_USE_FIND_PIVOT_C "Use the C find_pivot_c kernel (AVX2/NEON/scalar) for the C++ LU pivot search (otherwise the scalar baseline)" ON)
+
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
 option(RECLU_USE_ISPC "Use the experimental ISPC update kernels" OFF)
@@ -101,6 +106,9 @@ if(RECLU_EXPORT_LAPACK_SYMBOLS)
 endif()
 if(RECLU_USE_DGER_C)
     target_compile_definitions(reclu PRIVATE RECLU_USE_DGER_C=1)
+endif()
+if(RECLU_USE_FIND_PIVOT_C)
+    target_compile_definitions(reclu PRIVATE RECLU_USE_FIND_PIVOT_C=1)
 endif()
 # Fortran rank-1 trailing-update kernel (see RECLU_RANK1_KERNEL above).
 target_compile_definitions(reclu PRIVATE RECLU_RANK1_UPDATE=${RECLU_RANK1_KERNEL})

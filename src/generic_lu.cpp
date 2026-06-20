@@ -1,6 +1,7 @@
 #include "reclu.h"
 
 #include <cmath>
+#include <cstdint>
 #include <limits>
 
 #ifdef RECLU_USE_DGER_C
@@ -12,6 +13,14 @@
  * in one place. */
 extern "C" void dger_c(int m, int n,
     const double *x, const double *y, int incy, double *A, int lda);
+#endif
+
+#ifdef RECLU_USE_FIND_PIVOT_C
+/* Partial-pivot search, exported with C linkage from src/find_pivot.cpp (which
+ * selects the AVX2/NEON/scalar kernel internally). Like dger_c, a stable in-tree
+ * ABI symbol forward-declared here rather than pulled from a header. Returns the
+ * 1-based index of the largest-magnitude element of the contiguous a[0:n]. */
+extern "C" int32_t find_pivot_c(const double *a, int32_t n);
 #endif
 
 #ifdef RECLU_USE_ISPC
@@ -54,6 +63,14 @@ struct MatrixView {
 inline int find_pivot_row(const MatrixView A, int k) {
 
     const int m = A.rows;
+
+#ifdef RECLU_USE_FIND_PIVOT_C
+    /* The sub-column A(k:, k) is contiguous (unit stride down rows). find_pivot_c
+     * returns the 1-based index of its largest-magnitude entry (lowest index on
+     * ties, matching the scalar path below), so shift by k and undo the +1 to
+     * recover the absolute 0-based pivot row. */
+    return k + find_pivot_c(&A(k, k), m - k) - 1;
+#else
     int kp = k;
     double pmax = std::fabs(A(k, k));
 
@@ -65,6 +82,7 @@ inline int find_pivot_row(const MatrixView A, int k) {
         }
     }
     return kp;
+#endif
 }
 
 /* Swap rows k and kp across all columns. */
