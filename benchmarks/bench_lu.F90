@@ -5,7 +5,7 @@ program lu_bench
     use iso_fortran_env, only: dp => real64, int64
     use reclu, only: reclu_lu, reclu_lu_cxx, reclu_lu_flops
     use reclu_recursive, only: reclu_rlu
-    use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps
+    use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps, fill_tiled
     implicit none
 
     integer, allocatable :: sizes(:), default_sizes(:)
@@ -84,7 +84,8 @@ contains
         procedure(lu_factor_proc) :: routine
         integer,  intent(in) :: m, n, lda
         integer,  intent(in), optional :: initial_reps
-        real(dp), allocatable :: work(:,:,:)
+        integer,  parameter :: ntiles = 16
+        real(dp), allocatable :: work(:,:,:), tiles(:,:,:)
         integer,  allocatable :: ipiv(:)
         integer(int64) :: t0, t1, rate
         integer :: reps, i, info
@@ -98,11 +99,17 @@ contains
             reps = 1
         end if
 
+        ! A small set of distinct random matrices, drawn once and tiled across
+        ! the rep slices by fill_tiled (see reclu_benchmark_utils) so the
+        ! per-rep fill is a cheap copy rather than a full random_number pass.
+        allocate(tiles(lda, n, ntiles))
+        call random_number(tiles)
+        tiles = 2.0_dp * tiles - 1.0_dp
+
         do
             if (allocated(work)) deallocate(work)
             allocate(work(lda, n, reps))
-            call random_number(work)
-            work = 2.0_dp * work - 1.0_dp
+            call fill_tiled(work, tiles)
 
             info = 0
             call system_clock(t0, rate)

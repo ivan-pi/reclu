@@ -7,34 +7,37 @@ module reclu_benchmark_utils
     implicit none
     private
 
-    public :: parse_args, inclusive_range, next_reps
+    public :: parse_args, inclusive_range, next_reps, fill_tiled
 
 contains
 
-    !! Extrapolate the repetition count for the next timing pass from a single
-    !! (reps, elapsed) measurement, replacing the plain reps*2 doubling the
-    !! drivers used to ramp up with. If `reps` repetitions took `elapsed`
-    !! seconds, a proportional cost model (time grows linearly with reps, with
-    !! negligible fixed overhead) predicts that reps * min_time / elapsed
-    !! repetitions clear the `min_time` bar; we scale that by a small safety
-    !! margin so a single extra pass usually lands just past the target instead
-    !! of creeping up to it.
+    !! Fill each rep-slice work(:,:,i) by cycling through the pre-drawn `tiles`.
+    !! The destructive LU drivers need a fresh matrix per rep; tiling a few
+    !! random matrices (instead of random_number over the whole work array) makes
+    !! each fill a cheap copy while keeping the pivot path varied across reps.
+    subroutine fill_tiled(work, tiles)
+        real(dp), intent(out) :: work(:,:,:)
+        real(dp), intent(in)  :: tiles(:,:,:)
+        integer :: i, ntiles
+        ntiles = size(tiles, 3)
+        do i = 1, size(work, 3)
+            work(:,:,i) = tiles(:,:, mod(i - 1, ntiles) + 1)
+        end do
+    end subroutine
+
+    !! Predict the rep count for the next timing pass from one (reps, elapsed)
+    !! sample, replacing plain reps*2 doubling. Principles:
     !!
-    !! The callers only invoke this while `elapsed < min_time`, so the predicted
-    !! factor is always > margin (> 1) and forward progress is guaranteed without
-    !! a lower clamp -- importantly, when a sample already spans most of min_time
-    !! the factor stays near 1.2 instead of being forced up to a full doubling,
-    !! which would overshoot. The factor is only capped from *above* by
-    !! max_growth, which bounds the jump when `elapsed` is so small it is
-    !! dominated by system_clock granularity (or exactly zero, where the model is
-    !! useless): there the next pass still spans at most ~max_growth * elapsed,
-    !! well under min_time, so a large cap never makes a pass run long -- it just
-    !! means the loop takes another (cheap) sample and re-extrapolates from it.
-    !! Each pass thus refines the estimate from a progressively more reliable
-    !! sample rather than betting everything on the first tiny one. The result is
-    !! capped at huge(reps); the caller still checks `elapsed >= min_time` to
-    !! decide when to stop, so overshooting min_time on the final pass is
-    !! harmless.
+    !!   * Cost is modelled as proportional to reps, so reps*min_time/elapsed
+    !!     reps clear the bar; `margin` overshoots a little to land past min_time
+    !!     in a single pass.
+    !!   * Callers only call this while elapsed < min_time, so the factor is
+    !!     always > margin > 1 -- progress needs no lower clamp, and a sample
+    !!     already near min_time grows gently rather than always doubling.
+    !!   * `max_growth` caps the jump from a sub-tick or zero `elapsed`; the next
+    !!     pass then spans at most ~max_growth*elapsed (< min_time), so it never
+    !!     runs long -- the loop just re-extrapolates from a better sample.
+    !!   * The result is capped at huge(reps).
     pure function next_reps(reps, elapsed, min_time) result(nreps)
         integer,  intent(in) :: reps
         real(dp), intent(in) :: elapsed, min_time

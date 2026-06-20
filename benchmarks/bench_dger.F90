@@ -79,13 +79,9 @@ program bench_dger
             y(i) = real(i, dp)
         end do
 
-        ! The whole-array spread/reshape variants (dger_arr, dger_elem,
-        ! dger_pack, dger_reshape) and the pointer-remap matmul (dger_ptr_matmul)
-        ! materialize m*n temporaries and are an order of magnitude slower than
-        ! the loop-based kernels on every compiler tested, so they dominate the
-        ! sweep runtime (they need the most reps to reach min_time) while telling
-        ! us nothing new. They stay in the correctness checks above for coverage
-        ! but are left out of the timed sweep.
+        ! Only the loop-based kernels are timed; the whole-array spread/reshape/
+        ! matmul variants stay in the correctness checks above but are too slow
+        ! to be worth timing.
         call report(n, "dger",         bench_blas(n, n, alpha, A, n, x, 1, y, 1))
         call report(n, "dger_c",       bench(dger_c,      alpha, A, x, y))
         call report(n, "dger_nested",  bench(dger_nested,  alpha, A, x, y))
