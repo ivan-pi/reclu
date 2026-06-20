@@ -27,6 +27,7 @@ program lu_bench
     integer :: n, lda, k, pad
     integer :: last_reps
     real(dp) :: last_time
+    real(dp) :: lu_flops, gemm_flops, trsm_flops
 
     ! Fixed operands for the DGEMM/DTRSM upper-bound kernels, (re)built per size
     ! by setup_gemm/setup_trsm and read by the gemm_wrap/trsm_wrap adapters via
@@ -72,21 +73,27 @@ program lu_bench
         n = sizes(k)
         lda = n + pad
 
-        call report(n, lda, "reclu", bench(reclu_lu, n, n, lda))
-        call report(n, lda, "reclu_cxx", bench(reclu_lu_cxx, n, n, lda))
-        call report(n, lda, "reclu_rlu", bench(reclu_rlu_default, n, n, lda))
+        ! Flop counts shared by the run: the LU count is the same for every LU
+        ! factorization of this n-by-n matrix, so compute it once. The GEMM and
+        ! TRSM counts are the exact operation counts of the square shapes timed
+        ! below (TRSM is unit-diagonal, hence n^2*(n-1), not n^3).
+        lu_flops   = reclu_lu_flops(n, n)
+        gemm_flops = 2.0_dp * real(n, dp)**3
+        trsm_flops = real(n, dp)**2 * real(n - 1, dp)
+
+        call report(n, lda, "reclu", bench(reclu_lu, n, n, lda, lu_flops))
+        call report(n, lda, "reclu_cxx", bench(reclu_lu_cxx, n, n, lda, lu_flops))
+        call report(n, lda, "reclu_rlu", bench(reclu_rlu_default, n, n, lda, lu_flops))
 #ifdef RECLU_BENCH_HAS_LAPACK
-        call report(n, lda, "dgetrf", bench(dgetrf, n, n, lda, initial_reps=3))
+        call report(n, lda, "dgetrf", bench(dgetrf, n, n, lda, lu_flops, initial_reps=3))
 #endif
         ! Level-3 BLAS upper bounds (square shapes the size of the problem).
         call setup_gemm(n, lda)
         call report(n, lda, "dgemm", &
-            bench(gemm_wrap, n, n, lda, initial_reps=3, &
-                  flops_override=2.0_dp*real(n,dp)**3))
+            bench(gemm_wrap, n, n, lda, gemm_flops, initial_reps=3))
         call setup_trsm(n, lda)
         call report(n, lda, "dtrsm", &
-            bench(trsm_wrap, n, n, lda, initial_reps=3, &
-                  flops_override=real(n,dp)**3))
+            bench(trsm_wrap, n, n, lda, trsm_flops, initial_reps=3))
         print '()'
     end do
 
@@ -179,24 +186,19 @@ contains
             n, lda, name, gflops, last_reps, last_time
     end subroutine
 
-    real(dp) function bench(routine, m, n, lda, initial_reps, flops_override)
+    real(dp) function bench(routine, m, n, lda, flops, initial_reps)
         procedure(lu_factor_proc) :: routine
         integer,  intent(in) :: m, n, lda
+        real(dp), intent(in) :: flops
         integer,  intent(in), optional :: initial_reps
-        real(dp), intent(in), optional :: flops_override
         integer,  parameter :: ntiles = 16
         real(dp), allocatable :: work(:,:,:), tiles(:,:,:)
         integer,  allocatable :: ipiv(:)
         integer(int64) :: t0, t1, rate
         integer :: reps, i, info
-        real(dp) :: elapsed, flops
+        real(dp) :: elapsed
 
         allocate(ipiv(min(m,n)))
-        if (present(flops_override)) then
-            flops = flops_override
-        else
-            flops = reclu_lu_flops(m, n)
-        end if
         if (present(initial_reps)) then
             reps = initial_reps
         else
