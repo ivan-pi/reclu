@@ -22,6 +22,15 @@ A recursive factorization in Julia was also published earlier by Jason Riedy,
 based on Toledo's work:
 <https://groups.google.com/g/julia-users/c/DJRxApmpJmU/m/NqepNaX5ARIJ>
 
+Another recursive LU formulation, made recursive and parallel at the global
+scope:
+
+> Dongarra, J., & Luszczek, P. (2012). *Anatomy of a Globally Recursive
+> Embedded LINPACK Benchmark.* In 2012 IEEE Conference on High Performance
+> Extreme Computing (HPEC), 1–6.
+> https://doi.org/10.1109/HPEC.2012.6408679
+> ([slides](https://icl.utk.edu/newsletter/presentations/2012/Luszczek-Anatomy-of-a-Globally-Recursive-Embedded-LINPACK-benchmark-2012-10-05.pdf))
+
 ## Related recursive LU implementations
 
 - [ReLAPACK](https://github.com/HPAC/ReLAPACK)
