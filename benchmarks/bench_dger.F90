@@ -57,23 +57,29 @@ program bench_dger
         "n", "kernel", "GFLOP/s", "iters", "time(s)"
     write(*, '(A)') repeat('-', 64)
 
+    ! Mirror the LU panel's memory layout: the n x n trailing block, the pivot
+    ! column (x) and the pivot row (y) are all slices of one (n+1) x (n+1) matrix.
+    ! So x is contiguous (incx = 1) but y is read with stride lda = n+1, exactly
+    ! as in reclu_lu -- unlike a separate contiguous y (incy = 1), which has a
+    ! different cache pattern. bench() works the block A(2:,2:) with the pivot
+    ! column A(2:,1) and pivot row A(1,2:).
     do k = 1, size(sizes)
         n = sizes(k)
-        allocate(A(n,n), x(n), y(n))
+        allocate(A(n+1, n+1))
         do i = 1, n
-            x(i) = real(i, dp)
-            y(i) = real(i, dp)
+            A(i+1, 1) = real(i, dp)   ! pivot column (contiguous x)
+            A(1, i+1) = real(i, dp)   ! pivot row    (strided y, stride lda)
         end do
 
-        call report(n, "dger_blas",   bench(dger_blas,   A, x, y))
-        call report(n, "dger_c",      bench(dger_c,      A, x, y))
-        call report(n, "dger_nested", bench(dger_nested, A, x, y))
-        call report(n, "dger_col",    bench(dger_col,    A, x, y))
-        call report(n, "dger_dc",     bench(dger_dc,     A, x, y))
-        call report(n, "dger_forall", bench(dger_forall, A, x, y))
+        call report(n, "dger_blas",   bench(dger_blas,   n+1, A))
+        call report(n, "dger_c",      bench(dger_c,      n+1, A))
+        call report(n, "dger_nested", bench(dger_nested, n+1, A))
+        call report(n, "dger_col",    bench(dger_col,    n+1, A))
+        call report(n, "dger_dc",     bench(dger_dc,     n+1, A))
+        call report(n, "dger_forall", bench(dger_forall, n+1, A))
         print '()'
 
-        deallocate(A, x, y)
+        deallocate(A)
     end do
 
 contains
@@ -86,21 +92,24 @@ contains
             n, name, gflops, last_reps, last_time
     end subroutine
 
-    ! Times `routine` on a square contiguous block (lda = n, incy = 1).
-    real(dp) function bench(routine, a, x, y)
+    ! Times `routine` on the nb x nb trailing block A(2:lda,2:lda), with the
+    ! pivot column A(2,1) (contiguous) and pivot row A(1,2) (stride lda) -- the
+    ! in-place, aliased layout reclu_lu uses. amat is taken assumed-size with an
+    ! explicit leading dimension so passing the element addresses needs no copy.
+    real(dp) function bench(routine, lda, amat)
         procedure(rank1_update_kernel) :: routine
-        real(dp), intent(inout) :: a(:,:)
-        real(dp), intent(in)    :: x(:), y(:)
+        integer, intent(in)     :: lda
+        real(dp), intent(inout) :: amat(lda,*)
         integer(int64) :: t0, t1, rate
-        integer        :: reps, i, m, n
+        integer        :: reps, i, nb
         real(dp)       :: elapsed
-        m = size(a,1); n = size(a,2)
+        nb = lda - 1
         reps = 1
         do
-            a = 0.0_dp
+            amat(2:lda, 2:lda) = 0.0_dp   ! reset the block; pivot row/col persist
             call system_clock(t0, rate)
             do i = 1, reps
-                call routine(m, n, a, m, x, y, 1)
+                call routine(nb, nb, amat(2,2), lda, amat(2,1), amat(1,2), lda)
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
@@ -109,7 +118,7 @@ contains
         end do
         last_reps = reps
         last_time = elapsed
-        bench = 2.0_dp * m * n * reps / (elapsed * 1.0e9_dp)
+        bench = 2.0_dp * nb * nb * reps / (elapsed * 1.0e9_dp)
     end function
 
     subroutine check(name, kernel, a, expected, x, y)
