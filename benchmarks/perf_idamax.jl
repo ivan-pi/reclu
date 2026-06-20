@@ -3,8 +3,9 @@
 # Pivot-search (IDAMAX) throughput benchmark, the Julia counterpart of the
 # Fortran bench_idamax. It times maxloc(abs(a)) -- the search BLAS calls IDAMAX
 # -- comparing pure-Julia spellings (findmax, BLAS.iamax, a @turbo scan) against
-# reclu's compiled NEON kernel (neon), which is included only when the shared
-# library is linked. See benchmarks/README.md for the required packages.
+# reclu's compiled find_pivot_c kernel (the architecture-specialized SIMD pivot
+# search), which is included only when the shared library is linked. See
+# benchmarks/README.md for the required packages.
 #
 #     julia benchmarks/perf_idamax.jl > idamax.dat          # linear scan
 #     IDAMAX_MODE=tri julia benchmarks/perf_idamax.jl > idamax.dat
@@ -12,13 +13,13 @@
 #
 # The columns match the Fortran bench_idamax output (n, kernel, Gelem/s,
 # time(s)) so plot_bench_idamax.gp reuses the table directly -- just point its
-# `strategies` list at "findmax blas turbo neon".
+# `strategies` list at "findmax blas turbo find_pivot_c".
 #
 # Environment overrides (all optional):
 #   IDAMAX_MODE   scan a single length-n vector ("linear", default) or the
 #                 lower-triangle columns of an n-by-n matrix as an LU does,
 #                 column k spanning rows k:n ("tri")
-#   RECLU_LIB     path to the reclu shared library exporting the NEON kernel
+#   RECLU_LIB     path to the reclu shared library exporting find_pivot_c
 #                 (otherwise found automatically under ../build)
 
 using BenchmarkTools, Random, LinearAlgebra, Libdl, Printf, LoopVectorization
@@ -67,23 +68,23 @@ function turbo_idamax(v::AbstractVector)
 end
 turbo_finder(v) = turbo_idamax(v)[1]
 
-# Build a closure around reclu's compiled NEON kernel
-#   int idamax_neon_algo_a_u4(const double *a, const int *n)
+# Build a closure around reclu's compiled find_pivot_c kernel
+#   int32_t find_pivot_c(const double *a, int32_t n)
 # resolving the symbol once. Returns nothing if the library or symbol is
 # unavailable, so the rest of the script still runs without it. `pointer(a)`
 # (under GC.@preserve) hands the kernel the column directly -- a contiguous
-# column view is unit-stride -- avoiding a per-call copy of the view.
-function make_neon_finder(lib)
+# column view is unit-stride -- avoiding a per-call copy of the view. Note n is
+# passed by value (int32_t), not by pointer.
+function make_find_pivot_c_finder(lib)
     lib === nothing && return nothing
     fptr = try
-        Libdl.dlsym(Libdl.dlopen(lib), :idamax_neon_algo_a_u4)
+        Libdl.dlsym(Libdl.dlopen(lib), :find_pivot_c)
     catch
         return nothing
     end
     return function (a::AbstractVector{Float64})
-        n = Ref{Cint}(length(a))
         idx = GC.@preserve a ccall(fptr, Cint,
-                                   (Ptr{Float64}, Ref{Cint}), pointer(a), n)
+                                   (Ptr{Float64}, Cint), pointer(a), length(a))
         return Int(idx)
     end
 end
@@ -124,8 +125,8 @@ finders = Pair{String, Function}[
     "turbo"   => turbo_finder,
 ]
 const LIBRECLU = find_lib(["libreclu", "reclu"], "RECLU_LIB")
-let neon = make_neon_finder(LIBRECLU)
-    neon === nothing || push!(finders, "neon" => neon)
+let fpc = make_find_pivot_c_finder(LIBRECLU)
+    fpc === nothing || push!(finders, "find_pivot_c" => fpc)
 end
 
 @info "Benchmarking idamax variants" mode = MODE variants = first.(finders) LIBRECLU
