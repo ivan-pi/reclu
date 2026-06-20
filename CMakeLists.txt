@@ -17,7 +17,6 @@ option(RECLU_BUILD_CXX_BENCH "Build the C++ kernel micro-benchmarks (fetches Goo
 option(RECLU_EXPORT_LAPACK_SYMBOLS
     "Export drop-ins under the bare LAPACK names dgetf2/dgetrf (otherwise reclu_dgetf2/reclu_dgetrf)"
     OFF)
-option(RECLU_USE_DO_CONCURRENT "Use do concurrent for the column scaling in the unblocked LU" ON)
 
 # Compile-time selection of the rank-1 trailing-update kernel for the *Fortran*
 # unblocked LU (reclu_lu). The named procedure comes from
@@ -35,9 +34,9 @@ set(RECLU_RANK1_KERNEL "dger_c" CACHE STRING
 
 # Use the architecture-opaque C dger_c kernel (AVX2/NEON/scalar, selected in
 # dger.hpp) for the *C++* LU trailing-submatrix update, in place of the
-# #pragma omp simd loop in generic_lu.cpp. (The Fortran kernel is now chosen with
-# RECLU_RANK1_KERNEL above.) Turn OFF -- together with RECLU_USE_ISPC /
-# RECLU_USE_VECTORCLASS -- to compile in no SIMD-intrinsic update path at all.
+# #pragma omp simd loop in generic_lu.cpp. Turn OFF -- together with
+# RECLU_USE_ISPC / RECLU_USE_VECTORCLASS -- to compile in no SIMD-intrinsic
+# update path at all.
 option(RECLU_USE_DGER_C "Use the C dger_c kernel (AVX2/NEON/scalar) in the C++ LU trailing update (otherwise the scalar baseline)" ON)
 
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
@@ -99,9 +98,6 @@ target_link_libraries(reclu PUBLIC BLAS::BLAS)
 
 if(RECLU_EXPORT_LAPACK_SYMBOLS)
     target_compile_definitions(reclu PRIVATE RECLU_EXPORT_LAPACK_SYMBOLS=1)
-endif()
-if(RECLU_USE_DO_CONCURRENT)
-    target_compile_definitions(reclu PRIVATE USE_DO_CONCURRENT=1)
 endif()
 if(RECLU_USE_DGER_C)
     target_compile_definitions(reclu PRIVATE RECLU_USE_DGER_C=1)

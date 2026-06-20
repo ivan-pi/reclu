@@ -16,18 +16,15 @@
 !
 ! x is dimensioned x(m) explicitly -- pinning the extent helps the compiler.
 
-    ! Classic j-i nested loops; the pivot-row entry is hoisted out of the inner
-    ! loop, mirroring the reference DGETF2 update.
+    ! Classic j-i nested loops, mirroring the reference DGETF2 update.
     subroutine dger_nested(m, n, a, lda, x, y, incy)
         integer,  intent(in)    :: m, n, lda, incy
         real(dp), intent(in)    :: x(m), y(*)
         real(dp), intent(inout) :: a(lda,*)
-        integer  :: i, j
-        real(dp) :: yj
+        integer :: i, j
         do j = 1, n
-            yj = y(1 + (j-1)*incy)
             do i = 1, m
-                a(i,j) = a(i,j) - x(i)*yj
+                a(i,j) = a(i,j) - x(i)*y(1 + (j-1)*incy)
             end do
         end do
     end subroutine
@@ -52,7 +49,7 @@
         real(dp), intent(inout) :: a(lda,*)
         integer :: j
         do j = 1, n
-            a(1:m,j) = a(1:m,j) - y(1 + (j-1)*incy)*x(1:m)
+            a(:m,j) = a(:m,j) - y(1 + (j-1)*incy)*x
         end do
     end subroutine
 
