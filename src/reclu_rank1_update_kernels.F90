@@ -8,7 +8,6 @@ module reclu_rank1_update_kernels
     !!
     !! Their shared semantics are pinned by test/test_rank1_update.F90.
     use iso_fortran_env, only: dp => real64
-    use iso_c_binding,   only: c_int, c_double
     implicit none
     private
 
@@ -26,6 +25,10 @@ module reclu_rank1_update_kernels
             real(dp), intent(inout) :: a(lda,*)
         end subroutine
     end interface
+
+    ! dger_c is the external C kernel (src/dger.cpp), declared here so it can be
+    ! re-exported and passed as a rank1_update_kernel like the included kernels.
+#include "dger_c_interface.inc"
 
 contains
 

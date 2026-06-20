@@ -26,6 +26,12 @@ module reclu
 
     public :: reclu_lu, reclu_lu_cxx, reclu_lu_flops
 
+    ! Explicit interface for the external C rank-1 update kernel dger_c, the
+    ! default RECLU_RANK1_UPDATE (called below in update_trailing). The other
+    ! kernels are contained procedures from rank1_update_kernels.inc; dger_c is
+    ! external (src/dger.cpp), so it needs this interface in scope instead.
+#include "dger_c_interface.inc"
+
 contains
 
     subroutine reclu_lu(m, n, A, lda, ipiv, info)
