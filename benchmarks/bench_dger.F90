@@ -1,8 +1,12 @@
 program bench_dger
+    !! Micro-benchmark for the rank-1 trailing-update kernels, timed in the
+    !! in-place (m, n, a, lda, x, y, incy) form they run in inside reclu_lu. The
+    !! sweep uses square contiguous blocks (lda = n, incy = 1); the strided
+    !! incy /= 1 / lda > m paths are covered for correctness in
+    !! test/test_rank1_update.F90.
     use iso_fortran_env, only: dp => real64, int64
-    use reclu_rank1_update_kernels, only: rank1_update_kernel, dger_nested, dger_col, &
-        dger_dc, dger_forall, dger_arr, dger_elem, dger_pack, dger_ptr_matmul, &
-        dger_reshape, dger_c
+    use reclu_rank1_update_kernels, only: rank1_update_kernel, &
+        dger_nested, dger_dc, dger_col, dger_forall, dger_blas, dger_c
     use reclu_benchmark_utils, only: parse_args, next_reps
     implicit none
 
@@ -16,50 +20,32 @@ program bench_dger
     real(dp), parameter :: check_tol = 1.0e-12_dp
 
     real(dp), allocatable :: A(:,:), A_ref(:,:), x(:), y(:)
-    real(dp) :: alpha
-    integer  :: n, k, i
+    integer  :: n, k, i, j
 
-    ! Set by the timing helpers, read by `report` (host association) so the
+    ! Set by the timing helper, read by `report` (host association) so the
     ! iteration count and wall time behind each rate can be printed too.
     integer  :: last_reps
     real(dp) :: last_time
 
-    interface
-        subroutine dger(m, n, alpha, x, incx, y, incy, a, lda)
-            import :: dp
-            integer,  intent(in)    :: m, n, incx, incy, lda
-            real(dp), intent(in)    :: alpha, x(*), y(*)
-            real(dp), intent(inout) :: a(lda,*)
-        end subroutine
-    end interface
-
     call parse_args(default_sizes, sizes, min_time)
 
-    ! dger_c is now subtract-only (A -= x*y^T, the DGETF2 update); driving every
-    ! variant -- and the reference BLAS DGER -- with alpha = -1 keeps the
-    ! correctness comparison consistent across all of them.
-    alpha = -1.0_dp
-
     ! --- Correctness checks ---
+    ! Reference A_ref(i,j) = -x(i)*y(j) (all kernels start from a zeroed block).
     allocate(A(3,4), A_ref(3,4), x(3), y(4))
     x = [1.0_dp, 2.0_dp, 3.0_dp]
     y = [1.0_dp, 2.0_dp, 3.0_dp, 4.0_dp]
-    A_ref = 0.0_dp
-    call dger_dc(alpha, A_ref, x, y)
+    do j = 1, 4
+        do i = 1, 3
+            A_ref(i,j) = -x(i)*y(j)
+        end do
+    end do
 
-    A = 0.0_dp; call dger(3,4,alpha,x,1,y,1,A,3)
-    call assert_close("dger",         A, A_ref, check_tol)
-    A = 0.0_dp; call dger_c(alpha, A, x, y)
-    call assert_close("dger_c",       A, A_ref, check_tol)
-    A = 0.0_dp; call dger_nested(alpha,A,x,y);  call assert_close("dger_nested",  A, A_ref, check_tol)
-    A = 0.0_dp; call dger_col(alpha,A,x,y);     call assert_close("dger_col",     A, A_ref, check_tol)
-    A = 0.0_dp; call dger_dc(alpha,A,x,y);      call assert_close("dger_dc",      A, A_ref, check_tol)
-    A = 0.0_dp; call dger_forall(alpha,A,x,y);  call assert_close("dger_forall",  A, A_ref, check_tol)
-    A = 0.0_dp; call dger_arr(alpha,A,x,y);     call assert_close("dger_arr",     A, A_ref, check_tol)
-    A = 0.0_dp; call dger_elem(alpha,A,x,y);    call assert_close("dger_elem",    A, A_ref, check_tol)
-    A = 0.0_dp; call dger_pack(alpha,A,x,y);    call assert_close("dger_pack",    A, A_ref, check_tol)
-    A = 0.0_dp; call dger_ptr_matmul(alpha,A,x,y); call assert_close("dger_ptr_matmul", A, A_ref, check_tol)
-    A = 0.0_dp; call dger_reshape(alpha,A,x,y); call assert_close("dger_reshape", A, A_ref, check_tol)
+    call check("dger_nested", dger_nested, A, A_ref, x, y)
+    call check("dger_dc",     dger_dc,     A, A_ref, x, y)
+    call check("dger_col",    dger_col,    A, A_ref, x, y)
+    call check("dger_forall", dger_forall, A, A_ref, x, y)
+    call check("dger_blas",   dger_blas,   A, A_ref, x, y)
+    call check("dger_c",      dger_c,      A, A_ref, x, y)
     print '(A)', "All correctness checks passed."
     deallocate(A, A_ref, x, y)
     print '()'
@@ -79,15 +65,12 @@ program bench_dger
             y(i) = real(i, dp)
         end do
 
-        ! Only the loop-based kernels are timed; the whole-array spread/reshape/
-        ! matmul variants stay in the correctness checks above but are too slow
-        ! to be worth timing.
-        call report(n, "dger",         bench_blas(n, n, alpha, A, n, x, 1, y, 1))
-        call report(n, "dger_c",       bench(dger_c,      alpha, A, x, y))
-        call report(n, "dger_nested",  bench(dger_nested,  alpha, A, x, y))
-        call report(n, "dger_col",     bench(dger_col,     alpha, A, x, y))
-        call report(n, "dger_dc",      bench(dger_dc,      alpha, A, x, y))
-        call report(n, "dger_forall",  bench(dger_forall,  alpha, A, x, y))
+        call report(n, "dger_blas",   bench(dger_blas,   A, x, y))
+        call report(n, "dger_c",      bench(dger_c,      A, x, y))
+        call report(n, "dger_nested", bench(dger_nested, A, x, y))
+        call report(n, "dger_col",    bench(dger_col,    A, x, y))
+        call report(n, "dger_dc",     bench(dger_dc,     A, x, y))
+        call report(n, "dger_forall", bench(dger_forall, A, x, y))
         print '()'
 
         deallocate(A, x, y)
@@ -103,19 +86,21 @@ contains
             n, name, gflops, last_reps, last_time
     end subroutine
 
-    real(dp) function bench(routine, alpha, a, x, y)
+    ! Times `routine` on a square contiguous block (lda = n, incy = 1).
+    real(dp) function bench(routine, a, x, y)
         procedure(rank1_update_kernel) :: routine
-        real(dp), intent(in)    :: alpha, x(:), y(:)
         real(dp), intent(inout) :: a(:,:)
+        real(dp), intent(in)    :: x(:), y(:)
         integer(int64) :: t0, t1, rate
-        integer        :: reps, i
+        integer        :: reps, i, m, n
         real(dp)       :: elapsed
+        m = size(a,1); n = size(a,2)
         reps = 1
         do
             a = 0.0_dp
             call system_clock(t0, rate)
             do i = 1, reps
-                call routine(alpha, a, x, y)
+                call routine(m, n, a, m, x, y, 1)
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
@@ -124,40 +109,19 @@ contains
         end do
         last_reps = reps
         last_time = elapsed
-        bench = 2.0_dp * size(a,1) * size(a,2) * reps / (elapsed * 1.0e9_dp)
+        bench = 2.0_dp * m * n * reps / (elapsed * 1.0e9_dp)
     end function
 
-    ! Uses the full BLAS calling convention so non-unit incx/incy need no copy.
-    real(dp) function bench_blas(m, n, alpha, a, lda, x, incx, y, incy)
-        integer,  intent(in)    :: m, n, incx, incy, lda
-        real(dp), intent(in)    :: alpha, x(*), y(*)
-        real(dp), intent(inout) :: a(lda,*)
-        integer(int64) :: t0, t1, rate
-        integer        :: reps, i
-        real(dp)       :: elapsed
-        reps = 1
-        do
-            a(1:m, 1:n) = 0.0_dp
-            call system_clock(t0, rate)
-            do i = 1, reps
-                call dger(m, n, alpha, x, incx, y, incy, a, lda)
-            end do
-            call system_clock(t1)
-            elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= min_time .or. reps >= huge(reps)) exit
-            reps = next_reps(reps, elapsed, min_time)
-        end do
-        last_reps = reps
-        last_time = elapsed
-        bench_blas = 2.0_dp * m * n * reps / (elapsed * 1.0e9_dp)
-    end function
-
-    subroutine assert_close(name, got, expected, tol)
-        character(*), intent(in) :: name
-        real(dp), intent(in) :: got(:,:), expected(:,:), tol
+    subroutine check(name, kernel, a, expected, x, y)
+        character(len=*), intent(in)   :: name
+        procedure(rank1_update_kernel) :: kernel
+        real(dp), intent(inout) :: a(:,:)
+        real(dp), intent(in)    :: expected(:,:), x(:), y(:)
         real(dp) :: err
-        err = maxval(abs(got - expected))
-        if (err > tol) then
+        a = 0.0_dp
+        call kernel(size(a,1), size(a,2), a, size(a,1), x, y, 1)
+        err = maxval(abs(a - expected))
+        if (err > check_tol) then
             write(*, '(A,1X,A,1X,ES12.5)') "FAIL:", trim(name), err
             error stop 1
         end if
