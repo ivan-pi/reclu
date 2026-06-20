@@ -33,11 +33,14 @@
 #                        Pass -DBLAS_LIBRARIES=PATH to point CMake straight at a
 #                        specific BLAS library (.so/.dylib/.a)
 #       --no-archive     Leave the results directory in place, skip the tarball
-#       --anon           Do not record hostname / username in the metadata
 #   -h, --help           Show this help and exit
 #
 # On success it prints the path of a tar.gz archive (e.g.
 # reclu-results-x86_64-linux-20260619.tar.gz). Mail/upload that one file.
+#
+# The metadata is deliberately minimal -- OS family, CPU, toolchain, and BLAS
+# info only. It records no hostname, user name, exact OS build, or other
+# identifying details.
 #
 set -eu
 
@@ -57,10 +60,9 @@ cxxflags=""
 bla_vendor=""
 blas_libraries=""
 make_archive=1
-anon=0
 
 usage() {
-    sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -75,7 +77,6 @@ while [ $# -gt 0 ]; do
         --bla-vendor)    bla_vendor=$2; shift 2 ;;
         --blas-libraries) blas_libraries=$2; shift 2 ;;
         --no-archive)    make_archive=0; shift ;;
-        --anon)          anon=1; shift ;;
         -h|--help)       usage; exit 0 ;;
         *) echo "collect.sh: unknown option '$1' (try --help)" >&2; exit 2 ;;
     esac
@@ -158,19 +159,12 @@ fi
 # ---------------------------------------------------------------------------
 log "Collecting machine + toolchain metadata"
 
-meta "reclu collect" "$stamp UTC"
-meta "schema" "1"
-if [ "$anon" -eq 0 ]; then
-    meta "host" "$(hostname 2>/dev/null || echo unknown)"
-    meta "user" "${USER:-${LOGNAME:-unknown}}"
-fi
+# Keep this minimal: OS family, CPU, toolchain, and BLAS info only. We do not
+# record hostname, user name, the exact OS build (uname -a / sw_vers), or other
+# identifying details that collaborators consider sensitive.
+meta "collected" "$stamp UTC"
 meta "os" "$os"
 meta "arch" "$arch"
-meta "uname" "$(uname -a 2>/dev/null || echo unknown)"
-
-if [ "$os" = Darwin ] && have sw_vers; then
-    meta "macos" "$(sw_vers -productVersion 2>/dev/null || echo unknown)"
-fi
 
 # CPU description and core counts, per platform.
 cpu_model="unknown"
@@ -181,9 +175,6 @@ if [ "$os" = Linux ]; then
         [ -n "$cpu_model" ] || cpu_model=$(awk -F: '/^Hardware|^CPU part|^Model/ {print $2; exit}' /proc/cpuinfo | sed 's/^ *//')
     fi
     have nproc && ncpu=$(nproc)
-    if have lscpu; then
-        lscpu >"$data_dir/lscpu.txt" 2>/dev/null || true
-    fi
 elif [ "$os" = Darwin ]; then
     have sysctl && cpu_model=$(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo unknown)
     have sysctl && ncpu=$(sysctl -n hw.ncpu 2>/dev/null || echo unknown)
@@ -200,13 +191,10 @@ if [ -n "$cxx" ]; then
     cxx_ver=$("$cxx" --version 2>/dev/null | head -n1 || echo unknown)
     meta "cxx_version" "$cxx_ver"
 fi
-have cmake && meta "cmake_version" "$(cmake --version 2>/dev/null | head -n1)"
 
-# Git provenance, so a result can be tied to an exact source state.
+# Git commit, so a result can be tied to an exact source state.
 if have git && git -C "$repo_root" rev-parse --git-dir >/dev/null 2>&1; then
-    meta "git_describe" "$(git -C "$repo_root" describe --always --dirty --tags 2>/dev/null || echo unknown)"
     meta "git_commit" "$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || echo unknown)"
-    meta "git_branch" "$(git -C "$repo_root" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 fi
 
 # ---------------------------------------------------------------------------

@@ -18,6 +18,16 @@ later from the collected `.dat` tables.
 ./benchmarks/collect.sh --quick
 ```
 
+`collect.py` is an equivalent harness that also runs on Windows (the shell
+script is POSIX-only). It takes the same options — run
+`python3 benchmarks/collect.py --help` — and additionally supports
+`--run-tests` (build with tests and run ctest) and `--generator` (e.g.
+`--generator Ninja`, the default on Windows):
+
+```sh
+python3 benchmarks/collect.py --quick
+```
+
 It prints the path of an archive named after the architecture and date, e.g.
 `reclu-results-x86_64-linux-20260619.tar.gz`. Inside:
 
@@ -25,8 +35,11 @@ It prints the path of an archive named after the architecture and date, e.g.
 | ---------------------- | ---------------------------------------------------- |
 | `metadata.txt`         | CPU, OS, compiler/BLAS versions, compiler flags, git commit |
 | `data/bench_*.dat`     | The gnuplot-friendly tables from each benchmark      |
-| `data/lscpu.txt`       | Full CPU description (Linux)                          |
 | `cmake-configure.log`  | Configure log (records which BLAS/LAPACK was found)  |
+
+The metadata is deliberately minimal — OS family, CPU, toolchain, and BLAS
+info only. It records no hostname, user name, exact OS build, or other
+identifying details.
 
 The script auto-detects the compilers (override with `FC`/`CXX`). Some useful
 flags:
@@ -40,7 +53,6 @@ flags:
 - `--bla-vendor OpenBLAS` — pin a BLAS backend, or `--blas-libraries
   /path/to/libblas.so` to point CMake straight at a specific library.
 - `--min-time SEC` — per-point timing budget; `--quick` for a fast smoke test.
-- `--anon` — omit host/user from the metadata.
 
 **Run `./benchmarks/collect.sh --help` to see all available options.**
 
