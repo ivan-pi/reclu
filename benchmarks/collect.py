@@ -9,8 +9,6 @@ prerequisites -- a Fortran compiler, a C++ compiler, CMake (>= 3.15), and
 BLAS. gnuplot is not required; plots are made later from the .dat tables.
 """
 
-from __future__ import annotations
-
 import argparse
 import datetime as dt
 import os
@@ -39,19 +37,23 @@ QUICK_RANGES = {
 FULL_RANGES = {"bench_lu": ("8", "500", "16")}  # others use their own default sweep
 
 
-def log(message: str) -> None:
+def log(message):
+    """Print a progress line to stderr."""
     print(f"==> {message}", file=sys.stderr)
 
 
-def have(command: str) -> bool:
+def have(command):
+    """True if command is on PATH."""
     return shutil.which(command) is not None
 
 
-def pick_compiler(explicit: str | None, env_name: str, candidates: tuple[str, ...]) -> str | None:
+def pick_compiler(explicit, env_name, candidates):
+    """First of: explicit choice, env var, or an available candidate."""
     return explicit or os.environ.get(env_name) or next((c for c in candidates if have(c)), None)
 
 
-def version_line(command: str) -> str:
+def version_line(command):
+    """First non-empty line of `command --version`."""
     try:
         out = subprocess.run([command, "--version"], capture_output=True, text=True, errors="replace")
     except OSError:
@@ -62,7 +64,8 @@ def version_line(command: str) -> str:
     return "unknown"
 
 
-def cpu_model(system: str) -> str:
+def cpu_model(system):
+    """Human-readable CPU name for the current platform."""
     if system == "Linux":
         cpuinfo = Path("/proc/cpuinfo")
         if cpuinfo.is_file():
@@ -80,7 +83,7 @@ def cpu_model(system: str) -> str:
     return platform.processor() or "unknown"
 
 
-def run(command: list[str], log_path: Path | None = None) -> None:
+def run(command, log_path=None):
     """Run a command, streaming output to the console and optionally a log."""
     log("Running: " + subprocess.list2cmdline(command))
     if log_path is None:
@@ -89,14 +92,14 @@ def run(command: list[str], log_path: Path | None = None) -> None:
     with log_path.open("w", encoding="utf-8") as handle:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, errors="replace")
-        for line in process.stdout:  # type: ignore[union-attr]
+        for line in process.stdout:
             sys.stdout.write(line)
             handle.write(line)
         if process.wait() != 0:
             raise subprocess.CalledProcessError(process.returncode, command)
 
 
-def detect_blas_lapack(configure_log: Path, build_dir: Path) -> tuple[str, str]:
+def detect_blas_lapack(configure_log, build_dir):
     """Read the BLAS/LAPACK CMake resolved, preferring the configure log lines."""
     blas = lapack = ""
     if configure_log.is_file():
@@ -115,7 +118,8 @@ def detect_blas_lapack(configure_log: Path, build_dir: Path) -> tuple[str, str]:
     return blas or "unknown", lapack or "(not found)"
 
 
-def find_benchmark(build_dir: Path, name: str) -> Path | None:
+def find_benchmark(build_dir, name):
+    """Locate a built benchmark executable under the build dir."""
     exe = name + (".exe" if os.name == "nt" else "")
     direct = [build_dir / "benchmarks" / exe, build_dir / "benchmarks" / "Release" / exe]
     for candidate in direct:
@@ -124,7 +128,8 @@ def find_benchmark(build_dir: Path, name: str) -> Path | None:
     return next((p for p in build_dir.rglob(exe) if p.is_file()), None)
 
 
-def parse_args(argv: list[str]) -> argparse.Namespace:
+def parse_args(argv):
+    """Parse the command-line options."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("-o", "--output", type=Path, default=REPO_ROOT / "reclu-results",
                         help="directory to write results into (default: %(default)s)")
@@ -148,7 +153,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return args
 
 
-def main(argv: list[str]) -> int:
+def main(argv):
+    """Configure, build, benchmark, and archive; return a process exit code."""
     args = parse_args(argv)
     output_dir = args.output.resolve()
     build_dir = args.build_dir.resolve()
@@ -183,7 +189,7 @@ def main(argv: list[str]) -> int:
     tag = f"{arch}-{os_tag}-{now:%Y%m%d}"
 
     # Build the metadata table. (Configure-time fields appended after configure.)
-    meta: dict[str, str] = {
+    meta = {
         "collected": f"{now:%Y%m%d-%H%M%S} UTC",
         "os": system,
         "arch": arch,
