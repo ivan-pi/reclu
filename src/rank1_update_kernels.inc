@@ -12,7 +12,10 @@
 ! entry directly, no copy), x is the contiguous pivot column (incx = 1), and y is
 ! the pivot row read with stride incy. The DGETF2 -1 scale is baked in, so there
 ! is no alpha argument; the BLAS adapter supplies alpha = -1. The including scope
-! must provide `dp` (and, for dger_c, c_int/c_double) by host association.
+! must provide `dp` by host association.
+!
+! This file holds the Fortran/BLAS kernels (dger_nested, dger_dc, dger_col,
+! dger_forall, dger_blas); the C kernel dger_c is external (dger_c_interface.inc).
 !
 ! x is dimensioned x(m) explicitly -- pinning the extent helps the compiler.
 
@@ -79,21 +82,4 @@
             end subroutine
         end interface
         call dger(m, n, -1.0_dp, x, 1, y, incy, a, lda)
-    end subroutine
-
-    ! Architecture-opaque C dger_c kernel (AVX2/NEON/scalar, selected at compile
-    ! time in dger.hpp). Subtract-only with the -1 scale baked in on the C side.
-    subroutine dger_c(m, n, a, lda, x, y, incy)
-        integer,  intent(in)    :: m, n, lda, incy
-        real(dp), intent(in)    :: x(m), y(*)
-        real(dp), intent(inout) :: a(lda,*)
-        interface
-            subroutine dger_c_ext(m, n, x, y, incy, a, lda) bind(c, name="dger_c")
-                import :: c_int, c_double
-                integer(c_int), value         :: m, n, incy, lda
-                real(c_double), intent(in)    :: x(*), y(*)
-                real(c_double), intent(inout) :: a(*)
-            end subroutine
-        end interface
-        call dger_c_ext(m, n, x, y, incy, a, lda)
     end subroutine
