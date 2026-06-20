@@ -18,6 +18,16 @@ later from the collected `.dat` tables.
 ./benchmarks/collect.sh --quick
 ```
 
+`collect.py` is an equivalent harness that also runs on Windows (the shell
+script is POSIX-only). It takes the same options — run
+`python3 benchmarks/collect.py --help` — and additionally supports
+`--run-tests` (build with tests and run ctest) and `--generator` (e.g.
+`--generator Ninja`, the default on Windows):
+
+```sh
+python3 benchmarks/collect.py --quick
+```
+
 It prints the path of an archive named after the architecture and date, e.g.
 `reclu-results-x86_64-linux-20260619.tar.gz`. Inside:
 
