@@ -133,6 +133,31 @@ falls back to its built-in default size list.
 See each program's `--help` for its usage summary (`bench_crossover` also takes
 `--crossover` and `--kernel`).
 
+## Level-3 BLAS upper bounds (`bench_lu`)
+
+`bench_lu` also times square `dgemm` (`C := C - A*B`, `2n³` flop) and `dtrsm`
+(`solve L*X = B` in place, `n³` flop) at each size, reported as the `dgemm` and
+`dtrsm` rows. They are the level-3 building blocks of a blocked/recursive LU, so
+their rates are practical **upper bounds** on what the LU kernels can reach on
+the linked BLAS — and since they come from whichever BLAS was found at configure
+time, swapping the BLAS backend (`--bla-vendor`, `--blas-libraries`) shifts the
+ceiling visibly on the same plot. `plot_bench_lu.gp` plots them alongside the LU
+curves by default.
+
+## Leading-dimension padding (`BENCH_LU_PAD`)
+
+Column alignment is a known source of measurement bias for the SIMD kernels, so
+`bench_lu` can pad the leading dimension. Set the `BENCH_LU_PAD` environment
+variable to a positive integer `p` to use `lda = n + p` for every size; leaving
+it unset (or empty) keeps `lda = n`. The chosen padding is echoed as a `#`
+comment line at the top of the table, and the `lda` column always records the
+value actually used.
+
+```sh
+# pad the leading dimension by 8 elements (lda = n + 8)
+BENCH_LU_PAD=8 ./build/benchmarks/bench_lu --min-time 0.2 128 1024 128 > lu.dat
+```
+
 ## Julia packages
 
 Beyond the standard library (`LinearAlgebra`, `Libdl`, `Printf`, `Random`),

@@ -1,19 +1,38 @@
 !! Micro-benchmark for the project's LU factorizations. Times the public
 !! reclu_lu (unblocked) routine on a square-size sweep and, when available, the
 !! recursively blocked reclu_rlu and the reference LAPACK DGETRF alongside it.
+!!
+!! Two level-3 BLAS kernels, DGEMM and DTRSM, are timed as well. They are the
+!! building blocks of a blocked/recursive LU, so their rates are practical upper
+!! bounds on what any LU built on this BLAS can reach -- and, because they come
+!! from whichever BLAS was linked, they make that library's ceiling visible on
+!! the same plot.
+!!
+!! Leading-dimension padding can be requested through the BENCH_LU_PAD
+!! environment variable: undefined (or empty) means no padding (lda = n), a
+!! positive integer p sets lda = n + p for every size. Alignment of the columns
+!! is a known source of measurement bias for SIMD kernels, so exposing it as a
+!! deliberate, documented factor (rather than always lda = n) lets it be varied
+!! and reported instead of hiding in the result.
 program lu_bench
     use iso_fortran_env, only: dp => real64, int64
     use reclu, only: reclu_lu, reclu_lu_cxx, reclu_lu_flops
-    use reclu_recursive, only: reclu_rlu
+    use reclu_recursive, only: reclu_rlu, dtrsm, dgemm
     use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps, fill_tiled
     implicit none
 
     integer, allocatable :: sizes(:), default_sizes(:)
     real(dp) :: min_time
 
-    integer :: n, lda, k
+    integer :: n, lda, k, pad
     integer :: last_reps
     real(dp) :: last_time
+
+    ! Fixed operands for the DGEMM/DTRSM upper-bound kernels, (re)built per size
+    ! by setup_gemm/setup_trsm and read by the gemm_wrap/trsm_wrap adapters via
+    ! host association. The per-rep mutated matrix (C for DGEMM, B for DTRSM) is
+    ! supplied by bench() as the usual work slice.
+    real(dp), allocatable :: gemm_a(:,:), gemm_b(:,:), trsm_a(:,:)
 
 #ifdef RECLU_BENCH_HAS_LAPACK
     interface
@@ -41,14 +60,17 @@ program lu_bench
     ! 8, 24, 40, ..., 488 (standard Fortran do-loop semantics, inclusive STOP).
     default_sizes = inclusive_range(8, 500, 16)
     call parse_args(default_sizes, sizes, min_time)
+    pad = read_pad()
 
+    if (pad > 0) write(*, '(A,I0,A)') &
+        "# BENCH_LU_PAD = ", pad, "  (lda = n + pad)"
     write(*, '(A6, 2X, A6, 2X, A, T34, A9, 2X, A12, 2X, A12)') &
         "n", "lda", "kernel", "GFLOP/s", "iters", "time(s)"
     write(*, '(A)') repeat('-', 70)
 
     do k = 1, size(sizes)
         n = sizes(k)
-        lda = n
+        lda = n + pad
 
         call report(n, lda, "reclu", bench(reclu_lu, n, n, lda))
         call report(n, lda, "reclu_cxx", bench(reclu_lu_cxx, n, n, lda))
@@ -56,6 +78,15 @@ program lu_bench
 #ifdef RECLU_BENCH_HAS_LAPACK
         call report(n, lda, "dgetrf", bench(dgetrf, n, n, lda, initial_reps=3))
 #endif
+        ! Level-3 BLAS upper bounds (square shapes the size of the problem).
+        call setup_gemm(n, lda)
+        call report(n, lda, "dgemm", &
+            bench(gemm_wrap, n, n, lda, initial_reps=3, &
+                  flops_override=2.0_dp*real(n,dp)**3))
+        call setup_trsm(n, lda)
+        call report(n, lda, "dtrsm", &
+            bench(trsm_wrap, n, n, lda, initial_reps=3, &
+                  flops_override=real(n,dp)**3))
         print '()'
     end do
 
@@ -72,6 +103,74 @@ contains
         call reclu_rlu(m, n, a, lda, ipiv, info)
     end subroutine
 
+    ! Adapter presenting a square DGEMM (C := C - A*B, all n-by-n) through the
+    ! lu_factor_proc interface: `a` is the per-rep C, A and B are the fixed
+    ! gemm_a/gemm_b operands. ipiv is unused; flop count is 2*n^3.
+    subroutine gemm_wrap(m, n, a, lda, ipiv, info)
+        integer,  intent(in)    :: m, n, lda
+        real(dp), intent(inout) :: a(lda,n)
+        integer,  intent(inout) :: ipiv(*)
+        integer,  intent(out)   :: info
+        call dgemm('N', 'N', m, n, n, -1.0_dp, gemm_a, lda, gemm_b, lda, &
+                   1.0_dp, a, lda)
+        info = 0
+    end subroutine
+
+    ! Adapter presenting a square DTRSM (solve L*X = B in place, L unit-lower
+    ! n-by-n, B n-by-n) through the lu_factor_proc interface: `a` is the per-rep
+    ! B, L is the fixed trsm_a operand. ipiv is unused; flop count is n^3.
+    subroutine trsm_wrap(m, n, a, lda, ipiv, info)
+        integer,  intent(in)    :: m, n, lda
+        real(dp), intent(inout) :: a(lda,n)
+        integer,  intent(inout) :: ipiv(*)
+        integer,  intent(out)   :: info
+        call dtrsm('L', 'L', 'N', 'U', m, n, 1.0_dp, trsm_a, lda, a, lda)
+        info = 0
+    end subroutine
+
+    ! (Re)allocate and fill the fixed DGEMM operands A, B for size nn (leading
+    ! dimension ld). Padding rows are filled too but never referenced.
+    subroutine setup_gemm(nn, ld)
+        integer, intent(in) :: nn, ld
+        if (allocated(gemm_a)) deallocate(gemm_a)
+        if (allocated(gemm_b)) deallocate(gemm_b)
+        allocate(gemm_a(ld, nn), gemm_b(ld, nn))
+        call random_number(gemm_a)
+        call random_number(gemm_b)
+        gemm_a = 2.0_dp * gemm_a - 1.0_dp
+        gemm_b = 2.0_dp * gemm_b - 1.0_dp
+    end subroutine
+
+    ! (Re)allocate and fill the fixed DTRSM operand. Only the strictly-lower part
+    ! is read (diag = 'U', unit diagonal), so random entries keep the solve
+    ! well-behaved without needing an explicit diagonal.
+    subroutine setup_trsm(nn, ld)
+        integer, intent(in) :: nn, ld
+        if (allocated(trsm_a)) deallocate(trsm_a)
+        allocate(trsm_a(ld, nn))
+        call random_number(trsm_a)
+        trsm_a = 2.0_dp * trsm_a - 1.0_dp
+    end subroutine
+
+    ! Leading-dimension padding from BENCH_LU_PAD: unset/empty -> 0 (lda = n);
+    ! otherwise a positive integer. Any other value is a hard error.
+    integer function read_pad() result(pad)
+        character(len=64) :: val
+        integer :: length, status, ios
+        pad = 0
+        call get_environment_variable("BENCH_LU_PAD", val, length, status)
+        if (status > 0 .or. length == 0) return   ! unset, unsupported, or empty
+        if (length > len(val)) then
+            write(*, '(A)') "ERROR: BENCH_LU_PAD value is too long"
+            error stop 1
+        end if
+        read(val(:length), *, iostat=ios) pad
+        if (ios /= 0 .or. pad <= 0) then
+            write(*, '(A)') "ERROR: BENCH_LU_PAD must be a positive integer"
+            error stop 1
+        end if
+    end function
+
     subroutine report(n, lda, name, gflops)
         integer,          intent(in) :: n, lda
         character(len=*), intent(in) :: name
@@ -80,10 +179,11 @@ contains
             n, lda, name, gflops, last_reps, last_time
     end subroutine
 
-    real(dp) function bench(routine, m, n, lda, initial_reps)
+    real(dp) function bench(routine, m, n, lda, initial_reps, flops_override)
         procedure(lu_factor_proc) :: routine
         integer,  intent(in) :: m, n, lda
         integer,  intent(in), optional :: initial_reps
+        real(dp), intent(in), optional :: flops_override
         integer,  parameter :: ntiles = 16
         real(dp), allocatable :: work(:,:,:), tiles(:,:,:)
         integer,  allocatable :: ipiv(:)
@@ -92,7 +192,11 @@ contains
         real(dp) :: elapsed, flops
 
         allocate(ipiv(min(m,n)))
-        flops = reclu_lu_flops(m, n)
+        if (present(flops_override)) then
+            flops = flops_override
+        else
+            flops = reclu_lu_flops(m, n)
+        end if
         if (present(initial_reps)) then
             reps = initial_reps
         else
