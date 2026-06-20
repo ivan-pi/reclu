@@ -44,13 +44,12 @@ struct Dger {
 // (with BLAS as the upper-bound baseline below).
 struct DgerNaive {
     void operator()(int m, int n,
-                    const double* x, const double* y, int incy,
-                    double* A, int lda) const {
+                    const double* __restrict__ x, const double* __restrict__ y,
+                    int incy, double* __restrict__ A, int lda) const {
         for (int j = 0; j < n; ++j) {
-            const double yj = y[j * incy];
-            double* col = &A[j * lda];
+            double* __restrict__ col = &A[j * lda];
             for (int i = 0; i < m; ++i) {
-                col[i] -= x[i] * yj;
+                col[i] -= x[i] * y[j * incy];
             }
         }
     }
