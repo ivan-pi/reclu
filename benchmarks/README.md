@@ -35,8 +35,11 @@ It prints the path of an archive named after the architecture and date, e.g.
 | ---------------------- | ---------------------------------------------------- |
 | `metadata.txt`         | CPU, OS, compiler/BLAS versions, compiler flags, git commit |
 | `data/bench_*.dat`     | The gnuplot-friendly tables from each benchmark      |
-| `data/lscpu.txt`       | Full CPU description (Linux)                          |
 | `cmake-configure.log`  | Configure log (records which BLAS/LAPACK was found)  |
+
+The metadata is deliberately minimal — OS family, CPU, toolchain, and BLAS
+info only. It records no hostname, user name, exact OS build, or other
+identifying details.
 
 The script auto-detects the compilers (override with `FC`/`CXX`). Some useful
 flags:
@@ -50,7 +53,6 @@ flags:
 - `--bla-vendor OpenBLAS` — pin a BLAS backend, or `--blas-libraries
   /path/to/libblas.so` to point CMake straight at a specific library.
 - `--min-time SEC` — per-point timing budget; `--quick` for a fast smoke test.
-- `--anon` — omit host/user from the metadata.
 
 **Run `./benchmarks/collect.sh --help` to see all available options.**
 

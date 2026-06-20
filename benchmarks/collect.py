@@ -22,7 +22,15 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-FORTRAN_CANDIDATES = ("gfortran", "ifx", "ifort", "flang-new", "flang", "nvfortran", "lfortran")
+FORTRAN_CANDIDATES = (
+    "gfortran",
+    "ifx",
+    "ifort",
+    "flang-new",
+    "flang",
+    "nvfortran",
+    "lfortran",
+)
 CXX_CANDIDATES = ("c++", "g++", "clang++", "icpx", "clang-cl")
 
 BENCHMARKS = ("bench_lu", "bench_dger", "bench_idamax", "bench_idamax_tri")
@@ -49,19 +57,34 @@ def have(command):
 
 def pick_compiler(explicit, env_name, candidates):
     """First of: explicit choice, env var, or an available candidate."""
-    return explicit or os.environ.get(env_name) or next((c for c in candidates if have(c)), None)
+    return (
+        explicit
+        or os.environ.get(env_name)
+        or next((c for c in candidates if have(c)), None)
+    )
+
+
+def capture(command):
+    """Run a command and return its CompletedProcess with text output captured."""
+    return subprocess.run(command, capture_output=True, text=True, errors="replace")
+
+
+def git(*args):
+    """Run git in the repo; return stripped stdout, or None if it fails."""
+    out = capture(["git", "-C", str(REPO_ROOT), *args])
+    return out.stdout.strip() if out.returncode == 0 else None
 
 
 def version_line(command):
     """First non-empty line of `command --version`."""
     try:
-        out = subprocess.run([command, "--version"], capture_output=True, text=True, errors="replace")
+        out = capture([command, "--version"])
     except OSError:
         return "unknown"
-    for line in (out.stdout + out.stderr).splitlines():
-        if line.strip():
-            return line.strip()
-    return "unknown"
+    return next(
+        (s for line in (out.stdout + out.stderr).splitlines() if (s := line.strip())),
+        "unknown",
+    )
 
 
 def cpu_model(system):
@@ -73,13 +96,13 @@ def cpu_model(system):
                 if line.startswith(("model name", "Hardware", "Model")):
                     return line.split(":", 1)[1].strip()
     elif system == "Darwin":
-        out = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True)
+        out = capture(["sysctl", "-n", "machdep.cpu.brand_string"])
         if out.returncode == 0 and out.stdout.strip():
             return out.stdout.strip()
     elif system == "Windows":
-        ident = os.environ.get("PROCESSOR_IDENTIFIER", "").strip()
-        if ident:
-            return ident
+        return (
+            os.environ.get("PROCESSOR_IDENTIFIER", "").strip() or platform.processor()
+        )
     return platform.processor() or "unknown"
 
 
@@ -90,8 +113,13 @@ def run(command, log_path=None):
         subprocess.run(command, check=True)
         return
     with log_path.open("w", encoding="utf-8") as handle:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   text=True, errors="replace")
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
         for line in process.stdout:
             sys.stdout.write(line)
             handle.write(line)
@@ -112,8 +140,11 @@ def detect_blas_lapack(configure_log, build_dir):
         cache = build_dir / "CMakeCache.txt"
         if cache.is_file():
             pattern = re.compile(r"^BLAS_[A-Za-z0-9_]+_LIBRARY:FILEPATH=(.+)$")
-            libs = [m.group(1) for line in cache.read_text(errors="replace").splitlines()
-                    if (m := pattern.match(line)) and "NOTFOUND" not in line]
+            libs = [
+                m.group(1)
+                for line in cache.read_text(errors="replace").splitlines()
+                if (m := pattern.match(line)) and "NOTFOUND" not in line
+            ]
             blas = " ".join(libs)
     return blas or "unknown", lapack or "(not found)"
 
@@ -121,45 +152,81 @@ def detect_blas_lapack(configure_log, build_dir):
 def find_benchmark(build_dir, name):
     """Locate a built benchmark executable under the build dir."""
     exe = name + (".exe" if os.name == "nt" else "")
-    direct = [build_dir / "benchmarks" / exe, build_dir / "benchmarks" / "Release" / exe]
+    direct = [
+        build_dir / "benchmarks" / exe,
+        build_dir / "benchmarks" / "Release" / exe,
+    ]
     for candidate in direct:
         if candidate.is_file():
             return candidate
     return next((p for p in build_dir.rglob(exe) if p.is_file()), None)
 
 
-def parse_args(argv):
-    """Parse the command-line options."""
+def parse_args(argv=None):
+    """Parse the command-line options (argv defaults to sys.argv[1:])."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("-o", "--output", type=Path, default=REPO_ROOT / "reclu-results",
-                        help="directory to write results into (default: %(default)s)")
-    parser.add_argument("-b", "--build-dir", type=Path, default=REPO_ROOT / "build-bench",
-                        help="CMake build directory (default: %(default)s)")
-    parser.add_argument("-j", "--jobs", type=int, help="parallel build jobs (default: all CPUs)")
-    parser.add_argument("--quick", action="store_true", help="smaller/faster sweeps for a smoke test")
-    parser.add_argument("--min-time", type=float, help="per-point timing budget (default: 0.5, or 0.2 with --quick)")
-    parser.add_argument("--fflags", help="Fortran flags; setting --fflags or --cxxflags replaces CMAKE_BUILD_TYPE")
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=REPO_ROOT / "reclu-results",
+        help="directory to write results into (default: %(default)s)",
+    )
+    parser.add_argument(
+        "-b",
+        "--build-dir",
+        type=Path,
+        default=REPO_ROOT / "build-bench",
+        help="CMake build directory (default: %(default)s)",
+    )
+    parser.add_argument(
+        "-j", "--jobs", type=int, help="parallel build jobs (default: all CPUs)"
+    )
+    parser.add_argument(
+        "--quick", action="store_true", help="smaller/faster sweeps for a smoke test"
+    )
+    parser.add_argument(
+        "--min-time",
+        type=float,
+        help="per-point timing budget (default: 0.5, or 0.2 with --quick)",
+    )
+    parser.add_argument(
+        "--fflags",
+        help="Fortran flags; setting --fflags or --cxxflags replaces CMAKE_BUILD_TYPE",
+    )
     parser.add_argument("--cxxflags", help="C++ flags (see --fflags)")
     parser.add_argument("--bla-vendor", help="passed through as -DBLA_VENDOR=...")
-    parser.add_argument("--blas-libraries", help="passed through as -DBLAS_LIBRARIES=...")
+    parser.add_argument(
+        "--blas-libraries", help="passed through as -DBLAS_LIBRARIES=..."
+    )
     parser.add_argument("--fc", help="Fortran compiler (overrides FC)")
     parser.add_argument("--cxx", help="C++ compiler (overrides CXX)")
-    parser.add_argument("--generator", help="CMake generator, e.g. Ninja (default: Ninja on Windows)")
-    parser.add_argument("--run-tests", action="store_true", help="build with tests and run ctest")
-    parser.add_argument("--no-archive", action="store_true", help="leave results in place, skip the tar.gz")
+    parser.add_argument(
+        "--generator", help="CMake generator, e.g. Ninja (default: Ninja on Windows)"
+    )
+    parser.add_argument(
+        "--run-tests", action="store_true", help="build with tests and run ctest"
+    )
+    parser.add_argument(
+        "--no-archive",
+        action="store_true",
+        help="leave results in place, skip the tar.gz",
+    )
     args = parser.parse_args(argv)
     if args.min_time is None:
         args.min_time = 0.2 if args.quick else 0.5
     return args
 
 
-def main(argv):
+def main(argv=None):
     """Configure, build, benchmark, and archive; return a process exit code."""
     args = parse_args(argv)
     output_dir = args.output.resolve()
     build_dir = args.build_dir.resolve()
     data_dir = output_dir / "data"
-    generator = args.generator or ("Ninja" if platform.system() == "Windows" and have("ninja") else None)
+    generator = args.generator or (
+        "Ninja" if platform.system() == "Windows" and have("ninja") else None
+    )
 
     if not have("cmake"):
         log("cmake not found on PATH -- please install CMake >= 3.15")
@@ -185,7 +252,9 @@ def main(argv):
     now = dt.datetime.now(dt.timezone.utc)
     system = platform.system() or "unknown"
     arch = platform.machine() or "unknown"
-    os_tag = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(system, system.lower())
+    os_tag = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(
+        system, system.lower()
+    )
     tag = f"{arch}-{os_tag}-{now:%Y%m%d}"
 
     # Build the metadata table. (Configure-time fields appended after configure.)
@@ -202,11 +271,8 @@ def main(argv):
         "bench_min_time": str(args.min_time),
         "quick_mode": "1" if args.quick else "0",
     }
-    if have("git") and subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "--git-dir"],
-                                      capture_output=True).returncode == 0:
-        commit = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
-                                capture_output=True, text=True)
-        meta["git_commit"] = commit.stdout.strip() or "unknown"
+    if have("git") and git("rev-parse", "--git-dir") is not None:
+        meta["git_commit"] = git("rev-parse", "HEAD") or "unknown"
 
     # Compiler flags: custom flags become authoritative (no CMAKE_BUILD_TYPE).
     custom_flags = bool(args.fflags or args.cxxflags)
@@ -219,7 +285,11 @@ def main(argv):
         meta["build_type"] = "Release (CMake defaults)"
 
     configure = [
-        "cmake", "-S", str(REPO_ROOT), "-B", str(build_dir),
+        "cmake",
+        "-S",
+        str(REPO_ROOT),
+        "-B",
+        str(build_dir),
         "-DRECLU_BUILD_BENCHMARKS=ON",
         f"-DRECLU_BUILD_TESTS={'ON' if args.run_tests else 'OFF'}",
         f"-DCMAKE_Fortran_COMPILER={fc}",
@@ -232,7 +302,10 @@ def main(argv):
     if args.blas_libraries:
         configure.append(f"-DBLAS_LIBRARIES={args.blas_libraries}")
     if custom_flags:
-        configure += [f"-DCMAKE_Fortran_FLAGS={fflags}", f"-DCMAKE_CXX_FLAGS={cxxflags}"]
+        configure += [
+            f"-DCMAKE_Fortran_FLAGS={fflags}",
+            f"-DCMAKE_CXX_FLAGS={cxxflags}",
+        ]
     else:
         configure.append("-DCMAKE_BUILD_TYPE=Release")
 
@@ -246,13 +319,32 @@ def main(argv):
 
     jobs = args.jobs or os.cpu_count() or 2
     log(f"Building with {jobs} job(s)")
-    run(["cmake", "--build", str(build_dir), "--config", "Release", "--parallel", str(jobs)],
-        output_dir / "cmake-build.log")
+    run(
+        [
+            "cmake",
+            "--build",
+            str(build_dir),
+            "--config",
+            "Release",
+            "--parallel",
+            str(jobs),
+        ],
+        output_dir / "cmake-build.log",
+    )
 
     if args.run_tests:
         log("Running ctest")
-        run(["ctest", "--test-dir", str(build_dir), "-C", "Release", "--output-on-failure"],
-            output_dir / "ctest.log")
+        run(
+            [
+                "ctest",
+                "--test-dir",
+                str(build_dir),
+                "-C",
+                "Release",
+                "--output-on-failure",
+            ],
+            output_dir / "ctest.log",
+        )
 
     ranges = QUICK_RANGES if args.quick else FULL_RANGES
     for name in BENCHMARKS:
@@ -263,7 +355,9 @@ def main(argv):
         log(f"Running {name}")
         command = [str(binary), "--min-time", str(args.min_time), *ranges.get(name, ())]
         with (data_dir / f"{name}.dat").open("w") as out:
-            result = subprocess.run(command, stdout=out, stderr=subprocess.PIPE, text=True, errors="replace")
+            result = subprocess.run(
+                command, stdout=out, stderr=subprocess.PIPE, text=True, errors="replace"
+            )
         if result.returncode != 0:
             (data_dir / f"{name}.err").write_text(result.stderr)
             log(f"WARNING: {name} exited non-zero (see data/{name}.err)")
@@ -287,4 +381,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    sys.exit(main())
