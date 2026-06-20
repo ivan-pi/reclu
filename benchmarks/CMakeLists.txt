@@ -57,4 +57,9 @@ if(RECLU_BUILD_CXX_BENCH)
     target_link_libraries(bench_kernels PRIVATE benchmark::benchmark)
     target_include_directories(bench_kernels PRIVATE ${PROJECT_SOURCE_DIR}/src)
     target_compile_features(bench_kernels PRIVATE cxx_std_17)
+
+    # Baseline the kernels against reference BLAS DGER (raw Fortran interface,
+    # no cblas). BLAS is a mandatory project dependency, so the target exists.
+    target_link_libraries(bench_kernels PRIVATE BLAS::BLAS)
+    target_compile_definitions(bench_kernels PRIVATE RECLU_BENCH_HAS_BLAS=1)
 endif()
