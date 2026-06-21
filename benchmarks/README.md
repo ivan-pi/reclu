@@ -158,6 +158,35 @@ the table, and the `lda` column always records the value actually used.
 BENCH_LU_PAD=8 ./build/benchmarks/bench_lu --min-time 0.2 128 1024 128 > lu.dat
 ```
 
+## C++ kernel micro-benchmarks (Google Benchmark)
+
+Two C++ drivers use [Google Benchmark](https://github.com/google/benchmark) for
+finer-grained kernel tuning than the Fortran sweeps. They are off by default and
+gated behind `RECLU_BUILD_CXX_BENCH=ON`, which fetches Google Benchmark via
+CMake `FetchContent` (needs internet at configure time):
+
+```sh
+cmake -B build -DRECLU_BUILD_CXX_BENCH=ON -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_CXX_FLAGS="-O3 -march=native"   # -mcpu=native on arm64
+cmake --build build --target bench_kernels bench_pivot
+./build/benchmarks/bench_kernels
+./build/benchmarks/bench_pivot
+```
+
+- `bench_kernels` — the rank-1 update (DGER) register tile, replayed over the LU
+  trailing-update walk; sweeps `(MR, JBS)` tiles against a naive loop and
+  reference BLAS DGER.
+- `bench_pivot` — the partial-pivot search (IDAMAX). Two workloads per kernel: a
+  small-weighted fixed-length **scan** (n = 10…200, the regime the LU recursion
+  actually hits) and an **LU pivot walk** that sums the search over columns of
+  length N…1. Columns compared: the shipped `find_pivot_c`, reference BLAS
+  `idamax`, a scalar reference, and — **only on AArch64** — the NEON `algo_a` /
+  `algo_b` variants at unroll 1…5 (compiled out elsewhere, so on x86 only the
+  scalar / AVX2 / BLAS columns appear). Both report `Gelem/s`.
+
+Standard Google Benchmark flags apply, e.g. `--benchmark_min_time=0.2s`,
+`--benchmark_filter=AlgoA`, or `--benchmark_format=csv` to capture a table.
+
 ## Julia packages
 
 Beyond the standard library (`LinearAlgebra`, `Libdl`, `Printf`, `Random`),

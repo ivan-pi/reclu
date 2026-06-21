@@ -62,4 +62,11 @@ if(RECLU_BUILD_CXX_BENCH)
     # no cblas). BLAS is a mandatory project dependency, so the target exists.
     target_link_libraries(bench_kernels PRIVATE BLAS::BLAS)
     target_compile_definitions(bench_kernels PRIVATE RECLU_BENCH_HAS_BLAS=1)
+
+    # Pivot-search (IDAMAX) micro-benchmark. Links libreclu for the shipped
+    # find_pivot_c kernel and BLAS for the reference idamax baseline. The NEON
+    # algo_a / algo_b candidates compile only on AArch64 (guarded in the source).
+    add_executable(bench_pivot bench_pivot.cpp)
+    target_link_libraries(bench_pivot PRIVATE benchmark::benchmark reclu BLAS::BLAS)
+    target_compile_features(bench_pivot PRIVATE cxx_std_17)
 endif()
