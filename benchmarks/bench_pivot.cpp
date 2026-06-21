@@ -212,7 +212,7 @@ int idamax_neon_algo_b(int n, const double* x) {
         }
     }
 
-    return final_best_idx + 1;  // Fortran indexing (the original dropped the +1)
+    return final_best_idx + 1;  // Fortran indexing
 }
 
 template <int Unroll>
