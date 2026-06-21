@@ -44,6 +44,11 @@ option(RECLU_USE_DGER_C "Use the C dger_c kernel (AVX2/NEON/scalar) in the C++ L
 # scalar running-max loop in generic_lu.cpp. Turn OFF for the scalar baseline.
 option(RECLU_USE_FIND_PIVOT_C "Use the C find_pivot_c kernel (AVX2/NEON/scalar) for the C++ LU pivot search (otherwise the scalar baseline)" ON)
 
+# Prototype: select the branchless 32-bit-index horizontal fold in the NEON
+# find_pivot kernel (src/find_pivot.cpp) instead of the default scalar fold. Same
+# lowest-index result; A/B it against the default to compare the reductions.
+option(RECLU_FIND_PIVOT_NEON_FOLD32 "Use the branchless 32-bit-index fold in the NEON find_pivot kernel" OFF)
+
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
 option(RECLU_USE_ISPC "Use the experimental ISPC update kernels" OFF)
@@ -109,6 +114,9 @@ if(RECLU_USE_DGER_C)
 endif()
 if(RECLU_USE_FIND_PIVOT_C)
     target_compile_definitions(reclu PRIVATE RECLU_USE_FIND_PIVOT_C=1)
+endif()
+if(RECLU_FIND_PIVOT_NEON_FOLD32)
+    target_compile_definitions(reclu PRIVATE RECLU_FIND_PIVOT_NEON_FOLD32=1)
 endif()
 # Fortran rank-1 trailing-update kernel (see RECLU_RANK1_KERNEL above).
 target_compile_definitions(reclu PRIVATE RECLU_RANK1_UPDATE=${RECLU_RANK1_KERNEL})
