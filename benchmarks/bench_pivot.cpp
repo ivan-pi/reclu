@@ -295,7 +295,7 @@ void BM_Pivot_LU_Walk(benchmark::State& state) {
 // lengths internally.
 #define RECLU_PIVOT_SCAN_SIZES \
     Arg(10)->Arg(20)->Arg(40)->Arg(60)->Arg(80)->Arg(100)->Arg(200)
-#define RECLU_PIVOT_WALK_SIZES Arg(64)->Arg(128)->Arg(256)->Arg(512)
+#define RECLU_PIVOT_WALK_SIZES Arg(64)->Arg(128)
 
 #define RECLU_BENCH_PIVOT(Kern)                                       \
     BENCHMARK_TEMPLATE(BM_Pivot_Scan, Kern)->RECLU_PIVOT_SCAN_SIZES;  \
