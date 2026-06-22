@@ -25,6 +25,12 @@ module reclu
     private
 
     public :: reclu_lu, reclu_lu_cxx, reclu_lu_flops
+    ! Unchecked unblocked kernel. Exposed only so the recursive drivers
+    ! (reclu_recursive, reclu_relapack) can call the hot base-case path without
+    ! repeating the LAPACK argument checks on every invocation. It is not part of
+    ! the supported public API -- a future refactor to submodules would keep it
+    ! private to the library while still letting the sibling drivers reach it.
+    public :: reclu_lu_nocheck
 
     ! Explicit interface for the external C rank-1 update kernel dger_c, the
     ! default RECLU_RANK1_UPDATE (called below in update_trailing). The other
@@ -34,7 +40,37 @@ module reclu
 
 contains
 
+    ! Checked public entry point for the unblocked panel factorization, mirroring
+    ! LAPACK's DGETF2. It validates its arguments using LAPACK's negative-info
+    ! convention (a bad value sets info to the negated argument position) and then
+    ! delegates to the unchecked kernel. Like the C++ reclu_lu and
+    ! reclu_relapack_dgetrf, it reports through info and returns rather than
+    ! calling XERBLA, so the library needs no external error handler.
     subroutine reclu_lu(m, n, A, lda, ipiv, info)
+        integer, intent(in) :: m, n, lda
+        real(dp), intent(inout) :: A(lda,*)
+        integer, intent(inout) :: ipiv(*)
+        integer, intent(out)   :: info
+
+        info = 0
+        if (m < 0) then
+            info = -1
+        else if (n < 0) then
+            info = -2
+        else if (lda < max(1, m)) then
+            info = -4
+        end if
+        if (info /= 0) return
+
+        call reclu_lu_nocheck(m, n, A, lda, ipiv, info)
+    end subroutine reclu_lu
+
+    ! Unchecked unblocked LU kernel: the actual factorization loop, with no
+    ! argument validation. Callers must guarantee m >= 0, n >= 0 and
+    ! lda >= max(1,m); the recursive drivers do this once at their entry points
+    ! and then call here on every base case, so the panel path stays free of
+    ! redundant checks.
+    subroutine reclu_lu_nocheck(m, n, A, lda, ipiv, info)
         integer, intent(in) :: m, n, lda
         real(dp), intent(inout) :: A(lda,n)
         integer, intent(inout) :: ipiv(*)
@@ -120,7 +156,7 @@ contains
         ! so the selected kernel inlines into reclu_lu without cross-module LTO.
 #include "rank1_update_kernels.inc"
 
-    end subroutine reclu_lu
+    end subroutine reclu_lu_nocheck
 
     ! Wrapper around the C++ reclu_lu (C ABI) matching the same interface.
     subroutine reclu_lu_cxx(m, n, a, lda, ipiv, info)

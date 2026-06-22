@@ -20,7 +20,7 @@
 module reclu_recursive
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
-    use reclu, only: reclu_lu
+    use reclu, only: reclu_lu_nocheck
     implicit none
     private
 
@@ -69,6 +69,7 @@ contains
     !
     !   info = 0  : success
     !   info = i  : U(i,i) is exactly zero; U is singular (matches LAPACK)
+    !   info < 0  : the (-info)-th argument was invalid (matches LAPACK)
     !
     ! `blocksize` and `threshold` are optional tuning knobs (see the parameters
     ! above); the defaults are sensible and need not be supplied.
@@ -81,7 +82,19 @@ contains
 
         integer :: mnmin, bs, thr
 
-        info  = 0
+        ! Argument checks, matching LAPACK's negative-info convention. Done once
+        ! here at the driver; the unblocked base-case kernel (reclu_lu_nocheck)
+        ! is then called without repeating them.
+        info = 0
+        if (m < 0) then
+            info = -1
+        else if (n < 0) then
+            info = -2
+        else if (lda < max(1, m)) then
+            info = -4
+        end if
+        if (info /= 0) return
+
         mnmin = min(m, n)
         if (mnmin <= 0) return
 
@@ -91,8 +104,9 @@ contains
         if (present(threshold)) thr = threshold
 
         if (mnmin <= thr) then
-            ! Small problem: hand it straight to the unblocked kernel.
-            call reclu_lu(m, n, A, lda, ipiv, info)
+            ! Small problem: hand it straight to the unblocked kernel (arguments
+            ! already validated above, so the no-check kernel is used).
+            call reclu_lu_nocheck(m, n, A, lda, ipiv, info)
             return
         end if
 
@@ -124,7 +138,7 @@ contains
             ! Base case: unblocked panel factorization. Only the first failure
             ! across the whole tree is kept, matching the reference.
             local_info = 0
-            call reclu_lu(m, n, A, lda, ipiv, local_info)
+            call reclu_lu_nocheck(m, n, A, lda, ipiv, local_info)
             if (info == 0 .and. local_info /= 0) info = local_info
             return
         end if
