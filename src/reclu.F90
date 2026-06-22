@@ -25,11 +25,9 @@ module reclu
     private
 
     public :: reclu_lu, reclu_lu_cxx, reclu_lu_flops
-    ! Unchecked unblocked kernel. Exposed only so the recursive drivers
-    ! (reclu_recursive, reclu_relapack) can call the hot base-case path without
-    ! repeating the LAPACK argument checks on every invocation. It is not part of
-    ! the supported public API -- a future refactor to submodules would keep it
-    ! private to the library while still letting the sibling drivers reach it.
+    ! Unchecked unblocked kernel. Exposed only so the recursive drivers can call
+    ! the hot base-case path without repeating the argument checks; not part of
+    ! the supported public API (see PLANS.md).
     public :: reclu_lu_nocheck
 
     ! Explicit interface for the external C rank-1 update kernel dger_c, the
@@ -40,12 +38,6 @@ module reclu
 
 contains
 
-    ! Checked public entry point for the unblocked panel factorization, mirroring
-    ! LAPACK's DGETF2. It validates its arguments using LAPACK's negative-info
-    ! convention (a bad value sets info to the negated argument position) and then
-    ! delegates to the unchecked kernel. Like the C++ reclu_lu and
-    ! reclu_relapack_dgetrf, it reports through info and returns rather than
-    ! calling XERBLA, so the library needs no external error handler.
     subroutine reclu_lu(m, n, A, lda, ipiv, info)
         integer, intent(in) :: m, n, lda
         real(dp), intent(inout) :: A(lda,*)
