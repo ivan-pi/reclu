@@ -3,6 +3,9 @@
 # The SciMLBenchmarks LU-factorization throughput benchmark, with reclu's blocked
 # drop-in reclu_dgetrf added as a LinearSolve.jl algorithm (RecluLUFactorization).
 #
+# Modified from SciMLBenchmarks.jl (MIT License):
+# https://github.com/SciML/SciMLBenchmarks.jl/blob/master/benchmarks/LinearSolve/LUFactorization.jmd
+#
 # Needs reclu built as a shared library (cmake -B build -DBUILD_SHARED_LIBS=ON);
 # found under ../build, or set RECLU_LIB to a libreclu path.
 #
