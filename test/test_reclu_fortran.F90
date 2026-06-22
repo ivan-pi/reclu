@@ -25,6 +25,7 @@ program test_reclu_fortran
     call test_wide()
     call test_identity()
     call test_singular()
+    call test_argcheck()
 
     if (failures == 0) then
         print '(A)', ''
@@ -152,6 +153,38 @@ contains
         ipiv = 0
         call reclu_lu(m, n, A, lda, ipiv, info)
         call check(info == 2, 'singular info=2')
+    end subroutine
+
+    ! LAPACK-style argument checking: an invalid argument sets info to the
+    ! negated argument position, and a zero-size problem is a quick return with
+    ! info == 0. Exercises the public entry point (reclu_lu, or reclu_rlu under
+    ! -DRECLU_TEST_RECURSIVE).
+    subroutine test_argcheck()
+        real(dp) :: A(1,1)
+        integer  :: ipiv(1), info
+
+        A = 1.0_dp
+
+        info = -99
+        ipiv = 0
+        call reclu_lu(-1, 1, A, 1, ipiv, info)
+        call check(info == -1, 'm<0 -> info=-1')
+
+        info = -99
+        call reclu_lu(1, -1, A, 1, ipiv, info)
+        call check(info == -2, 'n<0 -> info=-2')
+
+        info = -99
+        call reclu_lu(3, 3, A, 2, ipiv, info)
+        call check(info == -4, 'lda<m -> info=-4')
+
+        info = -99
+        call reclu_lu(0, 5, A, 1, ipiv, info)
+        call check(info == 0, 'm=0 quick return')
+
+        info = -99
+        call reclu_lu(5, 0, A, 5, ipiv, info)
+        call check(info == 0, 'n=0 quick return')
     end subroutine
 
 end program test_reclu_fortran

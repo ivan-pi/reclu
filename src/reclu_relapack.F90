@@ -11,7 +11,7 @@
 ! The recursion is the Toledo (1997) scheme reclu_recursive already uses (the
 ! split functions are in fact identical); the distinguishing knob is ReLAPACK's
 ! CROSSOVER (see DEFAULT_CROSSOVER below). To keep reclu's BLAS-only footprint,
-! the base case uses reclu_lu in place of LAPACK's DGETF2 and reclu_recursive's
+! the base case uses reclu_lu_nocheck in place of LAPACK's DGETF2 and reclu_recursive's
 ! apply_perm (aliased to `laswp`) in place of DLASWP; `info` uses reclu_recursive's first-failure
 ! bookkeeping for LAPACK-compatible singular detection. (Per-procedure docs
 ! below cover each of these.)
@@ -20,7 +20,7 @@
 module reclu_relapack
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
-    use reclu, only: reclu_lu
+    use reclu, only: reclu_lu_nocheck
     ! The batched row interchange is the same swap sequence as the recursive
     ! kernel's apply_perm; reuse it here under ReLAPACK's original DLASWP name to
     ! signal the lineage from the C library. Note apply_perm's argument order
@@ -105,11 +105,12 @@ contains
         integer :: n1, n2, m2, previnfo, local_info
 
         if (n <= max(crossover, 1)) then
-            ! Base case: unblocked panel factorization (reclu_lu in place of
-            ! LAPACK's DGETF2). Only the first failure across the whole tree is
-            ! kept, matching LAPACK's info semantics.
+            ! Base case: unblocked panel factorization (reclu_lu_nocheck in place
+            ! of LAPACK's DGETF2; arguments were validated once by the driver).
+            ! Only the first failure across the whole tree is kept, matching
+            ! LAPACK's info semantics.
             local_info = 0
-            call reclu_lu(m, n, A, lda, ipiv, local_info)
+            call reclu_lu_nocheck(m, n, A, lda, ipiv, local_info)
             if (info == 0 .and. local_info /= 0) info = local_info
             return
         end if
