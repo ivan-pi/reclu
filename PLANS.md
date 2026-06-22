@@ -15,6 +15,8 @@ revisions.
 
 - **Internal kernel exposure / submodules.** `reclu_lu_nocheck` is declared
   `public` only so the sibling drivers (`reclu_recursive`, `reclu_relapack`) can
-  reach the hot base-case path; it is not supported public API. Move it into a
-  submodule (or a shared private module) so the no-check path can be shared
-  without exporting it from the public interface.
+  reach the hot base-case path; it is not currently advertised as public API.
+  Move it into a submodule (or a shared private module) so the no-check path can
+  be shared without exporting it from the public interface. Alternatively, keep
+  it public as a supported (if unconventional) entry point for callers willing to
+  skip argument checking on the hot path.
