@@ -1,46 +1,12 @@
 # perf_lu_linearsolve.jl
 #
-# The upstream SciMLBenchmarks LU-factorization throughput benchmark
-# (https://docs.sciml.ai/SciMLBenchmarksOutput/stable/LinearSolve/LinearSolve/),
-# adapted to a standalone script that also benchmarks reclu's public
-# recursively-blocked drop-in, reclu_dgetrf.
+# The SciMLBenchmarks LU-factorization throughput benchmark, with reclu's blocked
+# drop-in reclu_dgetrf added as a LinearSolve.jl algorithm (RecluLUFactorization).
 #
-# reclu ships reclu_dgetrf as a free Fortran external procedure with the LAPACK
-# DGETRF calling convention (exported as the symbol reclu_dgetrf_). LinearSolve.jl
-# has no built-in algorithm for it, so this script defines one,
-# RecluLUFactorization, that conforms to the LinearSolve.jl algorithm interface by
-# overloading init_cacheval and SciMLBase.solve!: the factorization ccalls
-# reclu_dgetrf_ to factor the matrix in place and caches a LinearAlgebra.LU, while
-# solve! reuses that cached factorization through ldiv!. That is all LinearSolve.jl
-# needs to treat reclu as a peer of LUFactorization, RFLUFactorization, etc.
+# Needs reclu built as a shared library (cmake -B build -DBUILD_SHARED_LIBS=ON);
+# found under ../build, or set RECLU_LIB to a libreclu path.
 #
-# (A lighter-weight alternative is LinearSolveFunction(f), which wraps a bare
-# f(A, b, u, p, newA, Pl, Pr, solverdata; kwargs...) callback without defining a
-# new algorithm type. The init_cacheval/solve! route is used here because it
-# integrates with LinearSolve.jl's caching -- the factorization is reused when the
-# same matrix is solved against several right-hand sides.)
-#
-# reclu must be built as a shared library so the symbol can be loaded:
-#
-#     cmake -B build -DBUILD_SHARED_LIBS=ON
-#     cmake --build build --config Release
-#
-# The library is found automatically under ../build; override with the RECLU_LIB
-# environment variable (a path to libreclu).
-#
-# Packages (besides the standard library LinearAlgebra/Libdl):
-#     BenchmarkTools, VectorizationBase, LinearSolve, SciMLBase, ArrayInterface,
-#     RecursiveFactorization, MKL_jll, Plots
-#
-#     julia -e 'import Pkg; Pkg.add(["BenchmarkTools", "VectorizationBase", \
-#         "LinearSolve", "SciMLBase", "ArrayInterface", "RecursiveFactorization", \
-#         "MKL_jll", "Plots"])'
-#
-# Usage:
 #     julia benchmarks/perf_lu_linearsolve.jl [output.png]
-#
-# Writes a GFLOP/s-vs-N plot to the given path (default lu_linearsolve.png) and
-# prints the underlying table to stdout.
 
 # --- reclu_dgetrf as a LinearSolve.jl algorithm ----------------------------
 using LinearSolve, SciMLBase, ArrayInterface, LinearAlgebra, Libdl
