@@ -41,18 +41,22 @@ program lu_bench
         subroutine dgetrf(m, n, a, lda, ipiv, info)
             import :: dp
             integer,  intent(in)    :: m, n, lda
-            real(dp), intent(inout) :: a(lda,n)
+            real(dp), intent(inout) :: a(lda,*)
             integer,  intent(inout) :: ipiv(*)
             integer,  intent(out)   :: info
         end subroutine
     end interface
 #endif
 
+    ! Common LU signature timed by bench(). Declared with an assumed-size
+    ! a(lda,*) to match LAPACK's DGETRF exactly, so any conforming routine --
+    ! module or external -- is a drop-in here without an adapter just to bridge
+    ! the array shape.
     abstract interface
         subroutine lu_factor_proc(m, n, a, lda, ipiv, info)
             import :: dp
             integer,  intent(in)    :: m, n, lda
-            real(dp), intent(inout) :: a(lda,n)
+            real(dp), intent(inout) :: a(lda,*)
             integer,  intent(inout) :: ipiv(*)
             integer,  intent(out)   :: info
         end subroutine
@@ -111,7 +115,7 @@ contains
     ! default tuning is used.
     subroutine reclu_rlu_default(m, n, a, lda, ipiv, info)
         integer,  intent(in)    :: m, n, lda
-        real(dp), intent(inout) :: a(lda,n)
+        real(dp), intent(inout) :: a(lda,*)
         integer,  intent(inout) :: ipiv(*)
         integer,  intent(out)   :: info
         call reclu_rlu(m, n, a, lda, ipiv, info)
@@ -122,7 +126,7 @@ contains
     ! gemm_a/gemm_b operands. ipiv is unused; flop count is 2*n^3.
     subroutine gemm_wrap(m, n, a, lda, ipiv, info)
         integer,  intent(in)    :: m, n, lda
-        real(dp), intent(inout) :: a(lda,n)
+        real(dp), intent(inout) :: a(lda,*)
         integer,  intent(inout) :: ipiv(*)
         integer,  intent(out)   :: info
         call dgemm('N', 'N', m, n, n, -1.0_dp, gemm_a, lda, gemm_b, lda, &
@@ -135,7 +139,7 @@ contains
     ! B, L is the fixed trsm_a operand. ipiv is unused; flop count is n^3.
     subroutine trsm_wrap(m, n, a, lda, ipiv, info)
         integer,  intent(in)    :: m, n, lda
-        real(dp), intent(inout) :: a(lda,n)
+        real(dp), intent(inout) :: a(lda,*)
         integer,  intent(inout) :: ipiv(*)
         integer,  intent(out)   :: info
         call dtrsm('L', 'L', 'N', 'U', m, n, 1.0_dp, trsm_a, lda, a, lda)

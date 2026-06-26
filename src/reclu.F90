@@ -153,7 +153,7 @@ contains
     ! Wrapper around the C++ reclu_lu (C ABI) matching the same interface.
     subroutine reclu_lu_cxx(m, n, a, lda, ipiv, info)
         integer,  intent(in)    :: m, n, lda
-        real(dp), intent(inout) :: a(lda, n)
+        real(dp), intent(inout) :: a(lda, *)
         integer,  intent(inout) :: ipiv(*)
         integer,  intent(out)   :: info
 
