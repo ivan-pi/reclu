@@ -198,21 +198,35 @@ contains
 
     ! Sequentially apply the row interchanges in P (length np) to the ncol
     ! columns of the block at A: swap rows i and P(i) for i = 1..np.
+    !
+    ! Columns are swept in cache-blocked panels (the LAPACK DLASWP layout):
+    ! panel-outer, pivot-middle, column-within-panel inner. Distinct columns
+    ! commute, so this nesting is equivalent to the textbook pivot-outer /
+    ! column-inner order; only the pivot order 1..np is load-bearing and it is
+    ! preserved within each panel. The payoff is locality: A is column-major, so
+    ! a panel of NB columns is a small contiguous-per-column working set that
+    ! stays L1-resident while the whole pivot sequence is applied to it, instead
+    ! of striding the full block width (one cache line per column) once per
+    ! pivot with no reuse between pivots.
     subroutine apply_perm(np, P, A, lda, ncol)
         integer, intent(in) :: np, lda, ncol
         integer, intent(in) :: P(*)
         real(dp), intent(inout) :: A(lda,*)
 
-        integer :: i, ip, j
+        integer, parameter :: NB = 32
+        integer :: i, ip, j, jj, jend
         real(dp) :: tmp
 
-        do i = 1, np
-            ip = P(i)
-            if (ip == i) cycle
-            do j = 1, ncol
-                tmp = A(i, j)
-                A(i, j) = A(ip, j)
-                A(ip, j) = tmp
+        do jj = 1, ncol, NB
+            jend = min(jj + NB - 1, ncol)
+            do i = 1, np
+                ip = P(i)
+                if (ip == i) cycle
+                do j = jj, jend
+                    tmp = A(i, j)
+                    A(i, j) = A(ip, j)
+                    A(ip, j) = tmp
+                end do
             end do
         end do
     end subroutine apply_perm
