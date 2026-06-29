@@ -38,7 +38,7 @@ jobs:
           fpm-version: 'v0.12.0'
 
       - name: Build
-        run: fpm build
+        run: fpm build --profile release
 
       - name: Test
-        run: fpm test
+        run: fpm test --profile release
