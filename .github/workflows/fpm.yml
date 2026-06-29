@@ -1,0 +1,41 @@
+name: fpm
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+# Cancel superseded runs (e.g. a new push to a PR branch) for the same ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ubuntu-latest / gfortran
+    runs-on: ubuntu-latest
+    env:
+      FPM_FC: gfortran
+      FPM_CC: gcc
+      FPM_CXX: g++
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gfortran libopenblas-dev
+
+      - name: Set up fpm
+        uses: fortran-lang/setup-fpm@v7
+        with:
+          fpm-version: 'v0.12.0'
+
+      - name: Build
+        run: fpm build
