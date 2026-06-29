@@ -1,0 +1,78 @@
+name: Benchmarks (Julia)
+
+# Manual-dispatch only. Builds a shared libreclu and runs the Julia
+# (perf_*.jl) benchmarks, uploading the numeric tables and (optionally) the
+# rendered gnuplot plots as artifacts. The Fortran/C++ benchmarks live in
+# their own workflow, benchmarks.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      julia_version:
+        description: 'Julia version (e.g. 1, lts, 1.11, nightly)'
+        type: string
+        default: '1'
+      make_plots:
+        description: 'Render the gnuplot plots (PNG) from the collected tables'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  julia:
+    name: Julia benchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gfortran g++ cmake ninja-build libopenblas-dev gnuplot
+
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ inputs.julia_version }}
+
+      - uses: julia-actions/cache@v2
+
+      # perf_*.jl drive reclu's kernels through ccall, so they need a shared
+      # libreclu under ./build (found automatically; RECLU_LIB can override).
+      - name: Build reclu shared library
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+          cmake --build build --config Release
+
+      - name: Install Julia packages
+        run: julia -e 'import Pkg; Pkg.add(["BenchmarkTools", "RecursiveFactorization", "LoopVectorization"])'
+
+      - name: Run Julia benchmarks
+        run: |
+          mkdir -p reclu-results-julia
+          julia benchmarks/perf_lu.jl > reclu-results-julia/perf_lu.dat
+          julia benchmarks/perf_idamax.jl > reclu-results-julia/perf_idamax.dat
+          IDAMAX_MODE=tri julia benchmarks/perf_idamax.jl > reclu-results-julia/perf_idamax_tri.dat
+
+      # The Julia tables reuse the Fortran gnuplot scripts; the idamax plots need
+      # the strategy list pointed at the Julia/reclu kernel names.
+      - name: Render plots
+        if: ${{ inputs.make_plots }}
+        run: |
+          gnuplot -c benchmarks/plot_bench_lu.gp reclu-results-julia/perf_lu.dat \
+            || echo "::warning::gnuplot failed for perf_lu"
+          gnuplot -e 'strategies="findmax blas turbo find_pivot_c"' \
+            -c benchmarks/plot_bench_idamax.gp reclu-results-julia/perf_idamax.dat \
+            || echo "::warning::gnuplot failed for perf_idamax"
+          gnuplot -e 'strategies="findmax blas turbo find_pivot_c"' \
+            -c benchmarks/plot_bench_idamax_tri.gp reclu-results-julia/perf_idamax_tri.dat \
+            || echo "::warning::gnuplot failed for perf_idamax_tri"
+
+      - name: Upload Julia benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reclu-benchmarks-julia
+          path: reclu-results-julia/
+          retention-days: 30
