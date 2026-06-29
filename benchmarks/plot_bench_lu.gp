@@ -38,17 +38,17 @@ if (!exists("strategies")) {
     strategies = "reclu reclu_cxx reclu_rlu dgetrf dgemm dtrsm LinearAlgebra RF_generic_lufact RecursiveFactorization"
 }
 
-# Explicit, stable colors -- one per strategy, in the same order as `strategies`.
-# Without this, gnuplot auto-assigns colors from its default linetype cycle in
-# plotting order. That cycle wraps after 8 colors, AND empty plot elements (e.g.
-# dgetrf/dgemm/dtrsm, which produce no rows on platforms without a vendor LAPACK)
-# still advance the counter -- so the 9th line (RecursiveFactorization) wrapped
-# back onto color 1 (reclu) and the two were indistinguishable. Pinning colors
-# here keeps each strategy's color fixed regardless of which ones have data.
-# Colorblind-friendly (Okabe-Ito) palette, extended; override with -e if desired.
-if (!exists("colors")) {
-    colors = "#9400D3 #009E73 #56B4E9 #E69F00 #999999 #8B4513 #D55E00 #000000 #CC79A7"
-}
+# Line colors come from the shared palette next to this script, which redefines
+# linetypes 1-9 (ColorBrewer Set1) and extends the linetype cycle to nine. The
+# plot loop below uses the automatic linetype cycle, which otherwise wraps after
+# eight colors -- so the 9th line (RecursiveFactorization) reused color 1 (reclu)
+# and the two were indistinguishable; empty plot elements (dgetrf/dgemm/dtrsm,
+# absent without a vendor LAPACK) advance the cycle too. Resolved relative to
+# this script's directory (ARG0) so the caller's working directory is irrelevant.
+slash = 0
+do for [i=1:strlen(ARG0)] { if (ARG0[i:i] eq '/') { slash = i } }
+load (slash > 0 ? ARG0[1:slash] : "") . "palette.gp"
+
 ycol   = 4
 ylabel = "throughput (GFLOP/s)"
 
@@ -64,11 +64,6 @@ set grid xtics ytics
 set key top left noenhanced
 set yrange [0:*]
 
-# Iterate by index so each strategy can be paired with its color in `colors`
-# (gnuplot has no zip over two string lists). The modulo lets `colors` be shorter
-# than `strategies` without error -- it just recycles, but the default lists match.
-plot for [i=1:words(strategies)] \
-    "< awk -v k=".word(strategies,i)." '$3==k' ".datafile \
-    using 1:ycol with linespoints lw 2 pt 7 ps 1.2 \
-    lc rgb word(colors, 1 + (i-1) % words(colors)) \
-    title word(strategies,i)
+plot for [s in strategies] \
+    "< awk -v k=".s." '$3==k' ".datafile \
+    using 1:ycol with linespoints lw 2 pt 7 ps 1.2 title s

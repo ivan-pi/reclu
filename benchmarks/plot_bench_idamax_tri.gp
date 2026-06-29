@@ -37,16 +37,16 @@ if (!exists("strategies")) {
     strategies = "idamax maxloc loop_runmax reclu loop_cmp chunk8 chunk16 chunk32 find_pivot_c"
 }
 
-# Explicit, stable colors -- one per strategy, in the same order as `strategies`.
-# Without this, gnuplot auto-assigns colors from its default linetype cycle in
-# plotting order, and that cycle wraps after 8 colors: with 9 strategies the 9th
-# (find_pivot_c) wrapped back onto color 1 (idamax) and the two were
-# indistinguishable. Pinning colors keeps each strategy's color fixed regardless
-# of how many are plotted. Colorblind-friendly (Okabe-Ito) palette, extended;
-# override with -e 'colors="#... #..."' to match a custom `strategies` list.
-if (!exists("colors")) {
-    colors = "#9400D3 #009E73 #56B4E9 #E69F00 #B8860B #0072B2 #D55E00 #000000 #CC79A7"
-}
+# Line colors come from the shared palette next to this script, which redefines
+# linetypes 1-9 (ColorBrewer Set1) and extends the linetype cycle to nine. The
+# plot loop below uses the automatic linetype cycle, which otherwise wraps after
+# eight colors: with 9 strategies the 9th (find_pivot_c) reused color 1 (idamax)
+# and the two were indistinguishable. Resolved relative to this script's
+# directory (ARG0) so the caller's working directory is irrelevant.
+slash = 0
+do for [i=1:strlen(ARG0)] { if (ARG0[i:i] eq '/') { slash = i } }
+load (slash > 0 ? ARG0[1:slash] : "") . "palette.gp"
+
 ycol   = 3
 ylabel = "throughput (Gelem/s)"
 
@@ -62,11 +62,6 @@ set grid xtics ytics
 set key top left noenhanced
 set yrange [0:*]
 
-# Iterate by index so each strategy can be paired with its color in `colors`
-# (gnuplot has no zip over two string lists). The modulo lets `colors` be shorter
-# than `strategies` without error -- it just recycles, but the default lists match.
-plot for [i=1:words(strategies)] \
-    "< awk -v k=".word(strategies,i)." '$2==k' ".datafile \
-    using 1:ycol with linespoints lw 2 pt 7 ps 1.2 \
-    lc rgb word(colors, 1 + (i-1) % words(colors)) \
-    title word(strategies,i)
+plot for [s in strategies] \
+    "< awk -v k=".s." '$2==k' ".datafile \
+    using 1:ycol with linespoints lw 2 pt 7 ps 1.2 title s

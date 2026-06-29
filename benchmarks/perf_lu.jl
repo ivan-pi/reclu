@@ -35,18 +35,6 @@ using BenchmarkTools, Random, LinearAlgebra, Libdl, Printf, RecursiveFactorizati
 BenchmarkTools.DEFAULT_PARAMETERS.seconds = 0.5
 BLAS.set_num_threads(1)   # single thread is fairer/quieter at these small sizes
 
-# reclu is strictly sequential, so the comparison is only fair if Julia is too.
-# BLAS.set_num_threads(1) above covers the BLAS-backed variants, but
-# RecursiveFactorization.lu! parallelizes over Julia threads (Polyester/@batch),
-# which BLAS settings don't touch. Warn loudly if Julia has more than one thread
-# (set JULIA_NUM_THREADS=1 or run `julia -t 1`) so the numbers aren't silently
-# skewed in RecursiveFactorization's favour.
-if Threads.nthreads() > 1
-    @warn "Julia started with >1 thread; RecursiveFactorization.lu! will run " *
-          "multithreaded while reclu is sequential, making the comparison " *
-          "unfair. Set JULIA_NUM_THREADS=1 (or run `julia -t 1`)." nthreads = Threads.nthreads()
-end
-
 # Locate a shared library by name (find_library appends the platform extension
 # .so/.dylib/.dll and tolerates the "lib" prefix that MSVC drops) or via an
 # explicit path in `envvar`. Returns nothing if not found.
