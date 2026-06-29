@@ -36,6 +36,9 @@ if (!exists("outfile")) {
 if (!exists("strategies")) {
     strategies = "idamax maxloc loop_runmax reclu loop_cmp chunk8 chunk16 chunk32 find_pivot_c"
 }
+
+load "palette.gp"   # per-strategy line colors (set GNUPLOT_LIB=benchmarks; see README)
+
 ycol   = 3
 ylabel = "throughput (Gelem/s)"
 

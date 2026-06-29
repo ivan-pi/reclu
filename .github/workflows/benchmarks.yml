@@ -69,6 +69,10 @@ jobs:
       # next to it, so the artifact upload below picks the images up too.
       - name: Render plots
         if: ${{ inputs.make_plots }}
+        # The plot scripts `load "palette.gp"`; GNUPLOT_LIB puts benchmarks/ on
+        # gnuplot's load path so the bare filename resolves from the repo root.
+        env:
+          GNUPLOT_LIB: benchmarks
         run: |
           for base in bench_lu bench_dger bench_idamax bench_idamax_tri; do
             dat="reclu-results/data/${base}.dat"

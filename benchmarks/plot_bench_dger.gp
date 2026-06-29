@@ -33,6 +33,9 @@ if (!exists("outfile")) {
 
 # Kernels in plotting order. Edit this list to add/remove kernels.
 strategies = "dger_blas dger_c dger_nested dger_col dger_dc dger_forall"
+
+load "palette.gp"   # per-strategy line colors (set GNUPLOT_LIB=benchmarks; see README)
+
 ycol   = 3
 ylabel = "throughput (GFLOP/s)"
 

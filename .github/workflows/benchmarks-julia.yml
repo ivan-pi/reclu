@@ -24,6 +24,18 @@ jobs:
     name: Julia benchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 90
+
+    # reclu's kernels are strictly sequential, so the comparison is only fair if
+    # the Julia side is single-threaded too. The hosted runner exposes 2 threads
+    # on 1 core. BLAS.set_num_threads(1) in the scripts pins the BLAS-backed
+    # variants (LinearAlgebra.lu!), but RecursiveFactorization.lu! parallelizes
+    # over *Julia* threads (Polyester/@batch), governed by JULIA_NUM_THREADS --
+    # not BLAS. Pin both here so every variant runs on one thread; OPENBLAS_*
+    # also covers the bare `julia` invocations that never call set_num_threads.
+    env:
+      JULIA_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+
     steps:
       - uses: actions/checkout@v4
 
@@ -55,7 +67,7 @@ jobs:
         run: |
           mkdir -p reclu-results-julia
           lscpu > reclu-results-julia/lscpu.txt
-          julia -e 'using InteractiveUtils, LinearAlgebra; versioninfo(verbose=true); println(); println("BLAS config: ", BLAS.get_config()); println("BLAS threads: ", BLAS.get_num_threads())' \
+          julia -e 'using InteractiveUtils, LinearAlgebra; versioninfo(verbose=true); println(); println("BLAS config: ", BLAS.get_config()); println("BLAS threads: ", BLAS.get_num_threads()); println("Julia threads: ", Threads.nthreads())' \
             > reclu-results-julia/julia-versioninfo.txt
 
       - name: Run Julia benchmarks
@@ -69,6 +81,10 @@ jobs:
       # the strategy list pointed at the Julia/reclu kernel names.
       - name: Render plots
         if: ${{ inputs.make_plots }}
+        # The plot scripts `load "palette.gp"`; GNUPLOT_LIB puts benchmarks/ on
+        # gnuplot's load path so the bare filename resolves from the repo root.
+        env:
+          GNUPLOT_LIB: benchmarks
         run: |
           gnuplot -c benchmarks/plot_bench_lu.gp reclu-results-julia/perf_lu.dat \
             || echo "::warning::gnuplot failed for perf_lu"

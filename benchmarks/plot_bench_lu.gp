@@ -37,6 +37,9 @@ if (!exists("outfile")) {
 if (!exists("strategies")) {
     strategies = "reclu reclu_cxx reclu_rlu dgetrf dgemm dtrsm LinearAlgebra RF_generic_lufact RecursiveFactorization"
 }
+
+load "palette.gp"   # per-strategy line colors (set GNUPLOT_LIB=benchmarks; see README)
+
 ycol   = 4
 ylabel = "throughput (GFLOP/s)"
 
