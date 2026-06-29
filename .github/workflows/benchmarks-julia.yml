@@ -81,6 +81,10 @@ jobs:
       # the strategy list pointed at the Julia/reclu kernel names.
       - name: Render plots
         if: ${{ inputs.make_plots }}
+        # The plot scripts `load "palette.gp"`; GNUPLOT_LIB puts benchmarks/ on
+        # gnuplot's load path so the bare filename resolves from the repo root.
+        env:
+          GNUPLOT_LIB: benchmarks
         run: |
           gnuplot -c benchmarks/plot_bench_lu.gp reclu-results-julia/perf_lu.dat \
             || echo "::warning::gnuplot failed for perf_lu"

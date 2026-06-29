@@ -38,16 +38,7 @@ if (!exists("strategies")) {
     strategies = "reclu reclu_cxx reclu_rlu dgetrf dgemm dtrsm LinearAlgebra RF_generic_lufact RecursiveFactorization"
 }
 
-# Line colors come from the shared palette next to this script, which redefines
-# linetypes 1-9 (ColorBrewer Set1) and extends the linetype cycle to nine. The
-# plot loop below uses the automatic linetype cycle, which otherwise wraps after
-# eight colors -- so the 9th line (RecursiveFactorization) reused color 1 (reclu)
-# and the two were indistinguishable; empty plot elements (dgetrf/dgemm/dtrsm,
-# absent without a vendor LAPACK) advance the cycle too. Resolved relative to
-# this script's directory (ARG0) so the caller's working directory is irrelevant.
-slash = 0
-do for [i=1:strlen(ARG0)] { if (ARG0[i:i] eq '/') { slash = i } }
-load (slash > 0 ? ARG0[1:slash] : "") . "palette.gp"
+load "palette.gp"   # per-strategy line colors (set GNUPLOT_LIB=benchmarks; see README)
 
 ycol   = 4
 ylabel = "throughput (GFLOP/s)"

@@ -7,11 +7,12 @@
 # became indistinguishable. Defining nine linetypes and `set linetype cycle 9`
 # fixes that without any per-line color bookkeeping in the scripts.
 #
-# Loaded by each plot script relative to its own directory (see how they resolve
-# the path from ARG0), so the caller's working directory does not matter. To use
-# a different palette for one run, load this and then override afterwards, e.g.
-#   set linetype 4 lc rgb '#000000'
-# or skip it entirely and define your own linetypes.
+# The plot scripts pull this in with `load "palette.gp"`, relying on gnuplot's
+# load path to find it. When plotting from the project root, point GNUPLOT_LIB at
+# this directory so the bare filename resolves:
+#   export GNUPLOT_LIB=benchmarks
+# To use a different palette for one run, load this and then override afterwards
+# (e.g. `set linetype 4 lc rgb '#000000'`), or skip it and define your own.
 
 set linetype 1 lc rgb '#e41a1c'   # red
 set linetype 2 lc rgb '#377eb8'   # blue

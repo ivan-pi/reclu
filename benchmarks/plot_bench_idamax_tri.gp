@@ -37,15 +37,7 @@ if (!exists("strategies")) {
     strategies = "idamax maxloc loop_runmax reclu loop_cmp chunk8 chunk16 chunk32 find_pivot_c"
 }
 
-# Line colors come from the shared palette next to this script, which redefines
-# linetypes 1-9 (ColorBrewer Set1) and extends the linetype cycle to nine. The
-# plot loop below uses the automatic linetype cycle, which otherwise wraps after
-# eight colors: with 9 strategies the 9th (find_pivot_c) reused color 1 (idamax)
-# and the two were indistinguishable. Resolved relative to this script's
-# directory (ARG0) so the caller's working directory is irrelevant.
-slash = 0
-do for [i=1:strlen(ARG0)] { if (ARG0[i:i] eq '/') { slash = i } }
-load (slash > 0 ? ARG0[1:slash] : "") . "palette.gp"
+load "palette.gp"   # per-strategy line colors (set GNUPLOT_LIB=benchmarks; see README)
 
 ycol   = 3
 ylabel = "throughput (Gelem/s)"

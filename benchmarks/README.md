@@ -209,12 +209,22 @@ Each script writes a whitespace-separated table to stdout that the matching
 gnuplot script turns into a PNG:
 
 ```sh
+export GNUPLOT_LIB=benchmarks   # so the plot scripts find palette.gp (see below)
+
 julia benchmarks/perf_lu.jl > lu.dat
 gnuplot -c benchmarks/plot_bench_lu.gp lu.dat
 
 julia benchmarks/perf_idamax.jl > idamax.dat
 gnuplot -c benchmarks/plot_bench_idamax.gp idamax.dat
 ```
+
+The `plot_bench_*.gp` scripts share their line colors through `benchmarks/palette.gp`,
+which they pull in with `load "palette.gp"`. gnuplot resolves that bare filename
+through its load path, so when plotting from the project root, point `GNUPLOT_LIB`
+at the `benchmarks` directory (`export GNUPLOT_LIB=benchmarks`, as above) — or run
+gnuplot from inside `benchmarks/`. The palette redefines linetypes 1–9 to a
+nine-color qualitative set so a ninth line no longer recycles the first line's
+color; edit `palette.gp` to recolor every plot at once.
 
 The gnuplot scripts default to the Fortran kernel names. To plot the Julia
 table instead, pass the strategy list on the command line with gnuplot's `-e`
