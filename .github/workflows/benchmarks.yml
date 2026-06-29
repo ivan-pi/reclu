@@ -49,6 +49,10 @@ jobs:
       # can't break out of the command.
       - name: Collect benchmarks
         env:
+          # Pin OpenBLAS to a single thread so the LU factorization benchmark
+          # measures serial performance only. (A multi-threaded sweep may be
+          # added later, but for now we only care about serial numbers.)
+          OPENBLAS_NUM_THREADS: 1
           QUICK: ${{ inputs.quick }}
           MIN_TIME: ${{ inputs.min_time }}
           FFLAGS: ${{ inputs.fflags }}
