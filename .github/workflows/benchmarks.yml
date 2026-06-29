@@ -1,0 +1,150 @@
+name: Benchmarks
+
+# Manual-dispatch only: micro-benchmarks are too slow/noisy for every push.
+# Builds reclu, runs the collection script, and uploads the numeric tables
+# (and, optionally, the rendered gnuplot plots) as artifacts.
+on:
+  workflow_dispatch:
+    inputs:
+      quick:
+        description: 'Quick smoke-test sweeps instead of the full ranges'
+        type: boolean
+        default: false
+      min_time:
+        description: 'Per-point timing budget in seconds (blank = collect.py default)'
+        type: string
+        required: false
+      fflags:
+        description: 'Extra Fortran flags, e.g. "-O3 -march=native" (blank = Release defaults)'
+        type: string
+        required: false
+      cxxflags:
+        description: 'Extra C++ flags (blank = Release defaults)'
+        type: string
+        required: false
+      make_plots:
+        description: 'Render the gnuplot plots (PNG) from the collected tables'
+        type: boolean
+        default: true
+      run_julia:
+        description: 'Also run the Julia (perf_*.jl) benchmarks'
+        type: boolean
+        default: false
+      julia_version:
+        description: 'Julia version for the Julia benchmarks'
+        type: string
+        default: '1'
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Fortran / C++ benchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gfortran g++ cmake ninja-build libopenblas-dev gnuplot
+
+      # Inputs go through the environment, never interpolated into the script
+      # text, so flag values with spaces (e.g. --fflags "-O3 -march=native")
+      # can't break out of the command.
+      - name: Collect benchmarks
+        env:
+          QUICK: ${{ inputs.quick }}
+          MIN_TIME: ${{ inputs.min_time }}
+          FFLAGS: ${{ inputs.fflags }}
+          CXXFLAGS: ${{ inputs.cxxflags }}
+        run: |
+          args=(--no-archive --output reclu-results)
+          [ "$QUICK" = "true" ] && args+=(--quick)
+          [ -n "$MIN_TIME" ] && args+=(--min-time "$MIN_TIME")
+          [ -n "$FFLAGS" ] && args+=(--fflags "$FFLAGS")
+          [ -n "$CXXFLAGS" ] && args+=(--cxxflags "$CXXFLAGS")
+          python3 benchmarks/collect.py "${args[@]}"
+
+      # Each plot_bench_<name>.gp turns reclu-results/data/<name>.dat into a PNG
+      # next to it, so the artifact upload below picks the images up too.
+      - name: Render plots
+        if: ${{ inputs.make_plots }}
+        run: |
+          for base in bench_lu bench_dger bench_idamax bench_idamax_tri; do
+            dat="reclu-results/data/${base}.dat"
+            if [ -s "$dat" ]; then
+              gnuplot -c "benchmarks/plot_${base}.gp" "$dat" \
+                || echo "::warning::gnuplot failed for ${base}"
+            else
+              echo "::notice::no data for ${base}, skipping plot"
+            fi
+          done
+
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reclu-benchmarks-native
+          path: reclu-results/
+          retention-days: 30
+
+  julia:
+    name: Julia benchmarks
+    if: ${{ inputs.run_julia }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gfortran g++ cmake ninja-build libopenblas-dev gnuplot
+
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ inputs.julia_version }}
+
+      - uses: julia-actions/cache@v2
+
+      # perf_*.jl drive reclu's kernels through ccall, so they need a shared
+      # libreclu under ./build (found automatically; RECLU_LIB can override).
+      - name: Build reclu shared library
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+          cmake --build build --config Release
+
+      - name: Install Julia packages
+        run: julia -e 'import Pkg; Pkg.add(["BenchmarkTools", "RecursiveFactorization", "LoopVectorization"])'
+
+      - name: Run Julia benchmarks
+        run: |
+          mkdir -p reclu-results-julia
+          julia benchmarks/perf_lu.jl > reclu-results-julia/perf_lu.dat
+          julia benchmarks/perf_idamax.jl > reclu-results-julia/perf_idamax.dat
+          IDAMAX_MODE=tri julia benchmarks/perf_idamax.jl > reclu-results-julia/perf_idamax_tri.dat
+
+      # The Julia tables reuse the Fortran gnuplot scripts; the idamax plots need
+      # the strategy list pointed at the Julia/reclu kernel names.
+      - name: Render plots
+        if: ${{ inputs.make_plots }}
+        run: |
+          gnuplot -c benchmarks/plot_bench_lu.gp reclu-results-julia/perf_lu.dat \
+            || echo "::warning::gnuplot failed for perf_lu"
+          gnuplot -e 'strategies="findmax blas turbo find_pivot_c"' \
+            -c benchmarks/plot_bench_idamax.gp reclu-results-julia/perf_idamax.dat \
+            || echo "::warning::gnuplot failed for perf_idamax"
+          gnuplot -e 'strategies="findmax blas turbo find_pivot_c"' \
+            -c benchmarks/plot_bench_idamax_tri.gp reclu-results-julia/perf_idamax_tri.dat \
+            || echo "::warning::gnuplot failed for perf_idamax_tri"
+
+      - name: Upload Julia benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reclu-benchmarks-julia
+          path: reclu-results-julia/
+          retention-days: 30
