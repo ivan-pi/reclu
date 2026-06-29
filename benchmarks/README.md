@@ -218,17 +218,11 @@ julia benchmarks/perf_idamax.jl > idamax.dat
 gnuplot -c benchmarks/plot_bench_idamax.gp idamax.dat
 ```
 
-The `plot_bench_*.gp` scripts share their line colors through `benchmarks/palette.gp`,
-which they pull in with `load "palette.gp"`. gnuplot resolves that bare filename
-through its load path, so when plotting from the project root, point `GNUPLOT_LIB`
-at the `benchmarks` directory (`export GNUPLOT_LIB=benchmarks`, as above) — or run
-gnuplot from inside `benchmarks/`. The palette redefines linetypes 1–9 to a
-nine-color qualitative set so a ninth line no longer recycles the first line's
-color; edit `palette.gp` to recolor every plot at once.
-
-The gnuplot scripts default to the Fortran kernel names. To plot the Julia
-table instead, pass the strategy list on the command line with gnuplot's `-e`
-flag (which runs before `-c` and takes precedence over the script's default):
+The `plot_bench_*.gp` scripts share their line colors through `palette.gp`,
+loaded by bare filename — so set `GNUPLOT_LIB=benchmarks` (as above) or run
+gnuplot from inside `benchmarks/`. They also default to the Fortran kernel names;
+to plot the Julia tables instead, pass the strategy list with gnuplot's `-e` flag
+(it runs before `-c` and overrides the script's default):
 
 ```sh
 gnuplot -e 'strategies="findmax blas turbo find_pivot_c"' \
