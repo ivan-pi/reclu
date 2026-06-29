@@ -13,7 +13,7 @@ on:
 
 jobs:
   linux:
-    name: ubuntu-latest (avx2-i32x8)
+    name: ubuntu-latest (x86-64)
     runs-on: ubuntu-latest   # x86-64
 
     steps:
@@ -25,10 +25,10 @@ jobs:
           sudo apt-get install -y ispc gfortran libopenblas-dev
 
       - name: Configure
+        # No --target: ispc autodetects the most capable ISA for the runner.
         run: >
           cmake -B build
           -DRECLU_USE_ISPC=ON
-          -DRECLU_ISPC_TARGET=avx2-i32x8
 
       - name: Build
         run: cmake --build build
@@ -37,7 +37,7 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   macos:
-    name: macos-14 (neon-i32x4)
+    name: macos-14 (aarch64)
     runs-on: macos-14        # Apple Silicon
     # macOS runners bill at 10x the CI minutes of Linux, so only exercise them on
     # tagged releases or manual dispatch rather than on every push/PR.
@@ -51,10 +51,10 @@ jobs:
 
       - name: Configure
         # Homebrew OpenBLAS is keg-only; point CMake's FindBLAS at it explicitly.
+        # No --target: ispc autodetects the most capable ISA for the runner.
         run: >
           cmake -B build
           -DRECLU_USE_ISPC=ON
-          -DRECLU_ISPC_TARGET=neon-i32x4
           -DBLA_VENDOR=OpenBLAS
           -DCMAKE_PREFIX_PATH=$(brew --prefix openblas)
 

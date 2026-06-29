@@ -42,8 +42,9 @@ option(RECLU_USE_DGER_C "Use the C dger_c kernel (AVX2/NEON/scalar) in the C++ L
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
 option(RECLU_USE_ISPC "Use the experimental ISPC update kernels" OFF)
-set(RECLU_ISPC_TARGET "avx2-i64x4" CACHE STRING
-    "ISPC --target ISA used when RECLU_USE_ISPC is ON")
+# The ISPC --target ISA is left to ispc's autodetection (the most capable ISA
+# the build host supports). To pin it, pass --target through the standard
+# CMAKE_ISPC_FLAGS, e.g. -DCMAKE_ISPC_FLAGS="--target=avx512skx-i64x8".
 set(RECLU_ISPC_JBS "4" CACHE STRING
     "Column block width (JBS) for the blocked ISPC update kernel")
 
@@ -116,14 +117,13 @@ if(RECLU_USE_ISPC)
 
     target_sources(reclu PRIVATE experiments/ispc/update_ispc.ispc)
     target_compile_definitions(reclu PRIVATE RECLU_USE_ISPC)
-    set_target_properties(reclu PROPERTIES
-        ISPC_INSTRUCTION_SETS "${RECLU_ISPC_TARGET}")
+    # No ISPC_INSTRUCTION_SETS: let ispc pick the most capable target for the
+    # host (override with -DCMAKE_ISPC_FLAGS="--target=...").
     target_compile_options(reclu PRIVATE
         $<$<COMPILE_LANGUAGE:ISPC>:-O3>
         $<$<COMPILE_LANGUAGE:ISPC>:-DRECLU_ISPC_JBS=${RECLU_ISPC_JBS}>)
     message(STATUS "reclu: using experimental ISPC update kernels "
-                   "(${CMAKE_ISPC_COMPILER}, --target=${RECLU_ISPC_TARGET}, "
-                   "JBS=${RECLU_ISPC_JBS})")
+                   "(${CMAKE_ISPC_COMPILER}, JBS=${RECLU_ISPC_JBS})")
 endif()
 
 # --- Experimental VCL (vector class) kernel ----------------------------------

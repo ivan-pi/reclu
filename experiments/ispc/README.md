@@ -56,11 +56,12 @@ If `ispc` is not on `PATH`, point CMake at it explicitly:
 cmake -B build -DRECLU_USE_ISPC=ON -DCMAKE_ISPC_COMPILER=/opt/ispc/bin/ispc
 ```
 
-The compilation ISA can be overridden (default `avx2-i64x4`); it is forwarded
-to ISPC's `--target` via the `ISPC_INSTRUCTION_SETS` target property:
+By default the compilation ISA is left to ispc's autodetection (the most
+capable target the build host supports). To pin it, pass `--target` through
+the standard `CMAKE_ISPC_FLAGS`:
 
 ```sh
-cmake -B build -DRECLU_USE_ISPC=ON -DRECLU_ISPC_TARGET=avx512skx-i64x8
+cmake -B build -DRECLU_USE_ISPC=ON -DCMAKE_ISPC_FLAGS="--target=avx512skx-i64x8"
 ```
 
 The column block width can likewise be tuned (default 4); it is passed to ISPC

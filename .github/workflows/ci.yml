@@ -37,11 +37,16 @@ jobs:
         run: ctest --test-dir build --output-on-failure
 
   macos:
-    name: macos-latest / gfortran-15
+    name: macos-latest / gfortran-15 / ${{ matrix.blas }}
     runs-on: macos-latest
     # macOS runners bill at 10x the CI minutes of Linux, so only exercise them on
     # tagged releases or manual dispatch rather than on every push/PR.
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    strategy:
+      fail-fast: false
+      matrix:
+        # Exercise both the system Accelerate framework and Homebrew OpenBLAS.
+        blas: [Apple, OpenBLAS]
     env:
       FC: gfortran-15
       CC: gcc-15
@@ -50,17 +55,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install dependencies
-        run: brew install openblas
+      - name: Install OpenBLAS
+        if: matrix.blas == 'OpenBLAS'
+        # Homebrew OpenBLAS is keg-only; export its prefix so CMake's FindBLAS
+        # picks it up via CMAKE_PREFIX_PATH (Accelerate needs no install).
+        run: |
+          brew install openblas
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix openblas)" >> "$GITHUB_ENV"
 
       - name: Configure
-        # Homebrew OpenBLAS is keg-only; point CMake's FindBLAS at it explicitly.
         run: >
           cmake -S . -B build
           -DCMAKE_BUILD_TYPE=Release
           -DRECLU_BUILD_BENCHMARKS=ON
-          -DBLA_VENDOR=OpenBLAS
-          -DCMAKE_PREFIX_PATH=$(brew --prefix openblas)
+          -DBLA_VENDOR=${{ matrix.blas }}
 
       - name: Build
         run: cmake --build build
