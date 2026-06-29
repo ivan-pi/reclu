@@ -27,6 +27,10 @@ on:
         description: 'Additional flags appended to both the C++ and Fortran compiler flags'
         type: string
         default: ''
+      lapack_lib:
+        description: 'Path to a vendor LAPACK (dgetrf_) for the native row; blank = auto-detect OpenBLAS'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -88,6 +92,29 @@ jobs:
       - name: Install Julia packages
         run: julia -e 'import Pkg; Pkg.add(["BenchmarkTools", "RecursiveFactorization", "LoopVectorization"])'
 
+      # perf_lu.jl only benchmarks a vendor DGETRF when LAPACK_LIB points at a
+      # shared library exporting `dgetrf_`; on Linux it has no default, so the
+      # native row is otherwise silently dropped. We install libopenblas-dev
+      # above, and OpenBLAS exports dgetrf_, so resolve its path here (or honour
+      # an explicit lapack_lib override) and persist it for the run + record
+      # steps via GITHUB_ENV. The benchmark itself is robust to LAPACK_LIB being
+      # unset, so a failed lookup only drops the native row -- it never fails CI.
+      - name: Locate native LAPACK
+        env:
+          LAPACK_LIB_INPUT: ${{ inputs.lapack_lib }}
+        run: |
+          lib="$LAPACK_LIB_INPUT"
+          if [ -z "$lib" ]; then
+            lib="$(ldconfig -p | awk '/libopenblas\.so/ {print $NF; exit}')"
+          fi
+          if [ -n "$lib" ] && [ -e "$lib" ]; then
+            echo "Native LAPACK for the 'dgetrf' row: $lib"
+            echo "LAPACK_LIB=$lib" >> "$GITHUB_ENV"
+            echo "LAPACK_NAME=dgetrf" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No vendor LAPACK found (looked for '${lib:-libopenblas}'); the native dgetrf row will be omitted"
+          fi
+
       # Record the machine/toolchain so the numbers can be compared across runs.
       # lscpu pins the CPU; versioninfo reports Julia's BLAS/LAPACK backend and
       # thread count, both of which move these benchmarks.
@@ -100,7 +127,8 @@ jobs:
           mkdir -p reclu-results-julia
           lscpu > reclu-results-julia/lscpu.txt
           { echo "march_native=$MARCH_NATIVE"; echo "fast_math=$FAST_MATH"; \
-            echo "extra_flags=$EXTRA_FLAGS"; } > reclu-results-julia/build-flags.txt
+            echo "extra_flags=$EXTRA_FLAGS"; \
+            echo "lapack_lib=${LAPACK_LIB:-<none>}"; } > reclu-results-julia/build-flags.txt
           julia -e 'using InteractiveUtils, LinearAlgebra; versioninfo(verbose=true); println(); println("BLAS config: ", BLAS.get_config()); println("BLAS threads: ", BLAS.get_num_threads()); println("Julia threads: ", Threads.nthreads())' \
             > reclu-results-julia/julia-versioninfo.txt
 
