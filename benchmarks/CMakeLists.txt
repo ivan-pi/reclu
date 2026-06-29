@@ -11,36 +11,30 @@ set_target_properties(reclu_benchmark_utils PROPERTIES
 target_include_directories(reclu_benchmark_utils
     PUBLIC $<BUILD_INTERFACE:${bench_mod_dir}>)
 
-add_executable(bench_dger bench_dger.F90)
-target_link_libraries(bench_dger PRIVATE reclu)
+# Fortran micro-benchmark drivers. Each links the reclu library and the shared
+# size-range parser object library (which pulls in its objects and module
+# include path). reclu bundles C++ objects into the same archive, so -- exactly
+# as for the tests -- CMake would otherwise link these pure-Fortran programs with
+# the C++ compiler, which breaks on some compilers and on Windows. Forcing
+# LINKER_LANGUAGE to Fortran makes the Fortran compiler drive the link; CMake
+# adds the C++ implicit link libraries automatically. See the note in the
+# top-level CMakeLists.txt.
+set(_reclu_fortran_benchmarks
+    bench_dger bench_lu bench_crossover bench_idamax bench_idamax_tri)
 
-add_executable(bench_lu bench_lu.F90)
-target_link_libraries(bench_lu PRIVATE reclu)
-
-if(LAPACK_FOUND)
-    target_link_libraries(bench_lu PRIVATE ${LAPACK_LIBRARIES})
-    target_compile_definitions(bench_lu PRIVATE RECLU_BENCH_HAS_LAPACK=1)
-endif()
-
-add_executable(bench_crossover bench_crossover.F90)
-target_link_libraries(bench_crossover PRIVATE reclu)
-
-if(LAPACK_FOUND)
-    target_link_libraries(bench_crossover PRIVATE ${LAPACK_LIBRARIES})
-    target_compile_definitions(bench_crossover PRIVATE RECLU_BENCH_HAS_LAPACK=1)
-endif()
-
-add_executable(bench_idamax bench_idamax.F90)
-target_link_libraries(bench_idamax PRIVATE reclu)
-
-add_executable(bench_idamax_tri bench_idamax_tri.F90)
-target_link_libraries(bench_idamax_tri PRIVATE reclu)
-
-# These benchmarks consume the shared size-range parser module. Linking the
-# object library pulls in its objects and the module include path.
-foreach(_t bench_lu bench_crossover bench_dger bench_idamax bench_idamax_tri)
-    target_link_libraries(${_t} PRIVATE reclu_benchmark_utils)
+foreach(_b IN LISTS _reclu_fortran_benchmarks)
+    add_executable(${_b} ${_b}.F90)
+    target_link_libraries(${_b} PRIVATE reclu reclu_benchmark_utils)
+    set_target_properties(${_b} PROPERTIES LINKER_LANGUAGE Fortran)
 endforeach()
+
+# bench_lu and bench_crossover additionally compare against LAPACK when present.
+if(LAPACK_FOUND)
+    foreach(_b bench_lu bench_crossover)
+        target_link_libraries(${_b} PRIVATE ${LAPACK_LIBRARIES})
+        target_compile_definitions(${_b} PRIVATE RECLU_BENCH_HAS_LAPACK=1)
+    endforeach()
+endif()
 
 # --- C++ kernel micro-benchmarks (fetches Google Benchmark; requires internet)
 if(RECLU_BUILD_CXX_BENCH)

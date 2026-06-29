@@ -143,93 +143,101 @@ if(RECLU_BUILD_BENCHMARKS)
 endif()
 
 # --- Tests -------------------------------------------------------------------
+# Helper: register a single Fortran test executable that links the reclu
+# library, wiring up the source, optional preprocessor definitions and extra
+# libraries in one call. The target is named test_<name> and the CTest case is
+# registered under <name>.
+#
+# reclu is a single static archive that bundles the C++ kernels alongside the
+# Fortran layers. Because C++ has a higher linker-language preference than
+# Fortran -- and that preference propagates from a linked archive -- CMake would
+# otherwise pick the *C++* compiler to link these pure-Fortran programs. On
+# Linux/GCC the C++ driver happens to pull in the Fortran runtime, but with other
+# compilers and on Windows that mixed C++-driver / Fortran-runtime link breaks
+# (the reported "linker language" errors). Forcing LINKER_LANGUAGE to Fortran
+# makes the Fortran compiler drive the link, giving the Fortran main program its
+# correct runtime and startup; CMake then adds the C++ implicit link libraries
+# (libstdc++/libc++) automatically so the bundled C++ objects still resolve.
+function(reclu_add_fortran_test name)
+    cmake_parse_arguments(ARG "" "SOURCE" "DEFINITIONS;LIBRARIES" ${ARGN})
+    add_executable(test_${name} ${ARG_SOURCE})
+    target_link_libraries(test_${name} PRIVATE reclu ${ARG_LIBRARIES})
+    if(ARG_DEFINITIONS)
+        target_compile_definitions(test_${name} PRIVATE ${ARG_DEFINITIONS})
+    endif()
+    set_target_properties(test_${name} PROPERTIES LINKER_LANGUAGE Fortran)
+    add_test(NAME ${name} COMMAND test_${name})
+endfunction()
+
 if(RECLU_BUILD_TESTS)
     enable_testing()
 
+    # The lone C++ test links reclu directly; its linker language is already C++.
     add_executable(test_reclu_lu test/test_reclu_lu.cpp)
     target_link_libraries(test_reclu_lu PRIVATE reclu)
     target_compile_features(test_reclu_lu PRIVATE cxx_std_20)
     add_test(NAME reclu_lu COMMAND test_reclu_lu)
 
-    # Unblocked Fortran kernel.
-    add_executable(test_reclu_fortran test/test_reclu_fortran.F90)
-    target_link_libraries(test_reclu_fortran PRIVATE reclu)
-    add_test(NAME reclu_fortran COMMAND test_reclu_fortran)
+    # Fortran tests that need only the reclu library. Each entry is
+    # "name|source|definitions" (definitions optional).
+    #   reclu_fortran           - unblocked Fortran kernel
+    #   reclu_fortran_recursive - recursively blocked kernel (same source, symbol)
+    #   reclu_sweep             - square/rectangular size sweep
+    #   find_pivot              - pivot-search helper
+    #   rank1_update            - all rank-1 update kernels agree (BLAS DGER via reclu)
+    #   permutation             - row-interchange helpers (apply_perm / laswp)
+    set(_reclu_fortran_tests
+        "reclu_fortran|test_reclu_fortran.F90|"
+        "reclu_fortran_recursive|test_reclu_fortran.F90|RECLU_TEST_RECURSIVE=1"
+        "reclu_sweep|test_reclu_sweep.f90|"
+        "find_pivot|test_find_pivot.F90|"
+        "rank1_update|test_rank1_update.F90|"
+        "permutation|test_permutation.f90|")
 
-    # Recursively blocked Fortran kernel (same source, different preprocessor symbol).
-    add_executable(test_reclu_fortran_recursive test/test_reclu_fortran.F90)
-    target_link_libraries(test_reclu_fortran_recursive PRIVATE reclu)
-    target_compile_definitions(test_reclu_fortran_recursive PRIVATE RECLU_TEST_RECURSIVE=1)
-    add_test(NAME reclu_fortran_recursive COMMAND test_reclu_fortran_recursive)
-
-    # Systematic size sweep (square/rectangular, reconstruction + solve + singular info).
-    add_executable(test_reclu_sweep test/test_reclu_sweep.f90)
-    target_link_libraries(test_reclu_sweep PRIVATE reclu)
-    add_test(NAME reclu_sweep COMMAND test_reclu_sweep)
-
-    add_executable(test_find_pivot test/test_find_pivot.F90)
-    target_link_libraries(test_find_pivot PRIVATE reclu)
-    add_test(NAME find_pivot COMMAND test_find_pivot)
-
-    # Rank-1 trailing-update kernels: every kernel must agree on the in-place
-    # update, including the strided (incy /= 1) and sub-block (lda > m) cases the
-    # LU panel actually exercises. BLAS DGER comes transitively via reclu.
-    add_executable(test_rank1_update test/test_rank1_update.F90)
-    target_link_libraries(test_rank1_update PRIVATE reclu)
-    add_test(NAME rank1_update COMMAND test_rank1_update)
-
-    # Row-interchange helpers (apply_perm / laswp).
-    add_executable(test_permutation test/test_permutation.f90)
-    target_link_libraries(test_permutation PRIVATE reclu)
-    add_test(NAME permutation COMMAND test_permutation)
+    foreach(_entry IN LISTS _reclu_fortran_tests)
+        string(REPLACE "|" ";" _fields "${_entry}")
+        list(GET _fields 0 _name)
+        list(GET _fields 1 _src)
+        list(GET _fields 2 _defs)
+        reclu_add_fortran_test(${_name}
+            SOURCE test/${_src}
+            DEFINITIONS ${_defs})
+    endforeach()
 
     if(LAPACK_FOUND)
-        # Factorisation comparison and solve verification against LAPACK.
-        add_executable(test_reclu_fortran_lapack
-            test/test_reclu_fortran_lapack.F90)
-        target_link_libraries(test_reclu_fortran_lapack PRIVATE
-            reclu ${LAPACK_LIBRARIES})
-        add_test(NAME reclu_fortran_lapack COMMAND test_reclu_fortran_lapack)
-
-        # Same comparison suite against the recursively blocked kernel.
-        add_executable(test_reclu_fortran_lapack_recursive
-            test/test_reclu_fortran_lapack.F90)
-        target_link_libraries(test_reclu_fortran_lapack_recursive PRIVATE
-            reclu ${LAPACK_LIBRARIES})
-        target_compile_definitions(test_reclu_fortran_lapack_recursive PRIVATE
-            RECLU_TEST_RECURSIVE=1)
-        add_test(NAME reclu_fortran_lapack_recursive
-            COMMAND test_reclu_fortran_lapack_recursive)
-
-        # Smoke test for the unblocked DGETF2 drop-in.
-        add_executable(test_reclu_dgetf2 test/test_reclu_dropin.F90)
-        target_link_libraries(test_reclu_dgetf2 PRIVATE reclu ${LAPACK_LIBRARIES})
+        # The DGETF2/DGETRF drop-in smoke tests share one source and are selected
+        # by the RECLU_DROPIN symbol, which tracks RECLU_EXPORT_LAPACK_SYMBOLS.
         if(RECLU_EXPORT_LAPACK_SYMBOLS)
-            target_compile_definitions(test_reclu_dgetf2 PRIVATE RECLU_DROPIN=dgetf2)
+            set(_dgetf2_sym dgetf2)
+            set(_dgetrf_sym dgetrf)
         else()
-            target_compile_definitions(test_reclu_dgetf2 PRIVATE RECLU_DROPIN=reclu_dgetf2)
+            set(_dgetf2_sym reclu_dgetf2)
+            set(_dgetrf_sym reclu_dgetrf)
         endif()
-        add_test(NAME reclu_dgetf2 COMMAND test_reclu_dgetf2)
 
-        # Smoke test for the blocked DGETRF drop-in.
-        add_executable(test_reclu_dgetrf test/test_reclu_dropin.F90)
-        target_link_libraries(test_reclu_dgetrf PRIVATE reclu ${LAPACK_LIBRARIES})
-        if(RECLU_EXPORT_LAPACK_SYMBOLS)
-            target_compile_definitions(test_reclu_dgetrf PRIVATE RECLU_DROPIN=dgetrf)
-        else()
-            target_compile_definitions(test_reclu_dgetrf PRIVATE RECLU_DROPIN=reclu_dgetrf)
-        endif()
-        add_test(NAME reclu_dgetrf COMMAND test_reclu_dgetrf)
+        # LAPACK-backed Fortran tests; entries are "name|source|definitions".
+        #   reclu_fortran_lapack[_recursive] - factorisation + solve vs LAPACK
+        #   reclu_dgetf2 / reclu_dgetrf      - drop-in smoke tests (shared source)
+        #   reclu_recursive                  - recursively blocked kernel vs LAPACK
+        #   reclu_relapack                   - ReLAPACK-style recursive kernel vs LAPACK
+        set(_reclu_lapack_tests
+            "reclu_fortran_lapack|test_reclu_fortran_lapack.F90|"
+            "reclu_fortran_lapack_recursive|test_reclu_fortran_lapack.F90|RECLU_TEST_RECURSIVE=1"
+            "reclu_dgetf2|test_reclu_dropin.F90|RECLU_DROPIN=${_dgetf2_sym}"
+            "reclu_dgetrf|test_reclu_dropin.F90|RECLU_DROPIN=${_dgetrf_sym}"
+            "reclu_recursive|test_reclu_recursive.f90|"
+            "reclu_relapack|test_reclu_relapack.f90|")
 
-        # Recursively blocked kernel vs LAPACK.
-        add_executable(test_reclu_recursive test/test_reclu_recursive.f90)
-        target_link_libraries(test_reclu_recursive PRIVATE reclu ${LAPACK_LIBRARIES})
-        add_test(NAME reclu_recursive COMMAND test_reclu_recursive)
-
-        # ReLAPACK-style recursive kernel vs LAPACK.
-        add_executable(test_reclu_relapack test/test_reclu_relapack.f90)
-        target_link_libraries(test_reclu_relapack PRIVATE reclu ${LAPACK_LIBRARIES})
-        add_test(NAME reclu_relapack COMMAND test_reclu_relapack)
+        foreach(_entry IN LISTS _reclu_lapack_tests)
+            string(REPLACE "|" ";" _fields "${_entry}")
+            list(GET _fields 0 _name)
+            list(GET _fields 1 _src)
+            list(GET _fields 2 _defs)
+            reclu_add_fortran_test(${_name}
+                SOURCE test/${_src}
+                DEFINITIONS ${_defs}
+                LIBRARIES ${LAPACK_LIBRARIES})
+        endforeach()
     else()
         message(STATUS
             "LAPACK not found; skipping test_reclu_fortran_lapack, "
