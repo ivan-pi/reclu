@@ -7,38 +7,56 @@ name: ISPC kernels
 on:
   push:
     branches: [main, 'claude/**']
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 jobs:
-  ispc:
-    name: ${{ matrix.os }} (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest   # x86-64
-            target: avx2-i32x8
-          - os: macos-14        # Apple Silicon
-            target: neon-i32x4
+  linux:
+    name: ubuntu-latest (avx2-i32x8)
+    runs-on: ubuntu-latest   # x86-64
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ISPC (macOS)
-        if: runner.os == 'macOS'
-        run: brew install ispc
-
-      - name: Install ISPC (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y ispc
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ispc gfortran libopenblas-dev
 
       - name: Configure
         run: >
           cmake -B build
           -DRECLU_USE_ISPC=ON
-          -DRECLU_ISPC_TARGET=${{ matrix.target }}
+          -DRECLU_ISPC_TARGET=avx2-i32x8
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  macos:
+    name: macos-14 (neon-i32x4)
+    runs-on: macos-14        # Apple Silicon
+    # macOS runners bill at 10x the CI minutes of Linux, so only exercise them on
+    # tagged releases or manual dispatch rather than on every push/PR.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: brew install ispc openblas
+
+      - name: Configure
+        # Homebrew OpenBLAS is keg-only; point CMake's FindBLAS at it explicitly.
+        run: >
+          cmake -B build
+          -DRECLU_USE_ISPC=ON
+          -DRECLU_ISPC_TARGET=neon-i32x4
+          -DBLA_VENDOR=OpenBLAS
+          -DCMAKE_PREFIX_PATH=$(brew --prefix openblas)
 
       - name: Build
         run: cmake --build build

@@ -3,38 +3,64 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    name: ${{ matrix.os }} / ${{ matrix.fc }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            fc: gfortran
-            cc: gcc
-            cxx: g++
-          - os: macos-latest
-            fc: gfortran-15
-            cc: gcc-15
-            cxx: g++-15
-
+  linux:
+    name: ubuntu-latest / gfortran
+    runs-on: ubuntu-latest
     env:
-      FC: ${{ matrix.fc }}
-      CC: ${{ matrix.cc }}
-      CXX: ${{ matrix.cxx }}
+      FC: gfortran
+      CC: gcc
+      CXX: g++
 
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gfortran libopenblas-dev
+
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRECLU_BUILD_BENCHMARKS=ON
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  macos:
+    name: macos-latest / gfortran-15
+    runs-on: macos-latest
+    # macOS runners bill at 10x the CI minutes of Linux, so only exercise them on
+    # tagged releases or manual dispatch rather than on every push/PR.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    env:
+      FC: gfortran-15
+      CC: gcc-15
+      CXX: g++-15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: brew install openblas
+
+      - name: Configure
+        # Homebrew OpenBLAS is keg-only; point CMake's FindBLAS at it explicitly.
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DRECLU_BUILD_BENCHMARKS=ON
+          -DBLA_VENDOR=OpenBLAS
+          -DCMAKE_PREFIX_PATH=$(brew --prefix openblas)
 
       - name: Build
         run: cmake --build build

@@ -1,0 +1,43 @@
+name: Vector Class Library kernel
+
+# Builds reclu with the experimental VCL update kernel
+# (RECLU_USE_VECTORCLASS=ON) and runs the test suite. Agner Fog's Vector Class
+# Library is x86-64 only and is fetched (header-only) from GitHub at configure
+# time by experiments/vectorclass/CMakeLists.txt, pinned to a tagged release.
+
+on:
+  push:
+    branches: [main, 'claude/**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vectorclass:
+    name: ubuntu-latest (Vec4d)
+    runs-on: ubuntu-latest   # VCL wraps x86 intrinsics: x86-64 only
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gfortran libopenblas-dev
+
+      - name: Configure
+        # An AVX2 baseline maps Vec4d to native registers instead of VCL's
+        # split-register emulation. The VCL headers are fetched from GitHub.
+        run: >
+          cmake -B build
+          -DRECLU_USE_VECTORCLASS=ON
+          -DCMAKE_CXX_FLAGS="-O3 -mavx2 -mfma"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
