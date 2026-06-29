@@ -24,3 +24,32 @@ include-dir = "include"
 
 [install]
 library = true
+
+# Self-contained tests that link only against the reclu library (no external
+# LAPACK link required). The CMake build additionally exercises recursive
+# variants and LAPACK drop-ins via per-target macros, which fpm's package-wide
+# preprocessing cannot express; those remain CMake/ctest only.
+[[test]]
+name = "test_reclu_fortran"
+source-dir = "test"
+main = "test_reclu_fortran.F90"
+
+[[test]]
+name = "test_reclu_sweep"
+source-dir = "test"
+main = "test_reclu_sweep.f90"
+
+[[test]]
+name = "test_find_pivot"
+source-dir = "test"
+main = "test_find_pivot.F90"
+
+[[test]]
+name = "test_rank1_update"
+source-dir = "test"
+main = "test_rank1_update.F90"
+
+[[test]]
+name = "test_permutation"
+source-dir = "test"
+main = "test_permutation.f90"
