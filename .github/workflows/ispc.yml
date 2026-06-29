@@ -6,39 +6,62 @@ name: ISPC kernels
 
 on:
   push:
-    branches: [main, 'claude/**']
+    branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
+# Cancel superseded runs (e.g. a new push to a PR branch) for the same ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  ispc:
-    name: ${{ matrix.os }} (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest   # x86-64
-            target: avx2-i32x8
-          - os: macos-14        # Apple Silicon
-            target: neon-i32x4
+  linux:
+    name: ubuntu-latest (x86-64)
+    runs-on: ubuntu-latest   # x86-64
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ISPC (macOS)
-        if: runner.os == 'macOS'
-        run: brew install ispc
-
-      - name: Install ISPC (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y ispc
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ispc gfortran libopenblas-dev
 
       - name: Configure
+        # No --target: ispc autodetects the most capable ISA for the runner.
         run: >
           cmake -B build
           -DRECLU_USE_ISPC=ON
-          -DRECLU_ISPC_TARGET=${{ matrix.target }}
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  macos:
+    name: macos-14 (aarch64)
+    runs-on: macos-14        # Apple Silicon
+    # macOS runners bill at 10x the CI minutes of Linux, so only exercise them on
+    # tagged releases or manual dispatch rather than on every push/PR.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: brew install ispc openblas
+
+      - name: Configure
+        # Homebrew OpenBLAS is keg-only; point CMake's FindBLAS at it explicitly.
+        # No --target: ispc autodetects the most capable ISA for the runner.
+        run: >
+          cmake -B build
+          -DRECLU_USE_ISPC=ON
+          -DBLA_VENDOR=OpenBLAS
+          -DCMAKE_PREFIX_PATH=$(brew --prefix openblas)
 
       - name: Build
         run: cmake --build build

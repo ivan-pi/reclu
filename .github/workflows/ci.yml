@@ -3,38 +3,77 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
+  workflow_dispatch:
+
+# Cancel superseded runs (e.g. a new push to a PR branch) for the same ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    name: ${{ matrix.os }} / ${{ matrix.fc }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            fc: gfortran
-            cc: gcc
-            cxx: g++
-          - os: macos-latest
-            fc: gfortran-15
-            cc: gcc-15
-            cxx: g++-15
-
+  linux:
+    name: ubuntu-latest / gfortran
+    runs-on: ubuntu-latest
     env:
-      FC: ${{ matrix.fc }}
-      CC: ${{ matrix.cc }}
-      CXX: ${{ matrix.cxx }}
+      FC: gfortran
+      CC: gcc
+      CXX: g++
 
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gfortran libopenblas-dev
+
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DRECLU_BUILD_BENCHMARKS=ON
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  macos:
+    name: macos-latest / gfortran-15 / ${{ matrix.blas }}
+    runs-on: macos-latest
+    # macOS runners bill at 10x the CI minutes of Linux, so only exercise them on
+    # tagged releases or manual dispatch rather than on every push/PR.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    strategy:
+      fail-fast: false
+      matrix:
+        # Exercise both the system Accelerate framework and Homebrew OpenBLAS.
+        blas: [Apple, OpenBLAS]
+    env:
+      FC: gfortran-15
+      CC: gcc-15
+      CXX: g++-15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OpenBLAS
+        if: matrix.blas == 'OpenBLAS'
+        # Homebrew OpenBLAS is keg-only; export its prefix so CMake's FindBLAS
+        # picks it up via CMAKE_PREFIX_PATH (Accelerate needs no install).
+        run: |
+          brew install openblas
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix openblas)" >> "$GITHUB_ENV"
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DRECLU_BUILD_BENCHMARKS=ON
+          -DBLA_VENDOR=${{ matrix.blas }}
 
       - name: Build
         run: cmake --build build
