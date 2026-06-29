@@ -15,6 +15,18 @@ on:
         description: 'Render the gnuplot plots (PNG) from the collected tables'
         type: boolean
         default: true
+      march_native:
+        description: 'Tune libreclu for the runner CPU (-march=native)'
+        type: boolean
+        default: false
+      fast_math:
+        description: 'Build libreclu with -ffast-math (relaxed IEEE semantics)'
+        type: boolean
+        default: false
+      extra_flags:
+        description: 'Additional flags appended to both the C++ and Fortran compiler flags'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -52,9 +64,25 @@ jobs:
 
       # perf_*.jl drive reclu's kernels through ccall, so they need a shared
       # libreclu under ./build (found automatically; RECLU_LIB can override).
+      # -march=native / -ffast-math (and any extra_flags) apply equally to the
+      # C++ kernels and both Fortran layers, so the same string is fed to
+      # CMAKE_CXX_FLAGS and CMAKE_Fortran_FLAGS (see CMakeLists.txt). gfortran,
+      # gcc and clang all accept both flags, so no per-language special-casing
+      # is needed.
       - name: Build reclu shared library
+        env:
+          MARCH_NATIVE: ${{ inputs.march_native }}
+          FAST_MATH: ${{ inputs.fast_math }}
+          EXTRA_FLAGS: ${{ inputs.extra_flags }}
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+          flags=""
+          [ "$MARCH_NATIVE" = "true" ] && flags="$flags -march=native"
+          [ "$FAST_MATH" = "true" ] && flags="$flags -ffast-math"
+          flags="$flags $EXTRA_FLAGS"
+          flags="$(echo "$flags" | xargs)"   # trim surrounding whitespace
+          echo "Extra compiler flags: '${flags:-<none>}'"
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+            -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_Fortran_FLAGS="$flags"
           cmake --build build --config Release
 
       - name: Install Julia packages
@@ -64,9 +92,15 @@ jobs:
       # lscpu pins the CPU; versioninfo reports Julia's BLAS/LAPACK backend and
       # thread count, both of which move these benchmarks.
       - name: Record environment
+        env:
+          MARCH_NATIVE: ${{ inputs.march_native }}
+          FAST_MATH: ${{ inputs.fast_math }}
+          EXTRA_FLAGS: ${{ inputs.extra_flags }}
         run: |
           mkdir -p reclu-results-julia
           lscpu > reclu-results-julia/lscpu.txt
+          { echo "march_native=$MARCH_NATIVE"; echo "fast_math=$FAST_MATH"; \
+            echo "extra_flags=$EXTRA_FLAGS"; } > reclu-results-julia/build-flags.txt
           julia -e 'using InteractiveUtils, LinearAlgebra; versioninfo(verbose=true); println(); println("BLAS config: ", BLAS.get_config()); println("BLAS threads: ", BLAS.get_num_threads()); println("Julia threads: ", Threads.nthreads())' \
             > reclu-results-julia/julia-versioninfo.txt
 
