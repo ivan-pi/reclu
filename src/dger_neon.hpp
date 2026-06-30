@@ -146,11 +146,13 @@ inline void dger_strip(int m,
     }
 }
 
-// Drain the < JBS column remainder by halving the jam width (W, W/2, ... 1)
-// rather than sending every leftover column down the single-column path. Each
-// surviving column still amortizes its pivot-column (x) loads across a 2..W-wide
-// strip, so a wide production JBS no longer penalizes column counts that are not
-// a multiple of it. Recurses at compile time; j advances past every column
+// Sweep the columns in descending power-of-two jam widths (W, W/2, ... 1): run
+// every full W-wide register-tiled strip, then recurse on the < W remainder.
+// Entered at the tile width JBS, so the first level is the main jammed loop and
+// each lower level drains a strictly smaller remainder (after a W-wide pass the
+// leftover is provably in [0, W)). Every surviving column still amortizes its
+// pivot-column (x) loads across a 2..W-wide strip rather than falling to a bare
+// single-column path. Recurses at compile time; j advances past every column
 // exactly once, so coverage stays single-touch (required for a -= update).
 template<int MR, int W>
 inline void dger_cols_drain(int &j, int m, int n,
@@ -158,9 +160,10 @@ inline void dger_cols_drain(int &j, int m, int n,
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
+    static_assert(W >= 1, "jam width must be positive");
     for (; j + W <= n; j += W)
         dger_strip<MR, W>(m, x, &y[j * incy], incy, &A[j * lda], lda);
-    if constexpr (W > 1)
+    if constexpr (W > 1)   // recursion terminator: stop at width 1, never width 0
         dger_cols_drain<MR, W / 2>(j, m, n, x, y, incy, A, lda);
 }
 
@@ -179,6 +182,8 @@ inline void dger_aligned_sweep(int m, int n,
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
+    static_assert(JBS >= 1, "tile must jam at least one column");
+
     if (m > 0 && (reinterpret_cast<std::uintptr_t>(A) & 0xF) != 0) {
         const double x0 = x[0];
         for (int jj = 0; jj < n; jj++)
@@ -188,20 +193,10 @@ inline void dger_aligned_sweep(int m, int n,
         --m;
     }
 
+    // One cascade from the full tile width down to single columns: the JBS-wide
+    // level is the main jammed loop, the lower levels drain the < JBS remainder.
     int j = 0;
-
-    // Full JBS-wide column blocks (register-tiled, columns jammed).
-    for (; j + JBS <= n; j += JBS)
-        dger_strip<MR, JBS>(m, x, &y[j * incy], incy, &A[j * lda], lda);
-
-    // Column remainder: < JBS columns left. Drain by halving the jam width so
-    // each leftover column keeps as much pivot-column (x) reuse as possible,
-    // instead of every one falling to the single-column path.
-    if constexpr (JBS > 1)
-        dger_cols_drain<MR, JBS / 2>(j, m, n, x, y, incy, A, lda);
-    else
-        for (; j < n; j++)
-            dger_strip<MR, 1>(m, x, &y[j * incy], incy, &A[j * lda], lda);
+    dger_cols_drain<MR, JBS>(j, m, n, x, y, incy, A, lda);
 }
 #endif // __ARM_NEON
 
