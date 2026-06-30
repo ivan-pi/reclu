@@ -176,6 +176,12 @@ if(RECLU_BUILD_TESTS)
     # LU panel actually exercises. BLAS DGER comes transitively via reclu.
     add_executable(test_rank1_update test/test_rank1_update.F90)
     target_link_libraries(test_rank1_update PRIVATE reclu)
+    # When the library carries the experimental ISPC kernel, expose its Fortran
+    # symbol (dger_ispc_) so the test checks it on the same strided/sub-block and
+    # degenerate-extent cases as the shipped kernels.
+    if(RECLU_USE_ISPC)
+        target_compile_definitions(test_rank1_update PRIVATE RECLU_USE_ISPC)
+    endif()
     add_test(NAME rank1_update COMMAND test_rank1_update)
 
     # Row-interchange helpers (apply_perm / laswp).

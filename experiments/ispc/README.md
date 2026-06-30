@@ -88,13 +88,15 @@ resulting object into the `reclu` library.
 - `dger_ispc` is declared `export`, so it has C linkage; `generic_lu.cpp`
   declares the prototype directly rather than relying on the ispc-generated
   header. The file also exports a Fortran-ABI adapter `dger_ispc_` (kernel
-  argument order `m, n, A, lda, x, y, incy`), which the `bench_dger` driver
-  benches next to the shipped kernels when the library is built with
-  `RECLU_USE_ISPC`.
-- The `assume(...)` hints in `dger_ispc` encode invariants that always hold at
-  the call site (the trailing block is non-empty, `lda` spans its rows), letting
-  ISPC drop bounds reasoning. They are only valid because `update_trailing` is
-  called exclusively for `k < min(m,n) - 1`.
+  argument order `m, n, A, lda, x, y, incy`); when the library is built with
+  `RECLU_USE_ISPC`, the `test_rank1_update` suite checks it on the same
+  strided/sub-block and degenerate-extent cases as the shipped kernels, and the
+  `bench_dger` driver times it next to them.
+- `dger_ispc` is a fully general rank-1 update: degenerate extents fall out of
+  the loop bounds (`n <= 0` skips both loops, `m <= 0` leaves each strip's row
+  `foreach` empty), so `m == 0` / `n == 0` are no-ops without a special case. The
+  one remaining `assume` is internal to the strip (`jb <= RECLU_ISPC_JBS`), which
+  bounds the `yb[]` broadcast array and always holds by construction.
 - The symbol matches `dger_c` but is not a strict BLAS DGER: it computes
   `A -= x * y^T` with the scalar hard-wired to `-1` (the LU trailing update), so
   there is no `alpha` argument.

@@ -63,13 +63,9 @@ export void dger_ispc(
         uniform double A[],               // trailing block, column stride lda
         uniform int lda)
 {
-    // Invariants at the LU trailing-update call site (k < min(m,n) - 1): the
-    // trailing block is non-empty and lda spans its rows. These let ISPC drop
-    // redundant bounds reasoning; they hold for every call generic_lu.cpp makes.
-    assume(m > 0);
-    assume(n > 0);
-    assume(lda >= m);
-
+    // Fully general: degenerate extents fall out of the loop bounds -- n <= 0
+    // skips both loops, and m <= 0 leaves each strip's row `foreach` empty -- so
+    // m == 0 or n == 0 is a no-op without a special case.
     uniform int j = 0;
 
     // Main sweep: JBS columns per pass (constant width -> unrolled strip).
