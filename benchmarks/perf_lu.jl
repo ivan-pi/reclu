@@ -47,25 +47,27 @@ const ACCELERATE_LIB =
 const BLAS_THREADING_MULTI_THREADED  = Cuint(0)
 const BLAS_THREADING_SINGLE_THREADED = Cuint(1)
 
-# Set Accelerate's threading mode. Returns false (and does nothing) off macOS,
-# when Accelerate is absent, or on an older Accelerate without the threading API.
-# We probe by dlopen, never ispath: since macOS 11 the system frameworks live
-# only in the dyld shared cache, so the binary is not a real file on disk
-# (ispath returns false) even though dlopen resolves it fine.
-function set_accelerate_threading(mode)
-    Sys.isapple() || return false
+# Pin Accelerate to single-threaded, mirroring BLAS.set_num_threads(1) above for
+# the backend that call does not reach. A deliberate no-op on every non-Apple
+# system: it returns immediately off macOS, and otherwise dlopen-probes the
+# Accelerate umbrella for BLASSetThreading, bailing quietly if Accelerate is
+# absent or too old to expose the API. We never ispath the framework -- since
+# macOS 11 the system libraries live only in the dyld shared cache, so the binary
+# is not a file on disk (ispath is false) even though dlopen resolves it.
+function configure_accelerate_threading()
+    Sys.isapple() || return            # Accelerate exists only on Apple platforms
     fptr = try
         Libdl.dlsym(Libdl.dlopen(ACCELERATE_LIB), :BLASSetThreading)
     catch
-        return false
+        return                         # no Accelerate, or no threading API
     end
-    status = ccall(fptr, Cint, (Cuint,), mode)
+    status = ccall(fptr, Cint, (Cuint,), BLAS_THREADING_SINGLE_THREADED)
     status == 0 || error("BLASSetThreading failed with status $status")
-    return true
+    @info "Apple Accelerate pinned to single-threaded"
+    return
 end
 
-set_accelerate_threading(BLAS_THREADING_SINGLE_THREADED) &&
-    @info "Apple Accelerate pinned to single-threaded"
+configure_accelerate_threading()
 
 # Locate a shared library by name (find_library appends the platform extension
 # .so/.dylib/.dll and tolerates the "lib" prefix that MSVC drops) or via an
