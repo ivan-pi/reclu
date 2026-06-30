@@ -49,8 +49,11 @@ const BLAS_THREADING_SINGLE_THREADED = Cuint(1)
 
 # Set Accelerate's threading mode. Returns false (and does nothing) off macOS,
 # when Accelerate is absent, or on an older Accelerate without the threading API.
+# We probe by dlopen, never ispath: since macOS 11 the system frameworks live
+# only in the dyld shared cache, so the binary is not a real file on disk
+# (ispath returns false) even though dlopen resolves it fine.
 function set_accelerate_threading(mode)
-    (Sys.isapple() && ispath(ACCELERATE_LIB)) || return false
+    Sys.isapple() || return false
     fptr = try
         Libdl.dlsym(Libdl.dlopen(ACCELERATE_LIB), :BLASSetThreading)
     catch
@@ -134,9 +137,10 @@ end
 function vendor_lapack_lib()
     lib = get(ENV, "LAPACK_LIB", "")
     isempty(lib) || return lib
-    if Sys.isapple() && ispath(ACCELERATE_LIB)
-        return ACCELERATE_LIB
-    end
+    # No ispath check: the Accelerate binary lives in the dyld shared cache, not
+    # on disk (ispath would be false), but dlopen resolves it. getrf_wrapper
+    # dlopen-probes this path and returns nothing if it cannot be loaded.
+    Sys.isapple() && return ACCELERATE_LIB
     return nothing
 end
 
