@@ -35,6 +35,40 @@ using BenchmarkTools, Random, LinearAlgebra, Libdl, Printf, RecursiveFactorizati
 BenchmarkTools.DEFAULT_PARAMETERS.seconds = 0.5
 BLAS.set_num_threads(1)   # single thread is fairer/quieter at these small sizes
 
+# Apple Accelerate ships its own BLAS threading control (BLASSetThreading, from
+# thread_api.h). BLAS.set_num_threads above governs only Julia's default
+# (LBT/OpenBLAS) backend, not Accelerate, so pin Accelerate to single-threaded
+# too -- otherwise the vendor `dgetrf` row (and lu! when it routes to
+# Accelerate) is timed multi-threaded while everything else is single-threaded.
+# Accelerate offers only a binary choice (mirrors "enum BLAS_THREADING :
+# unsigned int"), not an explicit thread count.
+const ACCELERATE_LIB =
+    "/System/Library/Frameworks/Accelerate.framework/Versions/Current/Accelerate"
+const BLAS_THREADING_MULTI_THREADED  = Cuint(0)
+const BLAS_THREADING_SINGLE_THREADED = Cuint(1)
+
+# Pin Accelerate to single-threaded, mirroring BLAS.set_num_threads(1) above for
+# the backend that call does not reach. A deliberate no-op on every non-Apple
+# system: it returns immediately off macOS, and otherwise dlopen-probes the
+# Accelerate umbrella for BLASSetThreading, bailing quietly if Accelerate is
+# absent or too old to expose the API. We never ispath the framework -- since
+# macOS 11 the system libraries live only in the dyld shared cache, so the binary
+# is not a file on disk (ispath is false) even though dlopen resolves it.
+function configure_accelerate_threading()
+    Sys.isapple() || return            # Accelerate exists only on Apple platforms
+    fptr = try
+        Libdl.dlsym(Libdl.dlopen(ACCELERATE_LIB), :BLASSetThreading)
+    catch
+        return                         # no Accelerate, or no threading API
+    end
+    status = ccall(fptr, Cint, (Cuint,), BLAS_THREADING_SINGLE_THREADED)
+    status == 0 || error("BLASSetThreading failed with status $status")
+    @info "Apple Accelerate pinned to single-threaded"
+    return
+end
+
+configure_accelerate_threading()
+
 # Locate a shared library by name (find_library appends the platform extension
 # .so/.dylib/.dll and tolerates the "lib" prefix that MSVC drops) or via an
 # explicit path in `envvar`. Returns nothing if not found.
@@ -105,10 +139,10 @@ end
 function vendor_lapack_lib()
     lib = get(ENV, "LAPACK_LIB", "")
     isempty(lib) || return lib
-    if Sys.isapple()
-        acc = "/System/Library/Frameworks/Accelerate.framework/Versions/Current/Accelerate"
-        ispath(acc) && return acc
-    end
+    # No ispath check: the Accelerate binary lives in the dyld shared cache, not
+    # on disk (ispath would be false), but dlopen resolves it. getrf_wrapper
+    # dlopen-probes this path and returns nothing if it cannot be loaded.
+    Sys.isapple() && return ACCELERATE_LIB
     return nothing
 end
 
