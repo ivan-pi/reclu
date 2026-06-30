@@ -35,17 +35,26 @@ pivot index, has been replaced by this DGER-shaped one.)
 
 The update is still a sequence of rank-1 (BLAS-2) updates, but rather than
 sweeping one trailing column at a time, the kernel processes `JBS` columns per
-pass through `rank1_strip_ispc<JBS>`. Within a `foreach` over the rows it loads
-the pivot-column value `x[i]` once and reuses it across the `JBS` columns,
-issuing `JBS` independent `fnmadd` chains. That keeps more work in flight
-(latency hiding) and amortizes the `x[i]` load and loop overhead — the same idea
-as a hand-written AVX2/NEON kernel that holds `x` in a register and jams columns.
+pass through `rank1_strip_ispc`. Within a `foreach` over the rows it loads the
+pivot-column value `x[i]` once and reuses it across the `JBS` columns, issuing
+`JBS` independent `fnmadd` chains. That keeps more work in flight (latency
+hiding) and amortizes the `x[i]` load and loop overhead — the same idea as a
+hand-written AVX2/NEON kernel that holds `x` in a register and jams columns. The
+`JBS` pivot-row multipliers are broadcast once into a small `yb[]` array so they
+stay register-resident across the row sweep.
 
-The strip kernel is **templated on the block width** (`template<int JB>`), so the
-production `JBS` is chosen once at the entry point and the same source serves any
-width. ISPC's template support is minimal: a template argument must be a single
-literal or template-parameter name (an arithmetic expression like `<JB/2>` is a
-syntax error), and there is no `if constexpr`.
+The block width is an **ordinary `uniform int` parameter** of the strip, not a
+template argument. ISPC does have function templates, but its support is minimal
+— a template argument must be a single literal or template-parameter name (an
+arithmetic expression like `<jb/2>` is a syntax error) and there is no `if
+constexpr` — which made the recursive drain below awkward. Passing the width as
+a value sidesteps that: `rank1_strip_ispc` is `inline`, so when the main sweep
+calls it with the compile-time constant `JBS` the inlined `jb` is a constant, the
+inner loop's trip count is known, and the compiler unrolls it and hoists the
+`y`-broadcasts on its own — **no `#pragma unroll` is needed**. (`yb[]` is sized to
+`JBS`, which therefore also bounds the width; every caller passes `jb <= JBS`.)
+Benchmarked on the LU walk this is at parity with the earlier
+templated-and-unrolled kernel.
 
 What ISPC removes versus the intrinsics version: `foreach` does the lane
 splitting **and** masks the ragged row tail automatically, and re-targets to
@@ -59,15 +68,17 @@ After the `JBS`-wide main sweep, fewer than `JBS` columns remain. Instead of
 finishing them with a single-column axpy each (the previous behaviour), they are
 drained with progressively halved strips `JBS/2, JBS/4, …, 2, 1`. The leftover
 count has a unique binary decomposition into distinct powers of two, so each
-width fires at most once; draining largest-first keeps the wider jammed strips
+width fits at most once; draining largest-first keeps the wider jammed strips
 (and their latency hiding) in play for as long as possible.
 
-Because ISPC rejects `<JB/2>` as a template argument, the halving is threaded
-through an explicit chain of integer specializations of `drain_columns_ispc<JB>`
-— each level names the next literal width and stops at the `JB == 0` base case.
-The drain is kicked off at width `JBS` (a template-parameter name, which *is*
-allowed); that top guard never fires (the remainder is `< JBS`) and the chain
-immediately steps down through the halves. `JBS` must therefore be a power of two.
+Because the width is a plain value, the halving is just a loop — `for (w =
+JBS/2; w >= 1; w /= 2)` with a `while (j + w <= n)` guard — with the strip
+called at the runtime width `w`. (`w / 2` is ordinary arithmetic; the
+template-argument restriction does not apply.) The guard is a `while` rather
+than an `if` so that `JBS` need not be a power of two: for a power-of-two `JBS`
+each width fits at most once and the two are equivalent, but a non-power-of-two
+`JBS` can leave more than one block of a given width, which re-checking drains
+correctly.
 
 `JBS` defaults to 4 and is set at compile time via `-DRECLU_ISPC_JBS=` (wired to
 the `RECLU_ISPC_JBS` CMake cache variable below).
@@ -113,10 +124,10 @@ resulting object into the `reclu` library.
 - `dger_ispc` is declared `export`, so it has C linkage; `generic_lu.cpp`
   declares the prototype directly rather than relying on the ispc-generated
   header.
-- The `assume(...)` hints in `dger_ispc_kernel` encode invariants that always
-  hold at the call site (the trailing block is non-empty, `lda` spans its rows),
-  letting ISPC drop bounds reasoning. They are only valid because
-  `update_trailing` is called exclusively for `k < min(m,n) - 1`.
+- The `assume(...)` hints in `dger_ispc` encode invariants that always hold at
+  the call site (the trailing block is non-empty, `lda` spans its rows), letting
+  ISPC drop bounds reasoning. They are only valid because `update_trailing` is
+  called exclusively for `k < min(m,n) - 1`.
 - The symbol matches `dger_c` but is not a strict BLAS DGER: it computes
   `A -= x * y^T` with the scalar hard-wired to `-1` (the LU trailing update), so
   there is no `alpha` argument. The inner per-column step is an axpy
