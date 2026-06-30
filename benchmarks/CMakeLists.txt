@@ -29,10 +29,16 @@ endif()
 # No extra linking is needed -- the symbols come in with the Accelerate
 # framework that BLAS::BLAS already pulls in; bench_lu just declares the
 # bind(c) interface itself.
-if(BLAS_LIBRARIES MATCHES "Accelerate")
+#
+# Detection: FindBLAS resolves Accelerate with find_library(NAMES Accelerate),
+# so BLAS_LIBRARIES holds the framework path (".../Accelerate.framework"), which
+# the regex matches. We also honour an explicit -DBLA_VENDOR=Apple pin, which is
+# the deterministic signal of intent and does not depend on a path string.
+if(BLAS_LIBRARIES MATCHES "Accelerate" OR BLA_VENDOR MATCHES "Apple")
     target_compile_definitions(bench_lu PRIVATE RECLU_BENCH_HAS_ACCELERATE=1)
     # For #include "accelerate_thread_api.inc" (the bind(c) threading interface).
     target_include_directories(bench_lu PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    message(STATUS "bench_lu: Apple Accelerate threading control enabled")
 endif()
 
 add_executable(bench_crossover bench_crossover.F90)
