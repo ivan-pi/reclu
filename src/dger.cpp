@@ -15,10 +15,10 @@ inline void dger_dispatch(int m, int n,
 {
 #if defined(__ARM_NEON)
     // <4,4> (8 rows x 4 jammed columns) measured best on the NEON LU-walk
-    // micro-benchmark. dger_kernel peels a leading row when A is 16-byte
-    // misaligned so the vectorized strips run from an aligned base (see
-    // dger_neon.hpp). Re-confirm with bench_kernels when retuning; the grid now
-    // also covers wider-MR/wider-JBS tiles.
+    // micro-benchmark. dger_kernel 16-byte-aligns every column store (peeling a
+    // leading row, and for odd lda splitting the columns by parity) to avoid the
+    // Apple-Silicon misalignment penalty -- see dger_neon.hpp. Re-confirm with
+    // bench_kernels when retuning; the grid now also covers wider tiles.
     dger_kernel<4, 4>(m, n, x, y, incy, A, lda);
 #elif defined(__AVX2__) && defined(__FMA__)
     dger_kernel<2, 4, /*vec_rem=*/true>(m, n, x, y, incy, A, lda);

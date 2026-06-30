@@ -163,6 +163,46 @@ inline void dger_cols_drain(int &j, int m, int n,
     if constexpr (W > 1)
         dger_cols_drain<MR, W / 2>(j, m, n, x, y, incy, A, lda);
 }
+
+// One peeled, jammed sweep over n columns whose bases all share the same 16-byte
+// alignment (the caller guarantees the column stride lda preserves alignment,
+// i.e. lda is even). The NEON loads/stores are 16 bytes wide (and pair into
+// 32-byte ldp/stp), so an 8-byte-misaligned base makes every one straddle a
+// 16-byte (and, one pass in four, a 64-byte cache line) boundary -- a large
+// penalty on Apple Silicon. Peel the single leading row -- doubles are 8 bytes,
+// so one row shifts the base by 8 and restores 16-byte alignment -- then run the
+// vectorized strips from there. With lda even this aligns every column at once;
+// x (the contiguous pivot column) peels in lockstep, so it lands aligned too.
+template<int MR, int JBS>
+inline void dger_aligned_sweep(int m, int n,
+    const double * __restrict__ x,
+    const double * __restrict__ y, int incy,
+    double * __restrict__ A, int lda)
+{
+    if (m > 0 && (reinterpret_cast<std::uintptr_t>(A) & 0xF) != 0) {
+        const double x0 = x[0];
+        for (int jj = 0; jj < n; jj++)
+            A[jj * lda] -= x0 * y[jj * incy];
+        ++x;
+        ++A;
+        --m;
+    }
+
+    int j = 0;
+
+    // Full JBS-wide column blocks (register-tiled, columns jammed).
+    for (; j + JBS <= n; j += JBS)
+        dger_strip<MR, JBS>(m, x, &y[j * incy], incy, &A[j * lda], lda);
+
+    // Column remainder: < JBS columns left. Drain by halving the jam width so
+    // each leftover column keeps as much pivot-column (x) reuse as possible,
+    // instead of every one falling to the single-column path.
+    if constexpr (JBS > 1)
+        dger_cols_drain<MR, JBS / 2>(j, m, n, x, y, incy, A, lda);
+    else
+        for (; j < n; j++)
+            dger_strip<MR, 1>(m, x, &y[j * incy], incy, &A[j * lda], lda);
+}
 #endif // __ARM_NEON
 
 // Rank-1 update  A -= x * y^T, register-tiled. This is the LU trailing-submatrix
@@ -189,42 +229,28 @@ inline void dger_kernel(
     double * __restrict__ A, int lda)
 {
 #ifdef __ARM_NEON
-    // Alignment peel. The NEON loads/stores are 16 bytes wide (and pair up into
-    // 32-byte ldp/stp), so a column base that is only 8-byte aligned makes every
-    // one of them straddle a 16-byte (and, one pass in four, a 64-byte cache
-    // line) boundary -- a large penalty on Apple Silicon. In the LU trailing
-    // block the column stride lda flips parity with the panel size, so A's
-    // alignment (and that of every column when lda is even) flips with it,
-    // producing a pronounced even/odd sawtooth in throughput. Peel the single
-    // leading row -- doubles are 8-byte, so one row shifts A by 8 bytes and
-    // restores 16-byte alignment -- and run the vectorized strips from there.
-    // When lda is even this aligns every column; when odd it aligns the even
-    // columns and is neutral on the rest. x (the pivot column) is contiguous and
-    // peels in lockstep, so it lands aligned too.
-    if (m > 0 && (reinterpret_cast<std::uintptr_t>(A) & 0xF) != 0) {
-        const double x0 = x[0];
-        for (int jj = 0; jj < n; jj++)
-            A[jj * lda] -= x0 * y[jj * incy];
-        ++x;
-        ++A;
-        --m;
+    // Alignment dispatch. The vectorized strips run fastest when every column
+    // base is 16-byte aligned (see dger_aligned_sweep). Whether that is
+    // achievable in one sweep depends on the column stride lda:
+    //
+    //   * lda even -> all columns share one alignment class, so a single peeled
+    //     sweep aligns the whole block. In the LU trailing layout this is the
+    //     odd-panel-size case.
+    //   * lda odd  -> adjacent columns alternate 16-byte alignment, so jamming
+    //     them together would leave half of every strip misaligned (the residual
+    //     even/odd-panel sawtooth). Split the columns by index parity into two
+    //     stride-(2*lda) sub-sweeps: 2*lda is even, so each sub-sweep has a
+    //     single alignment class and is peeled independently. This keeps full
+    //     column jamming and aligns every store, at the cost of streaming the
+    //     pivot column x twice (it is small and stays hot in L1).
+    if ((lda & 1) == 0) {
+        dger_aligned_sweep<MR, JBS>(m, n, x, y, incy, A, lda);
+    } else {
+        const int ne = (n + 1) / 2;   // columns 0, 2, 4, ...
+        const int no = n / 2;         // columns 1, 3, 5, ...
+        dger_aligned_sweep<MR, JBS>(m, ne, x, y, 2 * incy, A, 2 * lda);
+        dger_aligned_sweep<MR, JBS>(m, no, x, y + incy, 2 * incy, A + lda, 2 * lda);
     }
-
-    int j = 0;
-
-    // Full JBS-wide column blocks (register-tiled, columns jammed).
-    for (; j + JBS <= n; j += JBS)
-        dger_strip<MR, JBS>(m, x, &y[j * incy], incy, &A[j * lda], lda);
-
-    // Column remainder: < JBS columns left. Drain by halving the jam width so
-    // each leftover column keeps as much pivot-column (x) reuse as possible,
-    // instead of every one falling to the single-column path -- the latter
-    // matters once JBS is wide.
-    if constexpr (JBS > 1)
-        dger_cols_drain<MR, JBS / 2>(j, m, n, x, y, incy, A, lda);
-    else
-        for (; j < n; j++)
-            dger_strip<MR, 1>(m, x, &y[j * incy], incy, &A[j * lda], lda);
 #else
     // Portable scalar fallback (ARM target without NEON): the textbook
     // column-major doubly-nested loop.
