@@ -24,6 +24,8 @@ program test_reclu_fortran
     call test_tall()
     call test_wide()
     call test_identity()
+    call test_odd()
+    call test_padded()
     call test_singular()
     call test_argcheck()
 
@@ -99,14 +101,20 @@ contains
         real(dp) :: work(lda,n)
         integer :: ipiv(min(m,n)), info
         real(dp) :: err
+        logical :: pad_ok
 
         work = Aorig
         ipiv = 0
         call reclu_lu(m, n, work, lda, ipiv, info)
         err = recon_err(m, n, lda, Aorig, work, ipiv)
+        ! When lda > m the rows m+1..lda are outside the factored block and must
+        ! be left exactly as they were -- a kernel that writes past row m of its
+        ! leading dimension would corrupt them.
+        pad_ok = .true.
+        if (lda > m) pad_ok = all(work(m+1:lda, :) == Aorig(m+1:lda, :))
         print '(A,A,A,I0,A,ES9.2)', '    ', name, ': info=', info, &
             '  max|P*A - L*U|=', err
-        call check(info == 0 .and. err < 1.0e-12_dp, name)
+        call check(info == 0 .and. err < 1.0e-12_dp .and. pad_ok, name)
     end subroutine
 
     subroutine test_square()
@@ -139,6 +147,37 @@ contains
         A = reshape([1._dp, 0._dp, 0._dp,  0._dp, 1._dp, 0._dp, &
                      0._dp, 0._dp, 1._dp], [lda,n])
         call check_factor('3x3 identity', m, n, lda, A)
+    end subroutine
+
+    ! Build an lda-by-n diagonally dominant block (rows 1..m) padded with a
+    ! sentinel in rows m+1..lda. When lda == m there are no padding rows and the
+    ! sentinel is fully overwritten, so this also serves the contiguous case.
+    function padded_matrix(m, n, lda) result(A)
+        integer, intent(in) :: m, n, lda
+        real(dp) :: A(lda,n)
+        integer  :: i, j
+        A = -7.0e30_dp                      ! sentinel for the padding rows
+        do j = 1, n
+            do i = 1, m
+                A(i,j) = real(modulo(2*i + 7*j, 13) + 1, dp) &
+                       + real(max(m, n), dp)*merge(1.0_dp, 0.0_dp, i == j)
+            end do
+        end do
+    end function
+
+    ! Odd extents (not multiples of any SIMD lane width) with a contiguous
+    ! leading dimension, so the kernels run a non-trivial scalar remainder.
+    subroutine test_odd()
+        call check_factor('7x5 odd', 7, 5, 7, padded_matrix(7, 5, 7))
+    end subroutine
+
+    ! Padded leading dimension (lda > m): the sub-block layout a blocked driver
+    ! or a caller factoring a leading sub-matrix would pass. The tail rows
+    ! m+1..lda carry a sentinel that check_factor verifies stays untouched.
+    subroutine test_padded()
+        call check_factor('5x4 lda=8',  5, 4,  8, padded_matrix(5, 4,  8))
+        call check_factor('7x7 lda=11', 7, 7, 11, padded_matrix(7, 7, 11))
+        call check_factor('9x6 lda=13', 9, 6, 13, padded_matrix(9, 6, 13))
     end subroutine
 
     subroutine test_singular()

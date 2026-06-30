@@ -39,6 +39,20 @@ contains
         call check(kernel, name, m=5, n=4, lda=8, incy=1)
         ! Strided pivot row (incy = lda), the LU panel's actual access pattern.
         call check(kernel, name, m=6, n=5, lda=9, incy=9)
+
+        ! Odd row counts that are not multiples of any SIMD lane width, so the
+        ! vectorised kernels (AVX2 = 4 doubles, AVX-512 = 8) must run a scalar
+        ! remainder. m just past a lane boundary leaves a 1-, 2- or 3-element
+        ! tail; combined with odd ldas (the padded leading dimension a future
+        ! blocked panel would hand the kernel) and odd column counts.
+        call check(kernel, name, m=7,  n=3,  lda=7,  incy=1)   ! 4+3 tail
+        call check(kernel, name, m=9,  n=5,  lda=9,  incy=1)   ! 8+1 tail
+        call check(kernel, name, m=7,  n=5,  lda=11, incy=1)   ! odd lda > m
+        call check(kernel, name, m=11, n=7,  lda=13, incy=1)   ! odd lda > m
+        call check(kernel, name, m=13, n=9,  lda=17, incy=17)  ! odd lda, strided
+        call check(kernel, name, m=17, n=1,  lda=19, incy=19)  ! single column
+        call check(kernel, name, m=1,  n=11, lda=3,  incy=3)   ! single row
+
         ! Degenerate extents must be no-ops.
         call check(kernel, name, m=4, n=0, lda=6, incy=6)
         call check(kernel, name, m=0, n=3, lda=6, incy=6)
