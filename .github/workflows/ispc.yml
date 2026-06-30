@@ -18,8 +18,14 @@ concurrency:
 
 jobs:
   linux:
-    name: ubuntu-latest (x86-64)
+    name: ubuntu-latest (x86-64, ${{ matrix.ispc_kernel }})
     runs-on: ubuntu-latest   # x86-64
+    strategy:
+      fail-fast: false
+      matrix:
+        # Drive the C++ LU trailing update with each experimental kernel; both
+        # are always compiled, this selects which one update_trailing() calls.
+        ispc_kernel: [foreach, foreach_tiled]
 
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +40,7 @@ jobs:
         run: >
           cmake -B build
           -DRECLU_USE_ISPC=ON
+          -DRECLU_ISPC_KERNEL=${{ matrix.ispc_kernel }}
 
       - name: Build
         run: cmake --build build

@@ -17,11 +17,18 @@ program test_rank1_update
     real(dp), parameter :: tol = 1.0e-13_dp
 
 #if defined(RECLU_USE_ISPC)
-    ! Experimental ISPC kernel (experiments/ispc/update_ispc.ispc, symbol
-    ! dger_ispc_). Same shape as rank1_update_kernel; only present when the
-    ! library is built with RECLU_USE_ISPC.
+    ! Experimental ISPC kernels: dger_ispc (foreach strip, update_ispc.ispc) and
+    ! dger_ispc_tiled (foreach_tiled 2D, update_ispc_tiled.ispc). Both have the
+    ! same shape as rank1_update_kernel and are only present when the library is
+    ! built with RECLU_USE_ISPC.
     interface
         subroutine dger_ispc(m, n, a, lda, x, y, incy)
+            import :: dp
+            integer,  intent(in)    :: m, n, lda, incy
+            real(dp), intent(in)    :: x(m), y(*)
+            real(dp), intent(inout) :: a(lda,*)
+        end subroutine
+        subroutine dger_ispc_tiled(m, n, a, lda, x, y, incy)
             import :: dp
             integer,  intent(in)    :: m, n, lda, incy
             real(dp), intent(in)    :: x(m), y(*)
@@ -37,7 +44,8 @@ program test_rank1_update
     call test(dger_blas,   "dger_blas")
     call test(dger_c,      "dger_c")
 #if defined(RECLU_USE_ISPC)
-    call test(dger_ispc,   "dger_ispc")
+    call test(dger_ispc,       "dger_ispc")
+    call test(dger_ispc_tiled, "dger_ispc_tiled")
 #endif
 
     print '(A)', "All rank1_update tests passed."

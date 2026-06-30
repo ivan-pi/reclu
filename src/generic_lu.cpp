@@ -15,11 +15,24 @@ extern "C" void dger_c(int m, int n,
 #endif
 
 #ifdef RECLU_USE_ISPC
-/* Experimental ISPC trailing-update kernel (experiments/ispc/update_ispc.ispc).
- * `export` functions compile with C linkage, so the prototype is declared here
- * directly rather than pulling in the ispc-generated header. */
+/* Experimental ISPC trailing-update kernels. `export` functions compile with C
+ * linkage, so the prototypes are declared here directly rather than pulling in
+ * the ispc-generated headers. Two kernels are available; RECLU_ISPC_TILED (set
+ * by the RECLU_ISPC_KERNEL=foreach_tiled CMake option) selects which one drives
+ * update_trailing below -- both expose the same dger_c-shaped ABI.
+ *   dger_ispc        foreach over a hand-tiled JBS-column strip
+ *                    (experiments/ispc/update_ispc.ispc)
+ *   dger_ispc_tiled  foreach_tiled over the full 2D domain
+ *                    (experiments/ispc/update_ispc_tiled.ispc) */
 extern "C" void dger_ispc(int m, int n,
     const double *x, const double *y, int incy, double *A, int lda);
+#ifdef RECLU_ISPC_TILED
+extern "C" void dger_ispc_tiled(int m, int n,
+    const double *x, const double *y, int incy, double *A, int lda);
+#define RECLU_ISPC_DGER dger_ispc_tiled
+#else
+#define RECLU_ISPC_DGER dger_ispc
+#endif
 #endif
 
 #ifdef RECLU_USE_VECTORCLASS
@@ -118,12 +131,13 @@ inline void scale_column(const MatrixView A, int k, double Akk) {
 inline void update_trailing(const MatrixView A, int k) {
 
 #if defined(RECLU_USE_ISPC)
-    /* Experimental path: delegate the rank-1 update to the ISPC kernel via the
-     * dger_c-shaped dger_ispc symbol, which performs the identical
+    /* Experimental path: delegate the rank-1 update to the selected ISPC kernel
+     * (RECLU_ISPC_DGER -- dger_ispc or dger_ispc_tiled) via its dger_c-shaped
+     * symbol, which performs the identical
      *     A(k+1:, k+1:) -= A(k+1:, k) * A(k, k+1:).
      * Same operands as the dger_c branch below: the pivot column is contiguous
      * (incx = 1) and the pivot row is read in place with incy = lda. */
-    dger_ispc(A.rows - k - 1, A.cols - k - 1,
+    RECLU_ISPC_DGER(A.rows - k - 1, A.cols - k - 1,
         &A(k + 1, k), &A(k, k + 1), A.lda, &A(k + 1, k + 1), A.lda);
 #elif defined(RECLU_USE_VECTORCLASS)
     /* Experimental path: delegate the rank-1 update to the VCL kernel, which

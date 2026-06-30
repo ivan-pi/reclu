@@ -13,16 +13,51 @@ A(i,j) -= A(i,k) * A(k,j)    for i = k+1..m-1, j = k+1..n-1
 
 In the default build this is the scalar C++ `update_trailing` kernel in
 [`src/generic_lu.cpp`](../../src/generic_lu.cpp). When the library is
-configured with `RECLU_USE_ISPC`, that function instead calls `dger_ispc`
-from [`update_ispc.ispc`](update_ispc.ispc), which expresses the inner row loop
-with ISPC's `foreach` so the compiler emits SIMD gangs across the rows of each
-trailing column. The numerical result is identical; only the code generation of
-the update differs.
+configured with `RECLU_USE_ISPC`, that function instead calls an ISPC kernel.
+Two are provided, differing only in how they map the iteration domain to the
+SIMD gang:
 
-`dger_ispc` matches the in-tree DGER kernel [`dger_c`](../../src/dger.cpp): the
+- [`update_ispc.ispc`](update_ispc.ispc) — `dger_ispc`. Expresses the inner row
+  loop with ISPC's `foreach` over a hand-tiled `JBS`-column strip, so the
+  compiler emits SIMD gangs across the rows of each trailing column.
+- [`update_ispc_tiled.ispc`](update_ispc_tiled.ispc) — `dger_ispc_tiled`.
+  Expresses the whole rank-1 update as a single `foreach_tiled` over the 2D
+  `(j, i)` domain, letting ISPC tile *both* dimensions compactly across the
+  gang. No hand tiling and no inner column loop.
+
+The numerical result is identical for both (and to the scalar baseline up to an
+FMA rounding ulp); only the code generation of the update differs.
+
+Both kernels match the in-tree DGER kernel [`dger_c`](../../src/dger.cpp): the
 BLAS-shaped `(m, n, x, y, incy, A, lda)` signature with the scale fixed at `-1`,
 so `generic_lu.cpp` drives the ISPC path with the same operands it passes to
-`dger_c` and the two are interchangeable.
+`dger_c` and the three are interchangeable.
+
+### `foreach` vs `foreach_tiled`
+
+The two ISPC constructs decompose the iteration domain differently (see the
+[ispc Performance Guide](https://ispc.github.io/perfguide.html#improving-control-flow-coherence-with-foreach-tiled)).
+`foreach` selects contiguous runs of the inner-most dimension, which gives
+coherent memory access but can leave control flow incoherent; `foreach_tiled`
+maps a compact multi-dimensional block of the domain to the gang, trading some
+memory coherence for better control-flow coherence.
+
+For this kernel the loop body has no divergent control flow, so the tiling has
+nothing to improve, while `A[i + j*lda]` is no longer a contiguous run within a
+gang under `foreach_tiled` (the `j` component strides by `lda`), so the accesses
+become gather/scatter. The `foreach_tiled` variant is therefore expected to be
+*slower* on this workload — it is included so the contrast can be measured
+directly: `test_rank1_update` checks both for correctness and `bench_dger` times
+them next to each other.
+
+Both kernels are always compiled into the library when `RECLU_USE_ISPC` is ON.
+Which one drives the C++ LU `update_trailing` is selected by the
+`RECLU_ISPC_KERNEL` CMake cache variable (`foreach`, the default, or
+`foreach_tiled`):
+
+```sh
+cmake -B build -DRECLU_USE_ISPC=ON -DRECLU_ISPC_KERNEL=foreach_tiled
+```
 
 ### Column blocking (JBS)
 
@@ -80,24 +115,28 @@ cmake -B build -DRECLU_USE_ISPC=ON -DRECLU_ISPC_JBS=8
 ```
 
 This reproduces the original experiment's recipe, `ispc -O3
---target=avx2-i64x4`, with CMake compiling `update_ispc.ispc` and linking the
-resulting object into the `reclu` library.
+--target=avx2-i64x4`, with CMake compiling `update_ispc.ispc` and
+`update_ispc_tiled.ispc` and linking the resulting objects into the `reclu`
+library. (`RECLU_ISPC_JBS` affects only the `foreach` strip kernel; the
+`foreach_tiled` kernel has no column blocking.)
 
 ## Notes
 
-- `dger_ispc` is declared `export`, so it has C linkage; `generic_lu.cpp`
-  declares the prototype directly rather than relying on the ispc-generated
-  header. The file also exports a Fortran-ABI adapter `dger_ispc_` (kernel
-  argument order `m, n, A, lda, x, y, incy`); when the library is built with
-  `RECLU_USE_ISPC`, the `test_rank1_update` suite checks it on the same
-  strided/sub-block and degenerate-extent cases as the shipped kernels, and the
-  `bench_dger` driver times it next to them.
-- `dger_ispc` is a fully general rank-1 update: degenerate extents fall out of
-  the loop bounds (`n <= 0` skips both loops, `m <= 0` leaves each strip's row
-  `foreach` empty), so `m == 0` / `n == 0` are no-ops without a special case. The
-  one remaining `assume` is internal to the strip (`jb <= RECLU_ISPC_JBS`), which
-  bounds the `yb[]` broadcast array and always holds by construction.
-- The symbol matches `dger_c` but is not a strict BLAS DGER: it computes
+- Both kernels are declared `export`, so they have C linkage; `generic_lu.cpp`
+  declares the prototypes directly rather than relying on the ispc-generated
+  headers. Each file also exports a Fortran-ABI adapter (`dger_ispc_` /
+  `dger_ispc_tiled_`, kernel argument order `m, n, A, lda, x, y, incy`); when the
+  library is built with `RECLU_USE_ISPC`, the `test_rank1_update` suite checks
+  both on the same strided/sub-block and degenerate-extent cases as the shipped
+  kernels, and the `bench_dger` driver times them next to them.
+- Both are fully general rank-1 updates: degenerate extents fall out of the loop
+  bounds, so `m == 0` / `n == 0` are no-ops without a special case (`n <= 0`
+  skips `dger_ispc`'s loops and empties `dger_ispc_tiled`'s domain; `m <= 0`
+  leaves each strip's row `foreach` empty and likewise empties the tiled domain).
+  `dger_ispc`'s one remaining `assume` is internal to the strip
+  (`jb <= RECLU_ISPC_JBS`), which bounds the `yb[]` broadcast array and always
+  holds by construction; `dger_ispc_tiled` has no `assume`.
+- The symbols match `dger_c` but are not a strict BLAS DGER: they compute
   `A -= x * y^T` with the scalar hard-wired to `-1` (the LU trailing update), so
   there is no `alpha` argument.
 - ISPC emits fused multiply-add (`fnmadd`) for the update, so results can

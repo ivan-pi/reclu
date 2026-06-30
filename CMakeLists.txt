@@ -47,6 +47,17 @@ option(RECLU_USE_ISPC "Use the experimental ISPC update kernels" OFF)
 # CMAKE_ISPC_FLAGS, e.g. -DCMAKE_ISPC_FLAGS="--target=avx512skx-i64x8".
 set(RECLU_ISPC_JBS "4" CACHE STRING
     "Column block width (JBS) for the blocked ISPC update kernel")
+# Which experimental ISPC kernel drives the C++ LU trailing update when
+# RECLU_USE_ISPC is ON. Both kernels are always compiled into the library (so
+# the test/benchmark drivers can compare them side by side); this only selects
+# the one update_trailing() in generic_lu.cpp calls:
+#   foreach        dger_ispc       -- foreach over a hand-tiled JBS-column strip
+#                                      (update_ispc.ispc)               [default]
+#   foreach_tiled  dger_ispc_tiled -- foreach_tiled over the full 2D domain
+#                                      (update_ispc_tiled.ispc)
+set(RECLU_ISPC_KERNEL "foreach" CACHE STRING
+    "Experimental ISPC kernel driving the C++ LU trailing update (foreach, foreach_tiled)")
+set_property(CACHE RECLU_ISPC_KERNEL PROPERTY STRINGS foreach foreach_tiled)
 
 # Experimental: replace the C++ `update_trailing` kernel with the kernel in
 # experiments/vectorclass/update_vc.cpp, written with Agner Fog's Vector Class
@@ -115,15 +126,28 @@ if(RECLU_USE_ISPC)
             "or point CMake at it with -DCMAKE_ISPC_COMPILER=/path/to/ispc.")
     endif()
 
-    target_sources(reclu PRIVATE experiments/ispc/update_ispc.ispc)
+    # Compile both experimental kernels (foreach strip + foreach_tiled 2D); the
+    # selected one (RECLU_ISPC_KERNEL) drives generic_lu.cpp, both are exercised
+    # by the test/benchmark drivers.
+    target_sources(reclu PRIVATE
+        experiments/ispc/update_ispc.ispc
+        experiments/ispc/update_ispc_tiled.ispc)
     target_compile_definitions(reclu PRIVATE RECLU_USE_ISPC)
+    if(RECLU_ISPC_KERNEL STREQUAL "foreach_tiled")
+        target_compile_definitions(reclu PRIVATE RECLU_ISPC_TILED)
+    elseif(NOT RECLU_ISPC_KERNEL STREQUAL "foreach")
+        message(FATAL_ERROR
+            "RECLU_ISPC_KERNEL must be 'foreach' or 'foreach_tiled', "
+            "got '${RECLU_ISPC_KERNEL}'.")
+    endif()
     # No ISPC_INSTRUCTION_SETS: let ispc pick the most capable target for the
     # host (override with -DCMAKE_ISPC_FLAGS="--target=...").
     target_compile_options(reclu PRIVATE
         $<$<COMPILE_LANGUAGE:ISPC>:-O3>
         $<$<COMPILE_LANGUAGE:ISPC>:-DRECLU_ISPC_JBS=${RECLU_ISPC_JBS}>)
     message(STATUS "reclu: using experimental ISPC update kernels "
-                   "(${CMAKE_ISPC_COMPILER}, JBS=${RECLU_ISPC_JBS})")
+                   "(${CMAKE_ISPC_COMPILER}, JBS=${RECLU_ISPC_JBS}, "
+                   "LU kernel=${RECLU_ISPC_KERNEL})")
 endif()
 
 # --- Experimental VCL (vector class) kernel ----------------------------------
@@ -176,9 +200,10 @@ if(RECLU_BUILD_TESTS)
     # LU panel actually exercises. BLAS DGER comes transitively via reclu.
     add_executable(test_rank1_update test/test_rank1_update.F90)
     target_link_libraries(test_rank1_update PRIVATE reclu)
-    # When the library carries the experimental ISPC kernel, expose its Fortran
-    # symbol (dger_ispc_) so the test checks it on the same strided/sub-block and
-    # degenerate-extent cases as the shipped kernels.
+    # When the library carries the experimental ISPC kernels, expose their
+    # Fortran symbols (dger_ispc_ / dger_ispc_tiled_) so the test checks them on
+    # the same strided/sub-block and degenerate-extent cases as the shipped
+    # kernels.
     if(RECLU_USE_ISPC)
         target_compile_definitions(test_rank1_update PRIVATE RECLU_USE_ISPC)
     endif()

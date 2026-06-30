@@ -14,8 +14,9 @@ target_include_directories(reclu_benchmark_utils
 add_executable(bench_dger bench_dger.F90)
 target_link_libraries(bench_dger PRIVATE reclu)
 
-# When the library carries the experimental ISPC kernel, expose its Fortran
-# symbol (dger_ispc_) to the driver so it benches alongside the shipped kernels.
+# When the library carries the experimental ISPC kernels, expose their Fortran
+# symbols (dger_ispc_ / dger_ispc_tiled_) to the driver so they bench alongside
+# the shipped kernels.
 if(RECLU_USE_ISPC)
     target_compile_definitions(bench_dger PRIVATE RECLU_USE_ISPC)
 endif()
