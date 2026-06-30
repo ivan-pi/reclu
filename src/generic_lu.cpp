@@ -16,10 +16,8 @@ extern "C" void dger_c(int m, int n,
 
 #ifdef RECLU_USE_ISPC
 /* Experimental ISPC trailing-update kernel (experiments/ispc/update_ispc.ispc).
- * It exposes the same (m, n, x, y, incy, A, lda) signature as dger_c, so the
- * trailing update drives it with identical operands. `export` functions compile
- * with C linkage, so the prototype is declared here directly rather than pulling
- * in the ispc-generated header. */
+ * `export` functions compile with C linkage, so the prototype is declared here
+ * directly rather than pulling in the ispc-generated header. */
 extern "C" void dger_ispc(int m, int n,
     const double *x, const double *y, int incy, double *A, int lda);
 #endif
@@ -119,7 +117,7 @@ inline void scale_column(const MatrixView A, int k, double Akk) {
  * trailing columns. */
 inline void update_trailing(const MatrixView A, int k) {
 
-#ifdef RECLU_USE_ISPC
+#if defined(RECLU_USE_ISPC)
     /* Experimental path: delegate the rank-1 update to the ISPC kernel via the
      * dger_c-shaped dger_ispc symbol, which performs the identical
      *     A(k+1:, k+1:) -= A(k+1:, k) * A(k, k+1:).

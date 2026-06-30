@@ -1,60 +1,30 @@
 // SPMD rank-1 update kernel for the unblocked LU factorization, written in
-// Intel ISPC (https://ispc.github.io).
+// Intel ISPC (https://ispc.github.io). See experiments/ispc/README.md.
 //
-// This is an experiment: when reclu is configured with -DRECLU_USE_ISPC=ON the
-// `update_trailing` step in src/generic_lu.cpp is replaced by a call to
-// `dger_ispc` below (see experiments/ispc/README.md). The numerical result is
-// identical to the scalar C++ kernel; only the trailing rank-1 update is
-// vectorized through ISPC's foreach/gang model.
+// Enabled with -DRECLU_USE_ISPC=ON, this replaces the `update_trailing` step in
+// src/generic_lu.cpp. `dger_ispc` matches the in-tree DGER kernel dger_c
+// (src/dger.cpp): the BLAS-shaped (m, n, x, y, incy, A, lda) signature, scale
+// fixed at -1, computing A -= x * y^T over the trailing block. x is the
+// contiguous pivot column (incx == 1); y is the pivot row read with incy = lda.
 //
-// Interface. `dger_ispc` mirrors the in-tree DGER micro-kernel dger_c
-// (src/dger.cpp): the BLAS-shaped (m, n, x, y, incy, A, lda) signature with the
-// scale factor hard-wired to -1, computing A -= x * y^T over the trailing block.
-// generic_lu.cpp drives the ISPC path with exactly the same operands it passes
-// to dger_c, so the two are drop-in interchangeable. x is the contiguous pivot
-// column (incx == 1, length m); y is the pivot row read in place with incy = lda
-// (length n); A is the trailing block with column stride lda.
-//
-// Note what ISPC handles for us, compared to a hand-written AVX2/NEON intrinsics
-// kernel (dger_avx2.hpp / dger_neon.hpp): `foreach` performs the lane splitting
-// (4 doubles/AVX2, 8/AVX-512, 2/NEON, ...) AND masks the ragged row tail
-// automatically, and the kernel re-targets to other ISAs from the same source.
-// So the explicit vector loads/stores, the scalar/masked row remainder, and any
-// `vec_rem`-style switch have no counterpart here -- only the *column* tiling and
-// the column remainder are expressed by hand.
-//
-// Column block width as a plain parameter. The strip kernel takes the block
-// width `jb` as an ordinary uniform int rather than a template parameter. ISPC
-// has function templates, but its support is minimal (a template argument must
-// be a single literal or template-parameter name -- <jb/2> is a syntax error --
-// and there is no `if constexpr`), which made the recursive column drain awkward.
-// Passing the width as a value avoids all of that: the strip is `inline`, so when
-// the main sweep calls it with the compile-time constant JBS the inlined `jb`
-// becomes a constant, the inner loop's trip count is known, and the compiler
-// unrolls it and hoists the y-broadcasts with no `#pragma unroll` needed; when
-// the drain calls it with a runtime width it stays a plain loop. Benchmarks put
-// this at parity with the former templated+unrolled kernel.
+// `foreach` does the lane splitting (4 doubles/AVX2, 8/AVX-512, 2/NEON, ...) and
+// masks the ragged row tail automatically, re-targeting to other ISAs from the
+// same source -- so only the column tiling is written by hand.
 
-// Number of trailing columns updated per pass. Holding the pivot-column value
-// x[i] in a register and reusing it across JBS columns gives JBS independent
-// fnmadd chains in flight (latency hiding) and amortizes the x[i] load and loop
-// overhead. Overridable at compile time (-DRECLU_ISPC_JBS=, wired to the CMake
-// cache var); it also sizes the broadcast array below, so it bounds the width.
+// Number of trailing columns updated per pass: x[i] is held in a register and
+// reused across JBS columns (JBS independent fnmadd chains, latency hiding). Also
+// sizes the broadcast array below, so it bounds the strip width. Overridable at
+// compile time via -DRECLU_ISPC_JBS= (wired to the CMake cache var).
 #ifndef RECLU_ISPC_JBS
 #define RECLU_ISPC_JBS 4
 #endif
 
-// Rank-1 update of a fixed-width jb-column strip:  As -= x * ys^T, where As is
-// the strip's first column (column stride lda) and ys is the strip's first
-// pivot-row entry (stride incy). The row dimension is the long one and is the
-// only one vectorized -- `foreach` splits it into gangs and masks the tail.
-//
-// The jb pivot-row multipliers are broadcast once into yb[] so they stay
-// register-resident across the row sweep; each loaded xv then feeds jb
-// independent fnmadds. yb[] is sized to the max width JBS, and every caller
-// passes jb <= JBS (the main sweep uses JBS, the drain less), so the array
-// always spans the live entries. When jb is a constant at the (inlined) call
-// site both loops have constant trip counts and the compiler unrolls them.
+// Rank-1 update of a jb-column strip:  As -= x * ys^T, where As is the strip's
+// first column (stride lda) and ys its first pivot-row entry (stride incy). Only
+// the row dimension is vectorized -- `foreach` splits it into gangs and masks the
+// tail. The jb pivot-row multipliers are broadcast once into yb[] to stay
+// register-resident; each loaded xv then feeds jb independent fnmadds. When jb is
+// constant at the (inlined) call site both loops unroll.
 inline void rank1_strip_ispc(
         uniform int jb,
         uniform int m,
@@ -64,6 +34,8 @@ inline void rank1_strip_ispc(
         uniform double As[],              // strip base, column stride lda
         uniform int lda)
 {
+    assume(jb <= RECLU_ISPC_JBS);         // yb[] spans every live entry
+
     uniform double yb[RECLU_ISPC_JBS];
     for (uniform int jj = 0; jj < jb; jj++)
         yb[jj] = ys[jj * incy];
@@ -105,17 +77,26 @@ export void dger_ispc(
         rank1_strip_ispc(RECLU_ISPC_JBS, m, x, &y[j * incy], incy,
                          &A[j * lda], lda);
 
-    // Column remainder (< JBS columns left): drain by recursive halving --
-    // strips of JBS/2, JBS/4, ..., 2, 1, largest-first, to keep the wider jammed
-    // strips (and their latency hiding) in play as long as possible. Plain
-    // arithmetic on the width here -- unlike a template argument, `w / 2` is
-    // perfectly legal. The guard is a `while`, not an `if`: for a power-of-two
-    // JBS each width fits at most once (the remainder's binary decomposition),
-    // but a non-power-of-two JBS can leave more than one block of a given width,
-    // so re-checking drains any remainder correctly for any JBS.
+    // Column remainder (< JBS columns left): drain by halving -- strips of
+    // JBS/2, JBS/4, ..., 1, largest-first, to keep the wider jammed strips in
+    // play as long as possible. The `while` lets a non-power-of-two JBS leave
+    // more than one block of a given width and still drain completely.
     for (uniform int w = RECLU_ISPC_JBS / 2; w >= 1; w /= 2)
         while (j + w <= n) {
             rank1_strip_ispc(w, m, x, &y[j * incy], incy, &A[j * lda], lda);
             j += w;
         }
+}
+
+// Fortran ABI adapter (gfortran's single trailing underscore): lets the external
+// subroutine `dger_ispc` be called straight from Fortran -- e.g. the bench_dger
+// driver -- with no bind(c) wrapper. Arguments arrive by reference in the kernel
+// order (m, n, A, lda, x, y, incy), mirroring dger_c_ in src/dger.cpp.
+export void dger_ispc_(
+        const uniform int * uniform m, const uniform int * uniform n,
+        uniform double * uniform A, const uniform int * uniform lda,
+        const uniform double * uniform x, const uniform double * uniform y,
+        const uniform int * uniform incy)
+{
+    dger_ispc(*m, *n, x, y, *incy, A, *lda);
 }

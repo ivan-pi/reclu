@@ -27,6 +27,20 @@ program bench_dger
     integer  :: last_reps
     real(dp) :: last_time
 
+#if defined(RECLU_USE_ISPC)
+    ! Experimental ISPC kernel (experiments/ispc/update_ispc.ispc, symbol
+    ! dger_ispc_). Same shape as rank1_update_kernel, so it benches alongside the
+    ! shipped kernels; only present when the library is built with RECLU_USE_ISPC.
+    interface
+        subroutine dger_ispc(m, n, a, lda, x, y, incy)
+            import :: dp
+            integer,  intent(in)    :: m, n, lda, incy
+            real(dp), intent(in)    :: x(m), y(*)
+            real(dp), intent(inout) :: a(lda,*)
+        end subroutine
+    end interface
+#endif
+
     call parse_args(default_sizes, sizes, min_time)
 
     ! --- Correctness checks ---
@@ -46,6 +60,9 @@ program bench_dger
     call check("dger_forall", dger_forall, A, A_ref, x, y)
     call check("dger_blas",   dger_blas,   A, A_ref, x, y)
     call check("dger_c",      dger_c,      A, A_ref, x, y)
+#if defined(RECLU_USE_ISPC)
+    call check("dger_ispc",   dger_ispc,   A, A_ref, x, y)
+#endif
     print '(A)', "All correctness checks passed."
     deallocate(A, A_ref, x, y)
     print '()'
@@ -73,6 +90,9 @@ program bench_dger
 
         call report(n, "dger_blas",   bench(dger_blas,   n+1, A))
         call report(n, "dger_c",      bench(dger_c,      n+1, A))
+#if defined(RECLU_USE_ISPC)
+        call report(n, "dger_ispc",   bench(dger_ispc,   n+1, A))
+#endif
         call report(n, "dger_nested", bench(dger_nested, n+1, A))
         call report(n, "dger_col",    bench(dger_col,    n+1, A))
         call report(n, "dger_dc",     bench(dger_dc,     n+1, A))
