@@ -48,6 +48,10 @@ program lu_bench
     end interface
 #endif
 
+#ifdef RECLU_BENCH_HAS_ACCELERATE
+#include "accelerate_thread_api.inc"
+#endif
+
     ! Common LU signature timed by bench(). Declared with an assumed-size
     ! a(lda,*) to match LAPACK's DGETRF exactly, so any conforming routine --
     ! module or external -- is a drop-in here without an adapter just to bridge
@@ -67,6 +71,10 @@ program lu_bench
     default_sizes = inclusive_range(8, 500, 16)
     call parse_args(default_sizes, sizes, min_time)
     pad = read_pad()
+
+#ifdef RECLU_BENCH_HAS_ACCELERATE
+    call configure_accelerate_threading()
+#endif
 
     if (pad > 0) write(*, '(A,I0,A)') &
         "# BENCH_LU_PAD = ", pad, "  (lda rounded up to a multiple of pad)"
@@ -189,6 +197,48 @@ contains
             error stop 1
         end if
     end function
+
+#ifdef RECLU_BENCH_HAS_ACCELERATE
+    ! Pin Apple Accelerate's BLAS/LAPACK threading mode so the timings are
+    ! reproducible rather than at the mercy of Accelerate's runtime default.
+    ! Accelerate exposes only a binary choice, so this fixes *whether* it threads
+    ! (single- vs multi-threaded), not how many threads multi-threaded mode uses.
+    ! Controlled by BENCH_LU_ACCELERATE_THREADING = single (default) | multi; the
+    ! mode actually set is echoed as a "#" comment line above the table.
+    subroutine configure_accelerate_threading()
+        character(len=*), parameter :: var = "BENCH_LU_ACCELERATE_THREADING"
+        character(len=64) :: val
+        character(len=16) :: label
+        integer :: length, status, rc
+        ! Default integer; the enum values and BLASSetThreading's c_int dummy are
+        ! the same kind on the platforms Accelerate ships on, so no explicit cast.
+        integer :: mode
+
+        mode  = BLAS_THREADING_SINGLE_THREADED
+        label = "single-threaded"
+        call get_environment_variable(var, val, length, status)
+        if (status == 0 .and. length > 0) then
+            select case (trim(adjustl(val)))
+            case ("single", "single-threaded")
+                mode  = BLAS_THREADING_SINGLE_THREADED
+                label = "single-threaded"
+            case ("multi", "multi-threaded")
+                mode  = BLAS_THREADING_MULTI_THREADED
+                label = "multi-threaded"
+            case default
+                write(*, '(A)') "ERROR: "//var//" must be 'single' or 'multi'"
+                error stop 1
+            end select
+        end if
+
+        rc = BLASSetThreading(mode)
+        if (rc /= 0) then
+            write(*, '(A,I0)') "ERROR: BLASSetThreading failed with status ", rc
+            error stop 1
+        end if
+        write(*, '(A)') "# Accelerate threading = "//trim(label)
+    end subroutine
+#endif
 
     subroutine report(n, lda, name, gflops)
         integer,          intent(in) :: n, lda
