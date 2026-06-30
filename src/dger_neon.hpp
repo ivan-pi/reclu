@@ -22,6 +22,8 @@
 //   * Rows: a NEON double vector holds 2 lanes, so after the 2-wide row loop at
 //     most ONE row remains -- a single scalar iteration, not a multi-tier drain.
 
+#include <cstdint>   // std::uintptr_t (alignment peel in dger_kernel)
+
 #ifdef __ARM_NEON
 #include <arm_neon.h>
 #endif
@@ -143,6 +145,24 @@ inline void dger_strip(int m,
             As[i + jj * lda] -= ys[jj * incy] * xi;
     }
 }
+
+// Drain the < JBS column remainder by halving the jam width (W, W/2, ... 1)
+// rather than sending every leftover column down the single-column path. Each
+// surviving column still amortizes its pivot-column (x) loads across a 2..W-wide
+// strip, so a wide production JBS no longer penalizes column counts that are not
+// a multiple of it. Recurses at compile time; j advances past every column
+// exactly once, so coverage stays single-touch (required for a -= update).
+template<int MR, int W>
+inline void dger_cols_drain(int &j, int m, int n,
+    const double * __restrict__ x,
+    const double * __restrict__ y, int incy,
+    double * __restrict__ A, int lda)
+{
+    for (; j + W <= n; j += W)
+        dger_strip<MR, W>(m, x, &y[j * incy], incy, &A[j * lda], lda);
+    if constexpr (W > 1)
+        dger_cols_drain<MR, W / 2>(j, m, n, x, y, incy, A, lda);
+}
 #endif // __ARM_NEON
 
 // Rank-1 update  A -= x * y^T, register-tiled. This is the LU trailing-submatrix
@@ -169,16 +189,42 @@ inline void dger_kernel(
     double * __restrict__ A, int lda)
 {
 #ifdef __ARM_NEON
+    // Alignment peel. The NEON loads/stores are 16 bytes wide (and pair up into
+    // 32-byte ldp/stp), so a column base that is only 8-byte aligned makes every
+    // one of them straddle a 16-byte (and, one pass in four, a 64-byte cache
+    // line) boundary -- a large penalty on Apple Silicon. In the LU trailing
+    // block the column stride lda flips parity with the panel size, so A's
+    // alignment (and that of every column when lda is even) flips with it,
+    // producing a pronounced even/odd sawtooth in throughput. Peel the single
+    // leading row -- doubles are 8-byte, so one row shifts A by 8 bytes and
+    // restores 16-byte alignment -- and run the vectorized strips from there.
+    // When lda is even this aligns every column; when odd it aligns the even
+    // columns and is neutral on the rest. x (the pivot column) is contiguous and
+    // peels in lockstep, so it lands aligned too.
+    if (m > 0 && (reinterpret_cast<std::uintptr_t>(A) & 0xF) != 0) {
+        const double x0 = x[0];
+        for (int jj = 0; jj < n; jj++)
+            A[jj * lda] -= x0 * y[jj * incy];
+        ++x;
+        ++A;
+        --m;
+    }
+
     int j = 0;
 
     // Full JBS-wide column blocks (register-tiled, columns jammed).
     for (; j + JBS <= n; j += JBS)
         dger_strip<MR, JBS>(m, x, &y[j * incy], incy, &A[j * lda], lda);
 
-    // Column remainder: < JBS columns left, each a clean vectorized single-
-    // column strip -- same row vectorization, no separate daxpy tail tiers.
-    for (; j < n; j++)
-        dger_strip<MR, 1>(m, x, &y[j * incy], incy, &A[j * lda], lda);
+    // Column remainder: < JBS columns left. Drain by halving the jam width so
+    // each leftover column keeps as much pivot-column (x) reuse as possible,
+    // instead of every one falling to the single-column path -- the latter
+    // matters once JBS is wide.
+    if constexpr (JBS > 1)
+        dger_cols_drain<MR, JBS / 2>(j, m, n, x, y, incy, A, lda);
+    else
+        for (; j < n; j++)
+            dger_strip<MR, 1>(m, x, &y[j * incy], incy, &A[j * lda], lda);
 #else
     // Portable scalar fallback (ARM target without NEON): the textbook
     // column-major doubly-nested loop.

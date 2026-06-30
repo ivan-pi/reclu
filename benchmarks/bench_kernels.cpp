@@ -140,12 +140,19 @@ void BM_Dger_LU_Walk(benchmark::State& state) {
     BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, Dger<MR, JBS>)->RECLU_DGER_SIZES
 
 RECLU_BENCH_DGER(1, 4);   // single row vector
-RECLU_BENCH_DGER(1, 6);   // production tile on NEON (dger_c)
+RECLU_BENCH_DGER(1, 6);
 RECLU_BENCH_DGER(2, 4);   // production tile on AVX2 (dger_c)
 RECLU_BENCH_DGER(2, 6);
 RECLU_BENCH_DGER(2, 8);
 RECLU_BENCH_DGER(3, 4);
-RECLU_BENCH_DGER(4, 4);
+RECLU_BENCH_DGER(4, 4);   // production tile on NEON (dger_c)
+// Wide-JBS tiles: AArch64's 32 vector registers hold these spill-free. Measured
+// no better than <4,4> on the LU walk (the rank-1 update is store-bound, so the
+// extra column streams do not help), kept here for re-tuning coverage.
+RECLU_BENCH_DGER(4, 6);
+RECLU_BENCH_DGER(4, 8);
+RECLU_BENCH_DGER(6, 4);
+RECLU_BENCH_DGER(2, 12);
 
 // Naive doubly-nested loop over the same LU walk: the lower-bound reference the
 // tuned kernels are expected to beat.
