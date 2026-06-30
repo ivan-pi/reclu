@@ -22,6 +22,17 @@ if(LAPACK_FOUND)
     target_compile_definitions(bench_lu PRIVATE RECLU_BENCH_HAS_LAPACK=1)
 endif()
 
+# Apple Accelerate ships a threading-control API (BLASSetThreading /
+# BLASGetThreading, declared in <Accelerate/.../thread_api.h>). When Accelerate
+# is the BLAS backend, define a macro so bench_lu can pin the threading mode for
+# reproducible timings instead of leaving it to Accelerate's runtime default.
+# No extra linking is needed -- the symbols come in with the Accelerate
+# framework that BLAS::BLAS already pulls in; bench_lu just declares the
+# bind(c) interface itself.
+if(BLAS_LIBRARIES MATCHES "Accelerate")
+    target_compile_definitions(bench_lu PRIVATE RECLU_BENCH_HAS_ACCELERATE=1)
+endif()
+
 add_executable(bench_crossover bench_crossover.F90)
 target_link_libraries(bench_crossover PRIVATE reclu)
 

@@ -158,6 +158,28 @@ the table, and the `lda` column always records the value actually used.
 BENCH_LU_PAD=8 ./build/benchmarks/bench_lu --min-time 0.2 128 1024 128 > lu.dat
 ```
 
+## Apple Accelerate threading (`BENCH_LU_ACCELERATE_THREADING`)
+
+When CMake finds **Apple Accelerate** as the BLAS backend, `bench_lu` is built
+with its threading-control API (`BLASSetThreading`, from Accelerate's
+`thread_api.h`) and pins the threading mode at startup so the `dgemm`/`dtrsm`
+ceilings and `dgetrf` row are timed reproducibly rather than at the mercy of
+Accelerate's runtime default. Accelerate exposes only a binary choice — it does
+**not** let you set an explicit thread count — so this fixes *whether* it
+threads, not how many threads multi-threaded mode uses.
+
+The default is single-threaded. Override with the
+`BENCH_LU_ACCELERATE_THREADING` environment variable (`single` or `multi`); the
+mode actually set is echoed as a `#` comment line at the top of the table.
+
+```sh
+# multi-threaded Accelerate (macOS, Accelerate-linked build)
+BENCH_LU_ACCELERATE_THREADING=multi ./build/benchmarks/bench_lu > lu.dat
+```
+
+On any non-Accelerate backend the API does not exist, so this support is
+compiled out entirely and the variable is ignored.
+
 ## C++ kernel micro-benchmarks (Google Benchmark)
 
 Two C++ drivers use [Google Benchmark](https://github.com/google/benchmark) for
