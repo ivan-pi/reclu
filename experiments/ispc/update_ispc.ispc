@@ -1,119 +1,98 @@
-// SPMD trailing-update kernels for the unblocked LU factorization, written
-// in Intel ISPC (https://ispc.github.io).
+// SPMD rank-1 update kernel for the unblocked LU factorization, written in
+// Intel ISPC (https://ispc.github.io). See experiments/ispc/README.md.
 //
-// This is an experiment: when reclu is configured with -DRECLU_USE_ISPC=ON
-// the `update_trailing` step in src/generic_lu.cpp is replaced by a call to
-// `update_ispc` below (see experiments/ispc/README.md). The numerical result
-// is identical to the scalar C++ kernel; only the trailing rank-1 update is
-// vectorized through ISPC's foreach/gang model.
+// Enabled with -DRECLU_USE_ISPC=ON, this replaces the `update_trailing` step in
+// src/generic_lu.cpp. `dger_ispc` matches the in-tree DGER kernel dger_c
+// (src/dger.cpp): the BLAS-shaped (m, n, x, y, incy, A, lda) signature, scale
+// fixed at -1, computing A -= x * y^T over the trailing block. x is the
+// contiguous pivot column (incx == 1); y is the pivot row read with incy = lda.
 //
-// Note what ISPC handles for us, compared to a hand-written AVX2 intrinsics
-// kernel: `foreach` performs the lane splitting (4 doubles/AVX2, 8/AVX-512,
-// ...) AND masks the ragged tail automatically, and the kernel re-targets to
-// other ISAs from the same source. So the explicit vector loads/stores, the
-// scalar/masked remainder handling, and any `vec_rem`-style switch have no
-// counterpart here. The one optimization worth porting is the column blocking
-// below.
+// `foreach` does the lane splitting (4 doubles/AVX2, 8/AVX-512, 2/NEON, ...) and
+// masks the ragged row tail automatically, re-targeting to other ISAs from the
+// same source -- so only the column tiling is written by hand.
 
-// Column block width: number of trailing columns updated per pass. Holding the
-// pivot-column value x[i] in a register and reusing it across JBS columns gives
-// JBS independent fnmadd chains in flight (latency hiding) and amortizes the
-// x[i] load and loop overhead. Overridable at compile time (-DRECLU_ISPC_JBS=).
+// Number of trailing columns updated per pass: x[i] is held in a register and
+// reused across JBS columns (JBS independent fnmadd chains, latency hiding). Also
+// sizes the broadcast array below, so it bounds the strip width. Overridable at
+// compile time via -DRECLU_ISPC_JBS= (wired to the CMake cache var).
 #ifndef RECLU_ISPC_JBS
 #define RECLU_ISPC_JBS 4
 #endif
 
-// y := y - a * x   over the trailing columns, blocked JBS columns at a time.
-// This is the rank-1 update of the trailing block (A22 -= x * y^T), realized
-// as a blocked sweep of per-column axpy operations. It is *not* a strict BLAS
-// DGER: the scalar is fixed at -1 and the signature is column-range based
-// rather than the (m, n, alpha, x, incx, y, incy, A, lda) BLAS form.
-//
-//   k    last completed pivot index (columns k+1..nn-1 are updated)
-//   nn   number of columns of the host matrix
-//   a    row-k entries A(k,j), accessed with column stride ldy
-//   x    pivot-column entries A(k+1.., k), unit stride
-//   y    trailing block base A(k+1, 0), column stride ldy
-//   ldy  leading dimension (column stride) of y and a
-//   len  number of rows updated (= m - k - 1)
-inline void rank1_update_ispc(
-        uniform int k,
-        uniform int nn,
-        const uniform double a[],
-        const uniform double x[], // stride 1
-        uniform double y[],       // stride (ldy,1)
-        uniform int ldy,
-        uniform int len)
+// Rank-1 update of a jb-column strip:  As -= x * ys^T, where As is the strip's
+// first column (stride lda) and ys its first pivot-row entry (stride incy). Only
+// the row dimension is vectorized -- `foreach` splits it into gangs and masks the
+// tail. The jb pivot-row multipliers are broadcast once into yb[] to stay
+// register-resident; each loaded xv then feeds jb independent fnmadds. When jb is
+// constant at the (inlined) call site both loops unroll.
+inline void rank1_strip_ispc(
+        uniform int jb,
+        uniform int m,
+        const uniform double x[],         // pivot column, stride 1
+        const uniform double ys[],        // pivot-row strip base, stride incy
+        uniform int incy,
+        uniform double As[],              // strip base, column stride lda
+        uniform int lda)
 {
-#define idy(i,j) ((i) + (j)*ldy)
+    assume(jb <= RECLU_ISPC_JBS);         // yb[] spans every live entry
 
-    assume(nn > k+1);
-    assume(len > 0);
-    assume(ldy >= len);
+    uniform double yb[RECLU_ISPC_JBS];
+    for (uniform int jj = 0; jj < jb; jj++)
+        yb[jj] = ys[jj * incy];
 
-    uniform int j = k + 1;
-
-    // Main blocked sweep: RECLU_ISPC_JBS columns per pass.
-    for (; j + RECLU_ISPC_JBS <= nn; j += RECLU_ISPC_JBS) {
-
-        // Broadcast the row-k multipliers a[(j+jj)*ldy] once per block; the
-        // fixed JBS lets these stay in registers after the loop is unrolled.
-        uniform double av[RECLU_ISPC_JBS];
-        #pragma unroll
-        for (uniform int jj = 0; jj < RECLU_ISPC_JBS; jj++) {
-            av[jj] = a[(j + jj) * ldy];
-        }
-
-        // foreach vectorizes over rows and masks the tail; the inner unrolled
-        // loop reuses xv across the JBS columns -> JBS fnmadds per loaded xv.
-        foreach (i = 0 ... len) {
-            double xv = x[i];
-            #pragma unroll
-            for (uniform int jj = 0; jj < RECLU_ISPC_JBS; jj++) {
-                y[idy(i, j + jj)] -= av[jj] * xv;
-            }
-        }
+    foreach (i = 0 ... m) {
+        double xv = x[i];
+        for (uniform int jj = 0; jj < jb; jj++)
+            As[i + jj * lda] -= yb[jj] * xv;
     }
-
-    // Remainder: fewer than JBS columns left -> one per-column axpy each.
-    for (; j < nn; j++) {
-        uniform double atmp = a[j * ldy];
-        foreach (i = 0 ... len) {
-            y[idy(i, j)] -= atmp * x[i];
-        }
-    }
-
-#undef idy
 }
 
-
-// Update the trailing panel of the factorization
+// Update the trailing panel of the factorization, matching the dger_c ABI:
 //
-// The operation performed is
+//    A_ij -= x_i * y_j   for i = 0..m-1, j = 0..n-1
 //
-//    A_ij -= A_ik * A_kj
-//
-//    for i = k+1,...,m,
-//        j = k+1,...,n
-//
-// The matrix A is stored in column major order
-// with leading dimension lda.
-//
-export void update_ispc(
-        uniform int m,
-        uniform int n,
-        uniform double A[],
-        uniform int lda,
-        uniform int k) {
+// with x the contiguous pivot column (incx = 1), y the pivot row (stride incy),
+// and A the trailing block in column-major order with leading dimension lda.
+// `export` gives the symbol C linkage; generic_lu.cpp declares the prototype
+// directly rather than relying on the ispc-generated header.
+export void dger_ispc(
+        uniform int m, uniform int n,
+        const uniform double x[],         // pivot column, stride 1
+        const uniform double y[],         // pivot row,    stride incy
+        uniform int incy,
+        uniform double A[],               // trailing block, column stride lda
+        uniform int lda)
+{
+    // Fully general: degenerate extents fall out of the loop bounds -- n <= 0
+    // skips both loops, and m <= 0 leaves each strip's row `foreach` empty -- so
+    // m == 0 or n == 0 is a no-op without a special case.
+    uniform int j = 0;
 
-#define ida(i,j) ((i) + (j)*lda)
+    // Main sweep: JBS columns per pass (constant width -> unrolled strip).
+    for (; j + RECLU_ISPC_JBS <= n; j += RECLU_ISPC_JBS)
+        rank1_strip_ispc(RECLU_ISPC_JBS, m, x, &y[j * incy], incy,
+                         &A[j * lda], lda);
 
-    double * uniform b = &A[ida(0,k)]; // pivot column, stride 1
-    double * uniform c = &A[ida(k,0)]; // pivot row,    stride lda
+    // Column remainder (< JBS columns left): drain by halving -- strips of
+    // JBS/2, JBS/4, ..., 1, largest-first, to keep the wider jammed strips in
+    // play as long as possible. The `while` lets a non-power-of-two JBS leave
+    // more than one block of a given width and still drain completely.
+    for (uniform int w = RECLU_ISPC_JBS / 2; w >= 1; w /= 2)
+        while (j + w <= n) {
+            rank1_strip_ispc(w, m, x, &y[j * incy], incy, &A[j * lda], lda);
+            j += w;
+        }
+}
 
-    uniform int len = m - k - 1;
-
-    rank1_update_ispc(k, n, c, &b[k+1], &A[ida(k+1,0)], lda, len);
-
-#undef ida
+// Fortran ABI adapter (gfortran's single trailing underscore): lets the external
+// subroutine `dger_ispc` be called straight from Fortran -- e.g. the bench_dger
+// driver -- with no bind(c) wrapper. Arguments arrive by reference in the kernel
+// order (m, n, A, lda, x, y, incy), mirroring dger_c_ in src/dger.cpp.
+export void dger_ispc_(
+        const uniform int * uniform m, const uniform int * uniform n,
+        uniform double * uniform A, const uniform int * uniform lda,
+        const uniform double * uniform x, const uniform double * uniform y,
+        const uniform int * uniform incy)
+{
+    dger_ispc(*m, *n, x, y, *incy, A, *lda);
 }

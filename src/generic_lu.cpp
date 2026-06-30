@@ -18,7 +18,8 @@ extern "C" void dger_c(int m, int n,
 /* Experimental ISPC trailing-update kernel (experiments/ispc/update_ispc.ispc).
  * `export` functions compile with C linkage, so the prototype is declared here
  * directly rather than pulling in the ispc-generated header. */
-extern "C" void update_ispc(int m, int n, double *A, int lda, int k);
+extern "C" void dger_ispc(int m, int n,
+    const double *x, const double *y, int incy, double *A, int lda);
 #endif
 
 #ifdef RECLU_USE_VECTORCLASS
@@ -116,10 +117,14 @@ inline void scale_column(const MatrixView A, int k, double Akk) {
  * trailing columns. */
 inline void update_trailing(const MatrixView A, int k) {
 
-#ifdef RECLU_USE_ISPC
-    /* Experimental path: delegate the rank-1 update to the ISPC kernel, which
-     * performs the identical A(i,j) -= A(i,k)*A(k,j) over the trailing block. */
-    update_ispc(A.rows, A.cols, A.data, A.lda, k);
+#if defined(RECLU_USE_ISPC)
+    /* Experimental path: delegate the rank-1 update to the ISPC kernel via the
+     * dger_c-shaped dger_ispc symbol, which performs the identical
+     *     A(k+1:, k+1:) -= A(k+1:, k) * A(k, k+1:).
+     * Same operands as the dger_c branch below: the pivot column is contiguous
+     * (incx = 1) and the pivot row is read in place with incy = lda. */
+    dger_ispc(A.rows - k - 1, A.cols - k - 1,
+        &A(k + 1, k), &A(k, k + 1), A.lda, &A(k + 1, k + 1), A.lda);
 #elif defined(RECLU_USE_VECTORCLASS)
     /* Experimental path: delegate the rank-1 update to the VCL kernel, which
      * performs the identical A(i,j) -= A(i,k)*A(k,j) over the trailing block. */
