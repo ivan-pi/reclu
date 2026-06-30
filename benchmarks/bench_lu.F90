@@ -17,9 +17,6 @@
 !! reported instead of hiding in the result.
 program lu_bench
     use iso_fortran_env, only: dp => real64, int64
-#ifdef RECLU_BENCH_HAS_ACCELERATE
-    use, intrinsic :: iso_c_binding, only: c_int
-#endif
     use reclu, only: reclu_lu, reclu_lu_cxx, reclu_lu_flops
     use reclu_recursive, only: reclu_rlu, dtrsm, dgemm
     use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps, fill_tiled
@@ -52,30 +49,7 @@ program lu_bench
 #endif
 
 #ifdef RECLU_BENCH_HAS_ACCELERATE
-    ! Apple Accelerate's threading control (thread_api.h). BLASSetThreading sets
-    ! the mode and returns 0 on success (nonzero on failure); BLASGetThreading
-    ! takes no argument and returns the current mode. The enum mirrors
-    ! BLASThreading_t -- note Accelerate offers only a binary choice (single- vs
-    ! multi-threaded), not an explicit thread count.
-    enum, bind(c)
-        enumerator :: BLAS_THREADING_MULTI_THREADED = 0
-        enumerator :: BLAS_THREADING_SINGLE_THREADED
-        enumerator :: BLAS_THREADING_MAX_OPTIONS
-    end enum
-
-    interface
-        function BLASSetThreading(threading) result(status) &
-                bind(c, name="BLASSetThreading")
-            import :: c_int
-            integer(c_int), value :: threading
-            integer(c_int) :: status
-        end function
-        function BLASGetThreading() result(threading) &
-                bind(c, name="BLASGetThreading")
-            import :: c_int
-            integer(c_int) :: threading
-        end function
-    end interface
+#include "accelerate_thread_api.inc"
 #endif
 
     ! Common LU signature timed by bench(). Declared with an assumed-size
@@ -236,7 +210,9 @@ contains
         character(len=64) :: val
         character(len=16) :: label
         integer :: length, status, rc
-        integer(c_int) :: mode
+        ! Default integer; the enum values and BLASSetThreading's c_int dummy are
+        ! the same kind on the platforms Accelerate ships on, so no explicit cast.
+        integer :: mode
 
         mode  = BLAS_THREADING_SINGLE_THREADED
         label = "single-threaded"

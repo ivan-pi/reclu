@@ -31,6 +31,8 @@ endif()
 # bind(c) interface itself.
 if(BLAS_LIBRARIES MATCHES "Accelerate")
     target_compile_definitions(bench_lu PRIVATE RECLU_BENCH_HAS_ACCELERATE=1)
+    # For #include "accelerate_thread_api.inc" (the bind(c) threading interface).
+    target_include_directories(bench_lu PRIVATE ${PROJECT_SOURCE_DIR}/src)
 endif()
 
 add_executable(bench_crossover bench_crossover.F90)
