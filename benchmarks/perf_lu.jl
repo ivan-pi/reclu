@@ -35,6 +35,35 @@ using BenchmarkTools, Random, LinearAlgebra, Libdl, Printf, RecursiveFactorizati
 BenchmarkTools.DEFAULT_PARAMETERS.seconds = 0.5
 BLAS.set_num_threads(1)   # single thread is fairer/quieter at these small sizes
 
+# Apple Accelerate ships its own BLAS threading control (BLASSetThreading, from
+# thread_api.h). BLAS.set_num_threads above governs only Julia's default
+# (LBT/OpenBLAS) backend, not Accelerate, so pin Accelerate to single-threaded
+# too -- otherwise the vendor `dgetrf` row (and lu! when it routes to
+# Accelerate) is timed multi-threaded while everything else is single-threaded.
+# Accelerate offers only a binary choice (mirrors "enum BLAS_THREADING :
+# unsigned int"), not an explicit thread count.
+const ACCELERATE_LIB =
+    "/System/Library/Frameworks/Accelerate.framework/Versions/Current/Accelerate"
+const BLAS_THREADING_MULTI_THREADED  = Cuint(0)
+const BLAS_THREADING_SINGLE_THREADED = Cuint(1)
+
+# Set Accelerate's threading mode. Returns false (and does nothing) off macOS,
+# when Accelerate is absent, or on an older Accelerate without the threading API.
+function set_accelerate_threading(mode)
+    (Sys.isapple() && ispath(ACCELERATE_LIB)) || return false
+    fptr = try
+        Libdl.dlsym(Libdl.dlopen(ACCELERATE_LIB), :BLASSetThreading)
+    catch
+        return false
+    end
+    status = ccall(fptr, Cint, (Cuint,), mode)
+    status == 0 || error("BLASSetThreading failed with status $status")
+    return true
+end
+
+set_accelerate_threading(BLAS_THREADING_SINGLE_THREADED) &&
+    @info "Apple Accelerate pinned to single-threaded"
+
 # Locate a shared library by name (find_library appends the platform extension
 # .so/.dylib/.dll and tolerates the "lib" prefix that MSVC drops) or via an
 # explicit path in `envvar`. Returns nothing if not found.
@@ -105,9 +134,8 @@ end
 function vendor_lapack_lib()
     lib = get(ENV, "LAPACK_LIB", "")
     isempty(lib) || return lib
-    if Sys.isapple()
-        acc = "/System/Library/Frameworks/Accelerate.framework/Versions/Current/Accelerate"
-        ispath(acc) && return acc
+    if Sys.isapple() && ispath(ACCELERATE_LIB)
+        return ACCELERATE_LIB
     end
     return nothing
 end
