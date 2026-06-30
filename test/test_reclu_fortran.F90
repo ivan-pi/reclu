@@ -149,32 +149,9 @@ contains
         call check_factor('3x3 identity', m, n, lda, A)
     end subroutine
 
-    ! Odd extents (not multiples of any SIMD lane width) with a contiguous
-    ! leading dimension, so the kernels run a non-trivial scalar remainder.
-    subroutine test_odd()
-        integer, parameter :: m = 7, n = 5, lda = 7
-        real(dp) :: A(lda,n)
-        integer  :: i, j
-        do j = 1, n
-            do i = 1, lda
-                A(i,j) = real(modulo(3*i + 5*j, 11) + 1, dp) &
-                       + 0.5_dp*merge(1.0_dp, 0.0_dp, i == j)
-            end do
-        end do
-        call check_factor('7x5 odd', m, n, lda, A)
-    end subroutine
-
-    ! Padded leading dimension (lda > m): the sub-block layout a blocked driver
-    ! or a caller factoring a leading sub-matrix would pass. The tail rows
-    ! m+1..lda carry a sentinel that check_factor verifies stays untouched.
-    subroutine test_padded()
-        call check_factor('5x4 lda=8',  5, 4,  8, padded_matrix(5, 4,  8))
-        call check_factor('7x7 lda=11', 7, 7, 11, padded_matrix(7, 7, 11))
-        call check_factor('9x6 lda=13', 9, 6, 13, padded_matrix(9, 6, 13))
-    end subroutine
-
     ! Build an lda-by-n diagonally dominant block (rows 1..m) padded with a
-    ! sentinel in rows m+1..lda.
+    ! sentinel in rows m+1..lda. When lda == m there are no padding rows and the
+    ! sentinel is fully overwritten, so this also serves the contiguous case.
     function padded_matrix(m, n, lda) result(A)
         integer, intent(in) :: m, n, lda
         real(dp) :: A(lda,n)
@@ -187,6 +164,21 @@ contains
             end do
         end do
     end function
+
+    ! Odd extents (not multiples of any SIMD lane width) with a contiguous
+    ! leading dimension, so the kernels run a non-trivial scalar remainder.
+    subroutine test_odd()
+        call check_factor('7x5 odd', 7, 5, 7, padded_matrix(7, 5, 7))
+    end subroutine
+
+    ! Padded leading dimension (lda > m): the sub-block layout a blocked driver
+    ! or a caller factoring a leading sub-matrix would pass. The tail rows
+    ! m+1..lda carry a sentinel that check_factor verifies stays untouched.
+    subroutine test_padded()
+        call check_factor('5x4 lda=8',  5, 4,  8, padded_matrix(5, 4,  8))
+        call check_factor('7x7 lda=11', 7, 7, 11, padded_matrix(7, 7, 11))
+        call check_factor('9x6 lda=13', 9, 6, 13, padded_matrix(9, 6, 13))
+    end subroutine
 
     subroutine test_singular()
         integer, parameter :: m = 3, n = 3, lda = 3
