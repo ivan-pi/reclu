@@ -60,7 +60,10 @@ static double recon_err(int m, int n, int lda,
     return e;
 }
 
-/* Factor a copy of Aorig (into `work`) and check P*A = L*U with info == 0. */
+/* Factor a copy of Aorig (into `work`) and check P*A = L*U with info == 0.
+ * When lda > m the rows m..lda-1 of each column are outside the factored block
+ * and must be left untouched -- a kernel that writes past row m of its leading
+ * dimension would corrupt them. */
 static void check_factor(const char *name, int m, int n, int lda,
                          std::span<const double> Aorig,
                          std::span<double> work,
@@ -70,8 +73,12 @@ static void check_factor(const char *name, int m, int n, int lda,
     reclu_lu(m, n, work.data(), lda, ipiv.data(), &info);
     const double err = recon_err(m, n, lda, Aorig,
                                  std::span<const double>(work), ipiv);
+    bool pad_ok = true;
+    for (int j = 0; j < n && pad_ok; j++)
+        for (int i = m; i < lda; i++)
+            if (work[i + j * lda] != Aorig[i + j * lda]) { pad_ok = false; break; }
     std::printf("    %s: info=%d  max|P*A - L*U|=%.2e\n", name, info, err);
-    check(info == 0 && err < 1e-12, name);
+    check(info == 0 && err < 1e-12 && pad_ok, name);
 }
 
 int main() {
@@ -106,6 +113,34 @@ int main() {
         std::array<double, 9> work{};
         std::array<int, 3> ipiv{};
         check_factor("3x3 identity", m, n, lda, Aorig, work, ipiv);
+    }
+
+    /* Odd extents (not a multiple of any SIMD lane width) with a contiguous
+     * leading dimension, so the kernels run a non-trivial scalar remainder. */
+    {
+        constexpr int m = 7, n = 5, lda = 7;
+        std::array<double, lda * n> Aorig{};
+        for (int j = 0; j < n; j++)
+            for (int i = 0; i < lda; i++)
+                Aorig[i + j * lda] = (i == j ? 10.0 : 0.0) + ((3 * i + 5 * j) % 11) + 1;
+        std::array<double, lda * n> work{};
+        std::array<int, std::min(m, n)> ipiv{};
+        check_factor("7x5 odd", m, n, lda, Aorig, work, ipiv);
+    }
+
+    /* Padded leading dimension (lda > m): the sub-block layout a blocked driver
+     * or a caller factoring a leading sub-matrix would pass. The tail rows
+     * m..lda-1 carry a sentinel that check_factor verifies stays untouched. */
+    {
+        constexpr int m = 5, n = 4, lda = 8;
+        std::array<double, lda * n> Aorig{};
+        for (auto &v : Aorig) v = -7e30;            /* sentinel for padding rows */
+        for (int j = 0; j < n; j++)
+            for (int i = 0; i < m; i++)
+                Aorig[i + j * lda] = (i == j ? 8.0 : 0.0) + ((2 * i + 7 * j) % 13) + 1;
+        std::array<double, lda * n> work{};
+        std::array<int, std::min(m, n)> ipiv{};
+        check_factor("5x4 lda=8", m, n, lda, Aorig, work, ipiv);
     }
 
     /* Singular: column 1 is entirely zero, so the step-2 pivot is exactly zero
