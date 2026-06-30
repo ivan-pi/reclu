@@ -56,7 +56,7 @@ jobs:
 
       - name: Configure
         # Homebrew OpenBLAS is keg-only; point CMake's FindBLAS at it explicitly.
-        # No --target: ispc autodetects the most capable ISA for the runner.
+        # No --target: the build defaults to neon-i32x4 on this aarch64 runner.
         run: >
           cmake -B build
           -DRECLU_USE_ISPC=ON

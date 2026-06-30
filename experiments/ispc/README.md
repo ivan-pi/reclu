@@ -56,12 +56,27 @@ If `ispc` is not on `PATH`, point CMake at it explicitly:
 cmake -B build -DRECLU_USE_ISPC=ON -DCMAKE_ISPC_COMPILER=/opt/ispc/bin/ispc
 ```
 
-By default the compilation ISA is left to ispc's autodetection (the most
-capable target the build host supports). To pin it, pass `--target` through
-the standard `CMAKE_ISPC_FLAGS`:
+By default the compilation ISA is chosen per host: `neon-i32x4` on an aarch64
+host (Apple Silicon) and ispc's host default on x86. ispc's own `--target`
+autodetection assumes an x86 host, so without this it would fall back to an AVX
+target such as `avx2-i64x4` even on Apple Silicon. To pin the ISA, pass
+`--target` through the standard `CMAKE_ISPC_FLAGS` (this takes precedence over
+the per-host default):
 
 ```sh
 cmake -B build -DRECLU_USE_ISPC=ON -DCMAKE_ISPC_FLAGS="--target=avx512skx-i64x8"
+```
+
+On Apple Silicon a native build needs nothing beyond `-DRECLU_USE_ISPC=ON`;
+`--target=neon-i32x4` is selected automatically. Put any `--target` / `--arch`
+overrides in `CMAKE_ISPC_FLAGS`, not in `CMAKE_ISPC_COMPILER` (which is just the
+path to the `ispc` executable):
+
+```sh
+# correct: compiler is just the path; ISA goes in the flags
+cmake -B build -DRECLU_USE_ISPC=ON \
+  -DCMAKE_ISPC_COMPILER=/opt/homebrew/bin/ispc \
+  -DCMAKE_ISPC_FLAGS="--target=neon-i32x4"
 ```
 
 The column block width can likewise be tuned (default 4); it is passed to ISPC

@@ -42,9 +42,9 @@ option(RECLU_USE_DGER_C "Use the C dger_c kernel (AVX2/NEON/scalar) in the C++ L
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
 option(RECLU_USE_ISPC "Use the experimental ISPC update kernels" OFF)
-# The ISPC --target ISA is left to ispc's autodetection (the most capable ISA
-# the build host supports). To pin it, pass --target through the standard
-# CMAKE_ISPC_FLAGS, e.g. -DCMAKE_ISPC_FLAGS="--target=avx512skx-i64x8".
+# The ISPC --target ISA defaults to neon-i32x4 on aarch64 hosts (Apple Silicon)
+# and to ispc's host default on x86. To pin it, pass --target through the
+# standard CMAKE_ISPC_FLAGS, e.g. -DCMAKE_ISPC_FLAGS="--target=avx512skx-i64x8".
 set(RECLU_ISPC_JBS "4" CACHE STRING
     "Column block width (JBS) for the blocked ISPC update kernel")
 
@@ -117,13 +117,29 @@ if(RECLU_USE_ISPC)
 
     target_sources(reclu PRIVATE experiments/ispc/update_ispc.ispc)
     target_compile_definitions(reclu PRIVATE RECLU_USE_ISPC)
-    # No ISPC_INSTRUCTION_SETS: let ispc pick the most capable target for the
-    # host (override with -DCMAKE_ISPC_FLAGS="--target=...").
+
+    # Pick a default --target ISA. ispc's own "autodetection" assumes an x86
+    # host: with no --target it falls back to an AVX target (e.g. avx2-i64x4)
+    # even on Apple Silicon / other aarch64 hosts, which then fails to run (or
+    # build) on a CPU that only has NEON. So on an aarch64 host default to a
+    # NEON target; on x86 leave the choice to ispc. The user can always override
+    # by pinning --target through CMAKE_ISPC_FLAGS or setting the
+    # ISPC_INSTRUCTION_SETS target property directly.
+    if(CMAKE_ISPC_FLAGS MATCHES "--target")
+        set(_reclu_ispc_target "from CMAKE_ISPC_FLAGS")
+    elseif(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64)$")
+        set_target_properties(reclu PROPERTIES ISPC_INSTRUCTION_SETS "neon-i32x4")
+        set(_reclu_ispc_target "neon-i32x4")
+    else()
+        set(_reclu_ispc_target "ispc host default")
+    endif()
+
     target_compile_options(reclu PRIVATE
         $<$<COMPILE_LANGUAGE:ISPC>:-O3>
         $<$<COMPILE_LANGUAGE:ISPC>:-DRECLU_ISPC_JBS=${RECLU_ISPC_JBS}>)
     message(STATUS "reclu: using experimental ISPC update kernels "
-                   "(${CMAKE_ISPC_COMPILER}, JBS=${RECLU_ISPC_JBS})")
+                   "(${CMAKE_ISPC_COMPILER}, target=${_reclu_ispc_target}, "
+                   "JBS=${RECLU_ISPC_JBS})")
 endif()
 
 # --- Experimental VCL (vector class) kernel ----------------------------------
