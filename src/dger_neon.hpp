@@ -15,10 +15,10 @@
 // subtract x*y twice. Every element must therefore be covered exactly once.
 // Both tails are kept branch-light without duplicating the kernel body:
 //
-//   * Columns: full JBS-wide blocks go through dger_strip<MR, JBS>; the < JBS
-//     leftover columns are drained by dger_strip<MR, 1> (a clean vectorized
-//     single-column axpy), reusing the same row vectorization rather than a
-//     separate daxpy with its own 4/2/1 row tiers.
+//   * Columns: dger_cols_cascade runs the columns in descending jam widths
+//     (JBS, JBS/2, ... 1), so the < JBS leftover keeps as much pivot-column
+//     reuse as possible instead of dropping straight to single columns; every
+//     width reuses the same row vectorization (no separate daxpy row tiers).
 //   * Rows: a NEON double vector holds 2 lanes, so after the 2-wide row loop at
 //     most ONE row remains -- a single scalar iteration, not a multi-tier drain.
 
@@ -155,7 +155,7 @@ inline void dger_strip(int m,
 // single-column path. Recurses at compile time; j advances past every column
 // exactly once, so coverage stays single-touch (required for a -= update).
 template<int MR, int W>
-inline void dger_cols_drain(int &j, int m, int n,
+inline void dger_cols_cascade(int &j, int m, int n,
     const double * __restrict__ x,
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
@@ -164,7 +164,7 @@ inline void dger_cols_drain(int &j, int m, int n,
     for (; j + W <= n; j += W)
         dger_strip<MR, W>(m, x, &y[j * incy], incy, &A[j * lda], lda);
     if constexpr (W > 1)   // recursion terminator: stop at width 1, never width 0
-        dger_cols_drain<MR, W / 2>(j, m, n, x, y, incy, A, lda);
+        dger_cols_cascade<MR, W / 2>(j, m, n, x, y, incy, A, lda);
 }
 
 // One peeled, jammed sweep over n columns whose bases all share the same 16-byte
@@ -196,7 +196,7 @@ inline void dger_aligned_sweep(int m, int n,
     // One cascade from the full tile width down to single columns: the JBS-wide
     // level is the main jammed loop, the lower levels drain the < JBS remainder.
     int j = 0;
-    dger_cols_drain<MR, JBS>(j, m, n, x, y, incy, A, lda);
+    dger_cols_cascade<MR, JBS>(j, m, n, x, y, incy, A, lda);
 }
 #endif // __ARM_NEON
 
