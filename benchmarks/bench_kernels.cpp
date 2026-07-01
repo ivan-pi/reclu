@@ -8,7 +8,7 @@
 //
 // Each (MR, JBS) tile is injected as a template argument, so adding a variant is
 // a single RECLU_BENCH_DGER(...) line. Two references run the same LU walk to
-// bracket the kernels: a naive doubly-nested loop (DgerNaive, lower bound) and
+// bracket the kernels: a naive doubly-nested loop (DgerFallback, lower bound) and
 // reference BLAS DGER (DgerBlas, upper bound).
 //
 // Build with the C++ benchmarks enabled (fetches Google Benchmark):
@@ -44,7 +44,7 @@ struct Dger {
 // baseline below). This is the production scalar path itself -- the textbook
 // column-major doubly-nested loop -- reused from dger.hpp rather than duplicated,
 // so the reference and the shipped fallback are literally the same code.
-struct DgerNaive {
+struct DgerFallback {
     void operator()(int m, int n,
                     const double* __restrict__ x, const double* __restrict__ y,
                     int incy, double* __restrict__ A, int lda) const {
@@ -146,12 +146,6 @@ RECLU_BENCH_DGER(4, 6);
 RECLU_BENCH_DGER(4, 8);
 RECLU_BENCH_DGER(6, 4);
 RECLU_BENCH_DGER(8, 4);    // production tile on NEON (dger_c)
-// Wide-JBS tiles: AArch64's 32 vector registers hold these spill-free. Once the
-// kernel aligns every column store (dger_neon.hpp), these JBS=8 tiles edge out
-// <8,4> on the LU walk -- ~6% at /120 on an M2 Pro -- since the extra column
-// streams and deeper x reuse then become the binding factor. The win is small
-// and size-dependent (they lose to <8,4> at tiny trailing blocks), so the
-// production tile stays <8,4> pending an end-to-end bench_lu comparison.
 RECLU_BENCH_DGER(8, 6);
 RECLU_BENCH_DGER(8, 8);
 RECLU_BENCH_DGER(12, 4);
@@ -168,11 +162,11 @@ RECLU_BENCH_DGER(4, 12);
 #endif
 // No sweep on the scalar fallback: dger_kernel<RB,JBS> is dger_fallback_kernel
 // there regardless of tile, so every entry would measure the same plain loop
-// (already covered by DgerNaive below).
+// (already covered by DgerFallback below).
 
 // Naive doubly-nested loop over the same LU walk: the lower-bound reference the
 // tuned kernels are expected to beat.
-BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, DgerNaive)->RECLU_DGER_SIZES;
+BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, DgerFallback)->RECLU_DGER_SIZES;
 
 #ifdef RECLU_BENCH_HAS_BLAS
 // Reference BLAS DGER over the same LU walk, as an external baseline for the

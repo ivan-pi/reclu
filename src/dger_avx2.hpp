@@ -54,7 +54,7 @@ inline void dger_strip(int m,
     for (int jj = 0; jj < NB; jj++)
         yb[jj] = _mm256_set1_pd(ys[jj * incy]);
 
-    int i = 0;
+    int i = 0;   // row index
 
     // Main RB-row x NB-col tile (fnmadd: A -= y * x); each vx[] is reused across
     // the NB columns.
@@ -143,12 +143,13 @@ inline void dger_cols_cascade(int &j, int m, int n,
 //   RB  rows per pass (a multiple of 4; RB/4 256-bit row vectors).
 //   JBS trailing columns jammed per pass. Keep JBS + RB/4 under the 16 x86-64
 //       vector registers so yb[]/vx[] stay register-resident.
-//   vec_rem  < 4-row tail: true = one masked AVX2 pass, false = a scalar loop.
+//   vec_rem  < 4-row tail: true (default) = one masked AVX2 pass, false = a
+//       scalar loop.
 //
 // x is the contiguous pivot column (incx == 1; a strided x would need a gather).
 // y is read only as broadcast scalars, so incy is a free index scaling (the LU
 // update passes the pivot row with incy = lda).
-template<int RB, int JBS, bool vec_rem = false>
+template<int RB, int JBS, bool vec_rem = true>
 inline void dger_avx2_kernel(
     int m, int n,
     const double * __restrict__ x,
@@ -162,7 +163,7 @@ inline void dger_avx2_kernel(
         "AVX2 tile row count must be a positive multiple of 4 (4 doubles/vector)");
     static_assert(JBS >= 1, "tile must jam at least one column");
 
-    int j = 0;
+    int j = 0;   // column block index (advanced by the cascade)
     dger_cols_cascade<RB, JBS, vec_rem>(j, m, n, x, y, incy, A, lda);
 }
 
