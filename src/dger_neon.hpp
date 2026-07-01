@@ -36,9 +36,8 @@ inline void dger_strip(int m,
     const double * __restrict__ ys, int incy,
     double * __restrict__ As, int lda)
 {
-    static_assert(RB >= 2 && RB % 2 == 0,
-        "NEON tile row count must be a positive multiple of 2 (2 doubles/vector)");
-    constexpr int MR = RB / 2;   // 128-bit row vectors per pass
+    constexpr int MR = RB / 2;   // 128-bit row vectors per pass (RB checked in
+                                 // dger_neon_kernel)
 
     float64x2_t yb[NB];
     RECLU_FULL_UNROLL
@@ -98,7 +97,6 @@ inline void dger_cols_cascade(int &j, int m, int n,
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
-    static_assert(W >= 1, "jam width must be positive");
     for (; j + W <= n; j += W) {
         dger_strip<RB, W>(m, x, &y[j * incy], incy, &A[j * lda], lda);
     }
@@ -118,8 +116,6 @@ inline void dger_aligned_sweep(int m, int n,
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
-    static_assert(JBS >= 1, "tile must jam at least one column");
-
     if (m > 0 && (reinterpret_cast<std::uintptr_t>(A) & 0xF) != 0) {
         const double x0 = x[0];
         for (int jj = 0; jj < n; jj++) {
@@ -153,6 +149,13 @@ inline void dger_neon_kernel(
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
+    // Tile validity is checked once here (the public entry) rather than in every
+    // helper: RB rows must fill whole 128-bit vectors, and at least one column
+    // must be jammed.
+    static_assert(RB >= 2 && RB % 2 == 0,
+        "NEON tile row count must be a positive multiple of 2 (2 doubles/vector)");
+    static_assert(JBS >= 1, "tile must jam at least one column");
+
     // Alignment dispatch. Strips run fastest with every column base 16-byte
     // aligned; whether one sweep achieves that depends on lda:
     //   * lda even -> all columns share one alignment class; one peeled sweep

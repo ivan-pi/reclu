@@ -46,9 +46,8 @@ inline void dger_strip(int m,
     const double * __restrict__ ys, int incy,
     double * __restrict__ As, int lda)
 {
-    static_assert(RB >= 4 && RB % 4 == 0,
-        "AVX2 tile row count must be a positive multiple of 4 (4 doubles/vector)");
-    constexpr int MR = RB / 4;   // 256-bit row vectors per pass
+    constexpr int MR = RB / 4;   // 256-bit row vectors per pass (RB checked in
+                                 // dger_avx2_kernel)
 
     __m256d yb[NB];
     RECLU_FULL_UNROLL
@@ -129,7 +128,6 @@ inline void dger_cols_cascade(int &j, int m, int n,
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
-    static_assert(W >= 1, "jam width must be positive");
     for (; j + W <= n; j += W) {
         dger_strip<RB, W, vec_rem>(m, x, &y[j * incy], incy, &A[j * lda], lda);
     }
@@ -157,8 +155,13 @@ inline void dger_avx2_kernel(
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
+    // Tile validity is checked once here (the public entry) rather than in every
+    // helper: RB rows must fill whole 256-bit vectors, and at least one column
+    // must be jammed.
     static_assert(RB >= 4 && RB % 4 == 0,
         "AVX2 tile row count must be a positive multiple of 4 (4 doubles/vector)");
+    static_assert(JBS >= 1, "tile must jam at least one column");
+
     int j = 0;
     dger_cols_cascade<RB, JBS, vec_rem>(j, m, n, x, y, incy, A, lda);
 }
