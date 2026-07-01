@@ -146,9 +146,12 @@ RECLU_BENCH_DGER(2, 6);
 RECLU_BENCH_DGER(2, 8);
 RECLU_BENCH_DGER(3, 4);
 RECLU_BENCH_DGER(4, 4);   // production tile on NEON (dger_c)
-// Wide-JBS tiles: AArch64's 32 vector registers hold these spill-free. Measured
-// no better than <4,4> on the LU walk (the rank-1 update is store-bound, so the
-// extra column streams do not help), kept here for re-tuning coverage.
+// Wide-JBS tiles: AArch64's 32 vector registers hold these spill-free. Once the
+// kernel aligns every column store (dger_neon.hpp), these JBS=8 tiles edge out
+// <4,4> on the LU walk -- ~6% at /120 on an M2 Pro -- since the extra column
+// streams and deeper x reuse then become the binding factor. The win is small
+// and size-dependent (they lose to <4,4> at tiny trailing blocks), so the
+// production tile stays <4,4> pending an end-to-end bench_lu comparison.
 RECLU_BENCH_DGER(4, 6);
 RECLU_BENCH_DGER(4, 8);
 RECLU_BENCH_DGER(6, 4);
