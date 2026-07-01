@@ -4,7 +4,7 @@
 // Architecture-opaque dispatch for the register-tiled rank-1 update (DGER)
 // micro-kernel, mirroring the find_pivot_c pattern: the ISA choice is confined
 // to one #if so callers stay architecture-agnostic. Each branch pulls in a
-// header that exposes the same daxpy_c / dger_kernel<RB, JBS> API:
+// header that exposes the same dger_kernel<RB, JBS> API:
 //
 //   __ARM_NEON   -> dger_neon.hpp (NEON, 2 doubles/vector)
 //   otherwise    -> dger_avx2.hpp (AVX2+FMA, 4 doubles/vector; scalar fallback

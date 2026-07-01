@@ -96,10 +96,10 @@ inline void dger_kernel(
 {
     static_assert(RB >= 4 && RB % 4 == 0,
         "AVX2 tile row count must be a positive multiple of 4 (4 doubles/vector)");
-    constexpr int MR = RB / 4;   // 256-bit row vectors handled per main-loop pass
     int j = 0;
 
 #ifdef RECLU_DGER_AVX2
+    constexpr int MR = RB / 4;   // 256-bit row vectors handled per main-loop pass
 #define matA(i, j) A[(i) + (j) * lda]
 
     for (; j + (JBS - 1) < n; j += JBS) {
