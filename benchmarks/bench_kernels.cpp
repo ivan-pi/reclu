@@ -40,20 +40,15 @@ struct Dger {
     }
 };
 
-// Canonical rank-1 update: the textbook doubly-nested loop, A -= x * y^T over
-// the column-major panel. No tiling, no intrinsics -- just the column-major
-// traversal order. Serves as the naive lower bound the tuned kernels must beat
-// (with BLAS as the upper-bound baseline below).
+// Naive lower bound the tuned kernels must beat (with BLAS as the upper-bound
+// baseline below). This is the production scalar path itself -- the textbook
+// column-major doubly-nested loop -- reused from dger.hpp rather than duplicated,
+// so the reference and the shipped fallback are literally the same code.
 struct DgerNaive {
     void operator()(int m, int n,
                     const double* __restrict__ x, const double* __restrict__ y,
                     int incy, double* __restrict__ A, int lda) const {
-        for (int j = 0; j < n; ++j) {
-            double* __restrict__ col = &A[j * lda];
-            for (int i = 0; i < m; ++i) {
-                col[i] -= x[i] * y[j * incy];
-            }
-        }
+        dger_fallback_kernel(m, n, x, y, incy, A, lda);
     }
 };
 
