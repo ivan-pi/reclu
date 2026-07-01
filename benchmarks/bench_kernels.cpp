@@ -8,7 +8,7 @@
 //
 // Each (MR, JBS) tile is injected as a template argument, so adding a variant is
 // a single RECLU_BENCH_DGER(...) line. Two references run the same LU walk to
-// bracket the kernels: a naive doubly-nested loop (DgerNaive, lower bound) and
+// bracket the kernels: a naive doubly-nested loop (DgerFallback, lower bound) and
 // reference BLAS DGER (DgerBlas, upper bound).
 //
 // Build with the C++ benchmarks enabled (fetches Google Benchmark):
@@ -28,30 +28,27 @@
 
 namespace {
 
-// Callable wrapper so a kernel instantiation can be a template argument.
-template<int MR, int JBS>
+// Callable wrapper so a kernel instantiation can be a template argument. The
+// tile is <RB, JBS> = <rows, jammed columns>; RB is a multiple of the ISA vector
+// width (2 for NEON, 4 for AVX2), so the valid tiles differ by target.
+template<int RB, int JBS>
 struct Dger {
     void operator()(int m, int n,
                     const double* x, const double* y, int incy,
                     double* A, int lda) const {
-        dger_kernel<MR, JBS>(m, n, x, y, incy, A, lda);
+        dger_kernel<RB, JBS>(m, n, x, y, incy, A, lda);
     }
 };
 
-// Canonical rank-1 update: the textbook doubly-nested loop, A -= x * y^T over
-// the column-major panel. No tiling, no intrinsics -- just the column-major
-// traversal order. Serves as the naive lower bound the tuned kernels must beat
-// (with BLAS as the upper-bound baseline below).
-struct DgerNaive {
+// Naive lower bound the tuned kernels must beat (with BLAS as the upper-bound
+// baseline below). This is the production scalar path itself -- the textbook
+// column-major doubly-nested loop -- reused from dger.hpp rather than duplicated,
+// so the reference and the shipped fallback are literally the same code.
+struct DgerFallback {
     void operator()(int m, int n,
                     const double* __restrict__ x, const double* __restrict__ y,
                     int incy, double* __restrict__ A, int lda) const {
-        for (int j = 0; j < n; ++j) {
-            double* __restrict__ col = &A[j * lda];
-            for (int i = 0; i < m; ++i) {
-                col[i] -= x[i] * y[j * incy];
-            }
-        }
+        dger_fallback_kernel(m, n, x, y, incy, A, lda);
     }
 };
 
@@ -130,26 +127,46 @@ void BM_Dger_LU_Walk(benchmark::State& state) {
 
 } // namespace
 
-// Sweep MR (row vectors) x JBS (jammed columns) over panel sizes 40/48/120.
-// MR*JBS is the number of independent FMA chains -- aim to cover the FMA
-// latency*throughput product while keeping JBS + MR well under the target's
+// Sweep RB (rows) x JBS (jammed columns) over panel sizes 40/48/120. (RB/vec)*JBS
+// is the number of independent FMA chains -- aim to cover the FMA
+// latency*throughput product while keeping JBS + RB/vec well under the target's
 // vector register file (16 on x86-64 AVX2, 32 on AArch64 NEON) so the ay[]/vx[]
-// arrays stay register-resident (watch for stack spills in the asm).
+// arrays stay register-resident (watch for stack spills in the asm). RB is in
+// rows, so the valid tiles differ by ISA vector width; the grids are split below.
 #define RECLU_DGER_SIZES Arg(40)->Arg(48)->Arg(120)
-#define RECLU_BENCH_DGER(MR, JBS) \
-    BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, Dger<MR, JBS>)->RECLU_DGER_SIZES
+#define RECLU_BENCH_DGER(RB, JBS) \
+    BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, Dger<RB, JBS>)->RECLU_DGER_SIZES
 
-RECLU_BENCH_DGER(1, 4);   // single row vector
-RECLU_BENCH_DGER(1, 6);   // production tile on NEON (dger_c)
-RECLU_BENCH_DGER(2, 4);   // production tile on AVX2 (dger_c)
+#if defined(__ARM_NEON)
+// NEON: RB is a multiple of 2 (2 doubles per 128-bit vector).
+RECLU_BENCH_DGER(2, 4);    // single row vector
 RECLU_BENCH_DGER(2, 6);
-RECLU_BENCH_DGER(2, 8);
-RECLU_BENCH_DGER(3, 4);
 RECLU_BENCH_DGER(4, 4);
+RECLU_BENCH_DGER(4, 6);
+RECLU_BENCH_DGER(4, 8);
+RECLU_BENCH_DGER(6, 4);
+RECLU_BENCH_DGER(8, 4);    // production tile on NEON (dger_c)
+RECLU_BENCH_DGER(8, 6);
+RECLU_BENCH_DGER(8, 8);
+RECLU_BENCH_DGER(12, 4);
+RECLU_BENCH_DGER(4, 12);
+#elif defined(__AVX2__) && defined(__FMA__)
+// AVX2: RB is a multiple of 4 (4 doubles per 256-bit vector).
+RECLU_BENCH_DGER(4, 4);    // single row vector
+RECLU_BENCH_DGER(4, 6);
+RECLU_BENCH_DGER(8, 4);    // production tile on AVX2 (dger_c)
+RECLU_BENCH_DGER(8, 6);
+RECLU_BENCH_DGER(8, 8);
+RECLU_BENCH_DGER(12, 4);
+RECLU_BENCH_DGER(4, 12);
+#endif
+// No sweep on the scalar fallback: dger_kernel<RB,JBS> is dger_fallback_kernel
+// there regardless of tile, so every entry would measure the same plain loop
+// (already covered by DgerFallback below).
 
 // Naive doubly-nested loop over the same LU walk: the lower-bound reference the
 // tuned kernels are expected to beat.
-BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, DgerNaive)->RECLU_DGER_SIZES;
+BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, DgerFallback)->RECLU_DGER_SIZES;
 
 #ifdef RECLU_BENCH_HAS_BLAS
 // Reference BLAS DGER over the same LU walk, as an external baseline for the

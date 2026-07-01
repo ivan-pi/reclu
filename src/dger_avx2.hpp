@@ -1,167 +1,170 @@
 #ifndef RECLU_DGER_AVX2_HPP
 #define RECLU_DGER_AVX2_HPP
 
-// Register-tiled rank-1 update (BLAS DGER) micro-kernel, AVX2/FMA-vectorized.
+// Register-tiled rank-1 update (BLAS DGER) micro-kernel, AVX2/FMA-vectorized --
+// the x86-64-v3 counterpart of dger_neon.hpp, exposing dger_avx2_kernel<RB, JBS,
+// vec_rem>. Same shape as the NEON kernel: a fixed-width column strip
+// (dger_strip) sweeps the row dimension register-tiled, and dger_cols_cascade
+// drains the < JBS column remainder in descending jam widths (JBS, JBS/2, ... 1)
+// so each leftover column keeps its pivot-column (x) reuse. dger.hpp includes
+// this only on an AVX2+FMA target and otherwise uses its own dger_fallback_kernel,
+// so this file is purely the AVX2 path; src/dger.cpp exports the production tile
+// as the stable C ABI symbol `dger_c`.
 //
-// x86-64 counterpart of dger_neon.hpp: it exposes the same header-only
-// daxpy_c / dger_kernel API, so the architecture-opaque dispatch header
-// dger.hpp and the bench_kernels micro-benchmark consume either header
-// interchangeably. When AVX2+FMA are not available the SIMD bodies are compiled
-// out and the kernel degrades to a portable scalar fallback (the same shape
-// dger_neon.hpp takes off NEON), so this header also serves as the scalar path
-// for non-NEON targets. src/dger.cpp instantiates the production tile and
-// exports it as the stable C ABI symbol `dger_c`.
+// Unlike the NEON path this does NOT do the 16-byte alignment peel / odd-lda
+// column split: unaligned AVX2 loads/stores are cheap on x86-64-v3, and the
+// benefit here is unmeasured.
 //
-// The `vec_rem` template flag selects how the < 4-row tail of each column block
-// is handled: when true, a single masked AVX2 pass (maskload/fnmadd/maskstore);
-// when false, a scalar cleanup loop. It is a compile-time `if constexpr` switch
-// so only the chosen tail is emitted, and it has no effect on the non-AVX2
-// scalar fallback. NEON (dger_neon.hpp) has no such knob, so callers shared with
-// the NEON path must rely on the default.
+// The `vec_rem` flag selects the < 4-row tail: true = one masked AVX2 pass
+// (maskload/fnmadd/maskstore), false = a scalar cleanup loop. Compile-time
+// `if constexpr`, so only the chosen tail is emitted.
 
-#if defined(__AVX2__) && defined(__FMA__)
+// Included only on an AVX2+FMA target (dger.hpp guards it), so it depends on
+// <immintrin.h> unconditionally; other targets use dger.hpp's fallback instead.
 #include <immintrin.h>
-#define RECLU_DGER_AVX2 1
+
+// Full-unroll hint for the small, compile-time-bounded tile loops (same macro as
+// dger_neon.hpp). "#pragma GCC unroll N" is honored by both GCC and Clang; the
+// count must be a literal, so a fixed 16 (>= the largest tile dimension used).
+#ifndef RECLU_FULL_UNROLL
+#define RECLU_FULL_UNROLL _Pragma("GCC unroll 16")
 #endif
 
-// daxpy: y += alpha * x. See dger_kernel for the `vec_rem` tail-handling flag.
-template<bool vec_rem = false>
-inline void daxpy_c(int n, double alpha,
+// Rank-1 update of an NB-column strip: As -= x * ys^T, with As the strip's first
+// column (stride lda) and ys its first pivot-row entry (stride incy).
+//
+//   RB  rows per main-loop pass; a multiple of 4 (RB/4 256-bit row vectors).
+//   NB  jammed columns. Each x-vector load is reused across all NB columns --
+//       the one reuse a rank-1 update offers (A itself has none).
+//   vec_rem  < 4-row tail: true = one masked AVX2 pass, false = a scalar loop.
+//
+// Row coverage is single-touch: the RB-row tile drains to a 4-row loop, then the
+// < 4-row tail.
+template<int RB, int NB, bool vec_rem>
+inline void dger_strip(int m,
     const double * __restrict__ x,
-    double * __restrict__ y)
+    const double * __restrict__ ys, int incy,
+    double * __restrict__ As, int lda)
 {
-    if (alpha == 0.0) return;
-    int i = 0;
+    constexpr int MR = RB / 4;   // 256-bit row vectors per pass (RB checked in
+                                 // dger_avx2_kernel)
 
-#ifdef RECLU_DGER_AVX2
-    const __m256d v_alpha = _mm256_set1_pd(alpha);
+    __m256d yb[NB];
+    RECLU_FULL_UNROLL
+    for (int jj = 0; jj < NB; jj++)
+        yb[jj] = _mm256_set1_pd(ys[jj * incy]);
 
-    for (; i + 4 <= n; i += 4) {
-        __m256d vx = _mm256_loadu_pd(&x[i]);
-        __m256d vy = _mm256_loadu_pd(&y[i]);
-        vy = _mm256_fmadd_pd(v_alpha, vx, vy);   // y += alpha * x
-        _mm256_storeu_pd(&y[i], vy);
+    int i = 0;   // row index
+
+    // Main RB-row x NB-col tile (fnmadd: A -= y * x); each vx[] is reused across
+    // the NB columns.
+    for (; i + RB <= m; i += RB) {
+        __m256d vx[MR];
+        RECLU_FULL_UNROLL
+        for (int ii = 0; ii < MR; ii++)
+            vx[ii] = _mm256_loadu_pd(&x[i + 4 * ii]);
+
+        RECLU_FULL_UNROLL
+        for (int jj = 0; jj < NB; jj++) {
+            double * __restrict__ c = As + jj * lda;
+            RECLU_FULL_UNROLL
+            for (int ii = 0; ii < MR; ii++) {
+                __m256d va = _mm256_loadu_pd(&c[i + 4 * ii]);
+                va = _mm256_fnmadd_pd(yb[jj], vx[ii], va);
+                _mm256_storeu_pd(&c[i + 4 * ii], va);
+            }
+        }
     }
 
+    // Row drain: one 256-bit vector (4 rows) at a time (a no-op when RB == 4).
+    for (; i + 4 <= m; i += 4) {
+        __m256d vx = _mm256_loadu_pd(&x[i]);
+        RECLU_FULL_UNROLL
+        for (int jj = 0; jj < NB; jj++) {
+            double * __restrict__ c = As + jj * lda;
+            __m256d va = _mm256_loadu_pd(&c[i]);
+            va = _mm256_fnmadd_pd(yb[jj], vx, va);
+            _mm256_storeu_pd(&c[i], va);
+        }
+    }
+
+    // Row tail: < 4 rows left.
     if constexpr (vec_rem) {
-        // Masked remainder: the < 4 trailing elements in one masked pass.
-        const int rem = n - i;
+        // One masked pass. The mask sets the first `rem` of 4 lanes -- e.g.
+        // rem = 3 gives (3,2,1,0) > 0 = (T,T,T,F) -- so the load/FMA/store touch
+        // only valid rows; maskstore leaves bytes beyond row m untouched.
+        const int rem = m - i;
         if (rem > 0) {
             const __m256i mask = _mm256_cmpgt_epi64(
                 _mm256_setr_epi64x(rem, rem - 1, rem - 2, rem - 3),
                 _mm256_setzero_si256());
-            __m256d vx = _mm256_maskload_pd(&x[i], mask);
-            __m256d vy = _mm256_maskload_pd(&y[i], mask);
-            vy = _mm256_fmadd_pd(v_alpha, vx, vy);
-            _mm256_maskstore_pd(&y[i], mask, vy);
+            const __m256d vx = _mm256_maskload_pd(&x[i], mask);
+            RECLU_FULL_UNROLL
+            for (int jj = 0; jj < NB; jj++) {
+                double * __restrict__ c = As + jj * lda;
+                __m256d va = _mm256_maskload_pd(&c[i], mask);
+                va = _mm256_fnmadd_pd(yb[jj], vx, va);
+                _mm256_maskstore_pd(&c[i], mask, va);
+            }
         }
-        return;
+    } else {
+        // Scalar tail: at most 3 rows.
+        for (; i < m; i++) {
+            const double xi = x[i];
+            RECLU_FULL_UNROLL
+            for (int jj = 0; jj < NB; jj++)
+                As[i + jj * lda] -= ys[jj * incy] * xi;
+        }
     }
-#endif
-
-    // Scalar remainder (vec_rem == false, or the non-AVX2 fallback).
-    for (; i < n; i++)
-        y[i] += alpha * x[i];
 }
 
-// Rank-1 update  A -= x * y^T, register-tiled. This is the LU trailing-submatrix
-// update (LAPACK DGETF2 hard-wires alpha = -one in its DGER call), so the scale
-// factor is fixed at -1 rather than a DGER-style alpha argument.
+// Process the columns in descending jam widths (W, W/2, ... 1): run every full
+// W-wide strip, then recurse on the < W remainder. Entered at the tile width JBS,
+// so the top level is the main jammed loop and lower levels drain the remainder
+// while keeping x reuse. Each column is covered exactly once.
+template<int RB, int W, bool vec_rem>
+inline void dger_cols_cascade(int &j, int m, int n,
+    const double * __restrict__ x,
+    const double * __restrict__ y, int incy,
+    double * __restrict__ A, int lda)
+{
+    for (; j + W <= n; j += W) {
+        dger_strip<RB, W, vec_rem>(m, x, &y[j * incy], incy, &A[j * lda], lda);
+    }
+    if constexpr (W > 1)   // recursion terminator: stop at width 1, never width 0
+        dger_cols_cascade<RB, W / 2, vec_rem>(j, m, n, x, y, incy, A, lda);
+}
+
+// Rank-1 update  A -= x * y^T, register-tiled -- the LU trailing-submatrix update
+// (LAPACK DGETF2 hard-wires alpha = -one), so the scale is fixed at -1. This is
+// the AVX2 path; dger.hpp selects it per target and holds the scalar reference
+// (dger_fallback_kernel).
 //
-//   MR  number of 256-bit (4-double) row vectors processed per pass (4*MR
-//       rows). Each x vector is loaded once and reused across the JBS columns.
-//   JBS number of trailing columns jammed per pass. The JBS row-k multipliers
-//       stay in registers; MR*JBS independent FMAs per pass hide FMA latency.
-//   vec_rem  when true, handle the < 4-row tail with a single masked pass
-//       (maskload/fnmadd/maskstore); when false, with a scalar cleanup loop.
-//       Compile-time `if constexpr`, so only one tail is emitted.
+//   RB  rows per pass (a multiple of 4; RB/4 256-bit row vectors).
+//   JBS trailing columns jammed per pass. Keep JBS + RB/4 under the 16 x86-64
+//       vector registers so yb[]/vx[] stay register-resident.
+//   vec_rem  < 4-row tail: true (default) = one masked AVX2 pass, false = a
+//       scalar loop.
 //
-// x is contiguous (length m, incx == 1): it feeds the vectorized column loads,
-// so a non-unit stride there would need a gather and is not supported -- in an
-// LU factorization x is the pivot column, which is contiguous. y (length n) is
-// consumed only as broadcast scalars, so a non-unit stride incy is just an
-// index scaling with no SIMD cost; the LU trailing update passes the pivot row
-// with incy = lda to avoid copying it contiguous.
-//
-// Keep JBS + MR well under the 16 AVX2 (x86-64) vector registers so the ay[]/
-// vx[] arrays stay register-resident (verify in the asm; a stack spill negates
-// the tiling). MR == 1 reproduces the single-row-vector kernel.
-template<int MR, int JBS, bool vec_rem = false>
-inline void dger_kernel(
+// x is the contiguous pivot column (incx == 1; a strided x would need a gather).
+// y is read only as broadcast scalars, so incy is a free index scaling (the LU
+// update passes the pivot row with incy = lda).
+template<int RB, int JBS, bool vec_rem = true>
+inline void dger_avx2_kernel(
     int m, int n,
     const double * __restrict__ x,
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
-    constexpr int RB = 4 * MR;   // rows handled per main-loop pass
-    int j = 0;
+    // Tile validity is checked once here (the public entry) rather than in every
+    // helper: RB rows must fill whole 256-bit vectors, and at least one column
+    // must be jammed.
+    static_assert(RB >= 4 && RB % 4 == 0,
+        "AVX2 tile row count must be a positive multiple of 4 (4 doubles/vector)");
+    static_assert(JBS >= 1, "tile must jam at least one column");
 
-#ifdef RECLU_DGER_AVX2
-#define matA(i, j) A[(i) + (j) * lda]
-
-    for (; j + (JBS - 1) < n; j += JBS) {
-        __m256d ay[JBS];
-        for (int jj = 0; jj < JBS; jj++)
-            ay[jj] = _mm256_set1_pd(y[(j + jj) * incy]);
-
-        int i = 0;
-
-        // Main MR x JBS micro-tile (fnmadd: A -= y * x).
-        for (; i + (RB - 1) < m; i += RB) {
-            __m256d vx[MR];
-            for (int ii = 0; ii < MR; ii++)
-                vx[ii] = _mm256_loadu_pd(&x[i + 4 * ii]);
-            for (int jj = 0; jj < JBS; jj++) {
-                for (int ii = 0; ii < MR; ii++) {
-                    __m256d va = _mm256_loadu_pd(&matA(i + 4 * ii, j + jj));
-                    va = _mm256_fnmadd_pd(ay[jj], vx[ii], va);   // A -= y * x
-                    _mm256_storeu_pd(&matA(i + 4 * ii, j + jj), va);
-                }
-            }
-        }
-
-        // Row remainder: full 256-bit vectors (4 rows) at a time, draining down
-        // to the last < 4 rows.
-        for (; i + 4 <= m; i += 4) {
-            __m256d vx = _mm256_loadu_pd(&x[i]);
-            for (int jj = 0; jj < JBS; jj++) {
-                __m256d va = _mm256_loadu_pd(&matA(i, j + jj));
-                va = _mm256_fnmadd_pd(ay[jj], vx, va);
-                _mm256_storeu_pd(&matA(i, j + jj), va);
-            }
-        }
-
-        if constexpr (vec_rem) {
-            // Masked tail: the < 4 trailing rows in one masked pass. The mask
-            // sets the first `rem` of the 4 lanes -- e.g. rem = 3 gives
-            // (3,2,1,0) > 0 = (T,T,T,F) -- so the load/FMA/store touch only
-            // valid rows; maskstore leaves the bytes beyond row m untouched.
-            const int rem = m - i;
-            if (rem > 0) {
-                const __m256i mask = _mm256_cmpgt_epi64(
-                    _mm256_setr_epi64x(rem, rem - 1, rem - 2, rem - 3),
-                    _mm256_setzero_si256());
-                const __m256d vx = _mm256_maskload_pd(&x[i], mask);
-                for (int jj = 0; jj < JBS; jj++) {
-                    __m256d va = _mm256_maskload_pd(&matA(i, j + jj), mask);
-                    va = _mm256_fnmadd_pd(ay[jj], vx, va);
-                    _mm256_maskstore_pd(&matA(i, j + jj), mask, va);
-                }
-            }
-        } else {
-            // Scalar tail: the < 4 trailing rows.
-            for (; i < m; i++)
-                for (int jj = 0; jj < JBS; jj++)
-                    matA(i, j + jj) -= y[(j + jj) * incy] * x[i];
-        }
-    }
-#undef matA
-#endif
-
-    // Column remainder: < JBS trailing columns left, one axpy each. Also the
-    // sole path on non-AVX2 targets (j is still 0 here).
-    for (; j < n; j++)
-        daxpy_c<vec_rem>(m, -y[j * incy], x, &A[j * lda]);
+    int j = 0;   // column block index (advanced by the cascade)
+    dger_cols_cascade<RB, JBS, vec_rem>(j, m, n, x, y, incy, A, lda);
 }
 
 #endif // RECLU_DGER_AVX2_HPP

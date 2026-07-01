@@ -1,29 +1,16 @@
 #include "dger.hpp"
 
 // Rank-1 update  A -= x * y^T  (the LU trailing-submatrix update). x is the
-// (contiguous) pivot column; y is the pivot row, passed with incy = lda so it
-// is read in place. The architecture is
-// selected entirely inside dger.hpp; dger_dispatch picks the production
-// <MR, JBS> tile per instruction set so both ABI entry points below inline the
-// same kernel body. See dger_neon.hpp / dger_avx2.hpp for the operand contract
-// and the MR (row vectors) / JBS (jammed columns) tile parameters.
+// (contiguous) pivot column; y is the pivot row, passed with incy = lda so it is
+// read in place. dger.hpp selects the per-ISA kernel (dger_neon_kernel /
+// dger_avx2_kernel / dger_fallback_kernel) behind dger_kernel<RB, JBS>; the two
+// ABI entry points below just unpack their arguments and call it with the
+// production tile. The tile is <rows, cols> = <8, 4> (an 8-row x 4-column tile,
+// measured best on the NEON LU walk; the scalar fallback ignores it). Re-confirm
+// with bench_kernels when retuning.
 namespace {
-inline void dger_dispatch(int m, int n,
-    const double * __restrict__ x,
-    const double * __restrict__ y, int incy,
-    double * __restrict__ A, int lda)
-{
-#if defined(__ARM_NEON)
-    // <4,4> (8 rows x 4 jammed columns) measured best on the NEON LU-walk
-    // micro-benchmark; the former <1,6> was the worst quadrant (heavy column
-    // jamming, single row vector). Re-confirm with bench_kernels when retuning.
-    dger_kernel<4, 4>(m, n, x, y, incy, A, lda);
-#elif defined(__AVX2__) && defined(__FMA__)
-    dger_kernel<2, 4, /*vec_rem=*/true>(m, n, x, y, incy, A, lda);
-#else
-    dger_kernel<1, 4>(m, n, x, y, incy, A, lda);   // scalar fallback
-#endif
-}
+constexpr int prod_rb = 8;    // production tile: rows
+constexpr int prod_jbs = 4;   //                  jammed columns
 } // namespace
 
 // Stable C ABI symbol, used by the C++ LU (src/generic_lu.cpp).
@@ -33,7 +20,7 @@ void dger_c(int m, int n,
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
-    dger_dispatch(m, n, x, y, incy, A, lda);
+    dger_kernel<prod_rb, prod_jbs>(m, n, x, y, incy, A, lda);
 }
 
 // Fortran ABI symbol dger_c_ (gfortran's single trailing underscore), called by
@@ -45,5 +32,5 @@ void dger_c_(const int *m, const int *n,
     const double * __restrict__ x,
     const double * __restrict__ y, const int *incy)
 {
-    dger_dispatch(*m, *n, x, y, *incy, A, *lda);
+    dger_kernel<prod_rb, prod_jbs>(*m, *n, x, y, *incy, A, *lda);
 }
