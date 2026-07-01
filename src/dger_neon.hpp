@@ -28,15 +28,14 @@
 #include <arm_neon.h>
 #endif
 
-// Full-unroll hint for the small, compile-time-bounded MR/NB loops. clang
-// accepts a count-free full-unroll pragma directly; GCC's "#pragma GCC unroll N"
-// rejects a dependent (template-parameter) count, so there we rely on -O3 fully
-// unrolling these constant-trip loops. Keeps the kernel buildable on both.
-#if defined(__clang__)
-#  define RECLU_FULL_UNROLL _Pragma("clang loop unroll(full)")
-#else
-#  define RECLU_FULL_UNROLL
-#endif
+// Full-unroll hint for the small, compile-time-bounded MR/NB tile loops.
+// "#pragma GCC unroll N" is honored by both GCC and Clang, so one literal count
+// (>= the largest tile dimension instantiated) fully unrolls these constant-trip
+// loops on either compiler. This keeps a single portable hint -- no per-compiler
+// #if -- and, importantly, stops GCC from depending on the -O3 unroll heuristics
+// for the tile (it previously had no hint at all here). The count must be a
+// literal, not a template-parameter count, hence a fixed 16 rather than MR/NB.
+#define RECLU_FULL_UNROLL _Pragma("GCC unroll 16")
 
 // daxpy: y += alpha * x. Retained for API parity with dger_avx2.hpp (the
 // dispatch header dger.hpp documents a common daxpy_c / dger_kernel surface);
