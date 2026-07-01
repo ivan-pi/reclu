@@ -4,7 +4,7 @@
 // Register-tiled rank-1 update (BLAS DGER) micro-kernel, NEON-vectorized.
 //
 // The kernel is a header-only template so callers (and the micro-benchmark in
-// benchmarks/bench_kernels.cpp) can instantiate arbitrary <MR, JBS> tiles and
+// benchmarks/bench_kernels.cpp) can instantiate arbitrary <RB, JBS> tiles and
 // compare them. This is the NEON branch of the architecture-opaque dispatch in
 // dger.hpp; dger_avx2.hpp is the x86-64 counterpart with the same daxpy_c /
 // dger_kernel API. src/dger.cpp instantiates the one tile exported as the
@@ -28,13 +28,13 @@
 #include <arm_neon.h>
 #endif
 
-// Full-unroll hint for the small, compile-time-bounded MR/NB tile loops.
+// Full-unroll hint for the small, compile-time-bounded RB/NB tile loops.
 // "#pragma GCC unroll N" is honored by both GCC and Clang, so one literal count
 // (>= the largest tile dimension instantiated) fully unrolls these constant-trip
 // loops on either compiler. This keeps a single portable hint -- no per-compiler
 // #if -- and, importantly, stops GCC from depending on the -O3 unroll heuristics
 // for the tile (it previously had no hint at all here). The count must be a
-// literal, not a template-parameter count, hence a fixed 16 rather than MR/NB.
+// literal, not a template-parameter count, hence a fixed 16 rather than RB/NB.
 #define RECLU_FULL_UNROLL _Pragma("GCC unroll 16")
 
 // daxpy: y += alpha * x. Retained for API parity with dger_avx2.hpp (the
@@ -78,22 +78,25 @@ inline void daxpy_c(int n, double alpha,
 // the strip's first column (column stride lda) and ys is the strip's first
 // pivot-row entry (stride incy). The row dimension is the long one and is the
 // only one vectorized; NB is a compile-time width so the NB pivot-row broadcasts
-// (yb[]) and, in the tiled body, the MR x-vectors (vx[]) stay register-resident.
+// (yb[]) and, in the tiled body, the RB/2 x-vectors (vx[]) stay register-resident.
 //
-//   MR  number of 128-bit row vectors (2*MR rows) per main-loop pass.
+//   RB  rows processed per main-loop pass. A multiple of 2, since a NEON double
+//       vector holds 2 lanes; RB/2 128-bit row vectors are held per pass.
 //   NB  number of jammed columns. Each vx[] load is reused across all NB
 //       columns, so jamming amortizes the pivot-column load traffic -- the one
 //       reuse a rank-1 update offers (A itself has none).
 //
-// Row coverage is exact and single-touch: the 2*MR-row tile drains into a 2-row
+// Row coverage is exact and single-touch: the RB-row tile drains into a 2-row
 // loop, leaving at most one scalar row (a NEON double vector is 2 lanes wide).
-template<int MR, int NB>
+template<int RB, int NB>
 inline void dger_strip(int m,
     const double * __restrict__ x,
     const double * __restrict__ ys, int incy,
     double * __restrict__ As, int lda)
 {
-    constexpr int RB = 2 * MR;   // rows handled per main-loop pass
+    static_assert(RB >= 2 && RB % 2 == 0,
+        "NEON tile row count must be a positive multiple of 2 (2 doubles/vector)");
+    constexpr int MR = RB / 2;   // 128-bit row vectors handled per main-loop pass
 
     // Broadcast the NB pivot-row entries once for the whole strip.
     float64x2_t yb[NB];
@@ -103,7 +106,7 @@ inline void dger_strip(int m,
 
     int i = 0;
 
-    // Main MR x NB tile: 2*MR rows per pass, all NB columns jammed (vfmsq:
+    // Main RB-row x NB-col tile: RB rows per pass, all NB columns jammed (vfmsq:
     // A -= y * x). Each vx[] is loaded once and reused across the NB columns.
     for (; i + RB <= m; i += RB) {
         float64x2_t vx[MR];
@@ -123,7 +126,7 @@ inline void dger_strip(int m,
         }
     }
 
-    // Row drain: one 128-bit vector (2 rows) at a time. For MR == 1 this is the
+    // Row drain: one 128-bit vector (2 rows) at a time. For RB == 2 this is the
     // same width as the main tile, which then simply does not trip.
     for (; i + 2 <= m; i += 2) {
         float64x2_t vx = vld1q_f64(&x[i]);
@@ -153,7 +156,7 @@ inline void dger_strip(int m,
 // pivot-column (x) loads across a 2..W-wide strip rather than falling to a bare
 // single-column path. Recurses at compile time; j advances past every column
 // exactly once, so coverage stays single-touch (required for a -= update).
-template<int MR, int W>
+template<int RB, int W>
 inline void dger_cols_cascade(int &j, int m, int n,
     const double * __restrict__ x,
     const double * __restrict__ y, int incy,
@@ -161,9 +164,9 @@ inline void dger_cols_cascade(int &j, int m, int n,
 {
     static_assert(W >= 1, "jam width must be positive");
     for (; j + W <= n; j += W)
-        dger_strip<MR, W>(m, x, &y[j * incy], incy, &A[j * lda], lda);
+        dger_strip<RB, W>(m, x, &y[j * incy], incy, &A[j * lda], lda);
     if constexpr (W > 1)   // recursion terminator: stop at width 1, never width 0
-        dger_cols_cascade<MR, W / 2>(j, m, n, x, y, incy, A, lda);
+        dger_cols_cascade<RB, W / 2>(j, m, n, x, y, incy, A, lda);
 }
 
 // One peeled, jammed sweep over n columns whose bases all share the same 16-byte
@@ -175,7 +178,7 @@ inline void dger_cols_cascade(int &j, int m, int n,
 // so one row shifts the base by 8 and restores 16-byte alignment -- then run the
 // vectorized strips from there. With lda even this aligns every column at once;
 // x (the contiguous pivot column) peels in lockstep, so it lands aligned too.
-template<int MR, int JBS>
+template<int RB, int JBS>
 inline void dger_aligned_sweep(int m, int n,
     const double * __restrict__ x,
     const double * __restrict__ y, int incy,
@@ -195,7 +198,7 @@ inline void dger_aligned_sweep(int m, int n,
     // One cascade from the full tile width down to single columns: the JBS-wide
     // level is the main jammed loop, the lower levels drain the < JBS remainder.
     int j = 0;
-    dger_cols_cascade<MR, JBS>(j, m, n, x, y, incy, A, lda);
+    dger_cols_cascade<RB, JBS>(j, m, n, x, y, incy, A, lda);
 }
 #endif // __ARM_NEON
 
@@ -203,10 +206,10 @@ inline void dger_aligned_sweep(int m, int n,
 // update (LAPACK DGETF2 hard-wires alpha = -one in its DGER call), so the scale
 // factor is fixed at -1 rather than a DGER-style alpha argument.
 //
-//   MR  number of 128-bit row vectors processed per pass (2*MR rows).
+//   RB  rows processed per pass (a multiple of 2; RB/2 128-bit row vectors).
 //   JBS number of trailing columns jammed per pass (the strip width). Larger
 //       JBS amortizes more pivot-column (x) load traffic but widens the column
-//       remainder; keep JBS + 2*MR under the 32 AArch64 vector registers so the
+//       remainder; keep JBS + RB/2 under the 32 AArch64 vector registers so the
 //       yb[]/vx[] arrays stay register-resident (verify in the asm).
 //
 // x is contiguous (length m, incx == 1): it feeds the vectorized column loads,
@@ -215,7 +218,7 @@ inline void dger_aligned_sweep(int m, int n,
 // consumed only as broadcast scalars, so a non-unit stride incy is just an
 // index scaling with no SIMD cost; the LU trailing update passes the pivot row
 // with incy = lda to avoid copying it contiguous.
-template<int MR, int JBS>
+template<int RB, int JBS>
 inline void dger_kernel(
     int m, int n,
     const double * __restrict__ x,
@@ -238,12 +241,12 @@ inline void dger_kernel(
     //     column jamming and aligns every store, at the cost of streaming the
     //     pivot column x twice (it is small and stays hot in L1).
     if ((lda & 1) == 0) {
-        dger_aligned_sweep<MR, JBS>(m, n, x, y, incy, A, lda);
+        dger_aligned_sweep<RB, JBS>(m, n, x, y, incy, A, lda);
     } else {
         const int ne = (n + 1) / 2;   // columns 0, 2, 4, ...
         const int no = n / 2;         // columns 1, 3, 5, ...
-        dger_aligned_sweep<MR, JBS>(m, ne, x, y, 2 * incy, A, 2 * lda);
-        dger_aligned_sweep<MR, JBS>(m, no, x, y + incy, 2 * incy, A + lda, 2 * lda);
+        dger_aligned_sweep<RB, JBS>(m, ne, x, y, 2 * incy, A, 2 * lda);
+        dger_aligned_sweep<RB, JBS>(m, no, x, y + incy, 2 * incy, A + lda, 2 * lda);
     }
 #else
     // Portable scalar fallback (ARM target without NEON): the textbook

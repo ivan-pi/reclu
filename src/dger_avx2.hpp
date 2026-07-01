@@ -68,10 +68,11 @@ inline void daxpy_c(int n, double alpha,
 // update (LAPACK DGETF2 hard-wires alpha = -one in its DGER call), so the scale
 // factor is fixed at -1 rather than a DGER-style alpha argument.
 //
-//   MR  number of 256-bit (4-double) row vectors processed per pass (4*MR
-//       rows). Each x vector is loaded once and reused across the JBS columns.
+//   RB  rows processed per pass. A multiple of 4, since a 256-bit AVX2 vector
+//       holds 4 doubles; RB/4 row vectors are loaded per pass, each reused
+//       across the JBS columns.
 //   JBS number of trailing columns jammed per pass. The JBS row-k multipliers
-//       stay in registers; MR*JBS independent FMAs per pass hide FMA latency.
+//       stay in registers; (RB/4)*JBS independent FMAs per pass hide FMA latency.
 //   vec_rem  when true, handle the < 4-row tail with a single masked pass
 //       (maskload/fnmadd/maskstore); when false, with a scalar cleanup loop.
 //       Compile-time `if constexpr`, so only one tail is emitted.
@@ -83,17 +84,19 @@ inline void daxpy_c(int n, double alpha,
 // index scaling with no SIMD cost; the LU trailing update passes the pivot row
 // with incy = lda to avoid copying it contiguous.
 //
-// Keep JBS + MR well under the 16 AVX2 (x86-64) vector registers so the ay[]/
+// Keep JBS + RB/4 well under the 16 AVX2 (x86-64) vector registers so the ay[]/
 // vx[] arrays stay register-resident (verify in the asm; a stack spill negates
-// the tiling). MR == 1 reproduces the single-row-vector kernel.
-template<int MR, int JBS, bool vec_rem = false>
+// the tiling). RB == 4 reproduces the single-row-vector kernel.
+template<int RB, int JBS, bool vec_rem = false>
 inline void dger_kernel(
     int m, int n,
     const double * __restrict__ x,
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
-    constexpr int RB = 4 * MR;   // rows handled per main-loop pass
+    static_assert(RB >= 4 && RB % 4 == 0,
+        "AVX2 tile row count must be a positive multiple of 4 (4 doubles/vector)");
+    constexpr int MR = RB / 4;   // 256-bit row vectors handled per main-loop pass
     int j = 0;
 
 #ifdef RECLU_DGER_AVX2

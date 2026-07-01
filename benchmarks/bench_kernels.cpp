@@ -28,13 +28,15 @@
 
 namespace {
 
-// Callable wrapper so a kernel instantiation can be a template argument.
-template<int MR, int JBS>
+// Callable wrapper so a kernel instantiation can be a template argument. The
+// tile is <RB, JBS> = <rows, jammed columns>; RB is a multiple of the ISA vector
+// width (2 for NEON, 4 for AVX2), so the valid tiles differ by target.
+template<int RB, int JBS>
 struct Dger {
     void operator()(int m, int n,
                     const double* x, const double* y, int incy,
                     double* A, int lda) const {
-        dger_kernel<MR, JBS>(m, n, x, y, incy, A, lda);
+        dger_kernel<RB, JBS>(m, n, x, y, incy, A, lda);
     }
 };
 
@@ -130,32 +132,45 @@ void BM_Dger_LU_Walk(benchmark::State& state) {
 
 } // namespace
 
-// Sweep MR (row vectors) x JBS (jammed columns) over panel sizes 40/48/120.
-// MR*JBS is the number of independent FMA chains -- aim to cover the FMA
-// latency*throughput product while keeping JBS + MR well under the target's
+// Sweep RB (rows) x JBS (jammed columns) over panel sizes 40/48/120. (RB/vec)*JBS
+// is the number of independent FMA chains -- aim to cover the FMA
+// latency*throughput product while keeping JBS + RB/vec well under the target's
 // vector register file (16 on x86-64 AVX2, 32 on AArch64 NEON) so the ay[]/vx[]
-// arrays stay register-resident (watch for stack spills in the asm).
+// arrays stay register-resident (watch for stack spills in the asm). RB is in
+// rows, so the valid tiles differ by ISA vector width; the grids are split below.
 #define RECLU_DGER_SIZES Arg(40)->Arg(48)->Arg(120)
-#define RECLU_BENCH_DGER(MR, JBS) \
-    BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, Dger<MR, JBS>)->RECLU_DGER_SIZES
+#define RECLU_BENCH_DGER(RB, JBS) \
+    BENCHMARK_TEMPLATE(BM_Dger_LU_Walk, Dger<RB, JBS>)->RECLU_DGER_SIZES
 
-RECLU_BENCH_DGER(1, 4);   // single row vector
-RECLU_BENCH_DGER(1, 6);
-RECLU_BENCH_DGER(2, 4);   // production tile on AVX2 (dger_c)
+#if defined(__ARM_NEON)
+// NEON: RB is a multiple of 2 (2 doubles per 128-bit vector).
+RECLU_BENCH_DGER(2, 4);    // single row vector
 RECLU_BENCH_DGER(2, 6);
-RECLU_BENCH_DGER(2, 8);
-RECLU_BENCH_DGER(3, 4);
-RECLU_BENCH_DGER(4, 4);   // production tile on NEON (dger_c)
-// Wide-JBS tiles: AArch64's 32 vector registers hold these spill-free. Once the
-// kernel aligns every column store (dger_neon.hpp), these JBS=8 tiles edge out
-// <4,4> on the LU walk -- ~6% at /120 on an M2 Pro -- since the extra column
-// streams and deeper x reuse then become the binding factor. The win is small
-// and size-dependent (they lose to <4,4> at tiny trailing blocks), so the
-// production tile stays <4,4> pending an end-to-end bench_lu comparison.
+RECLU_BENCH_DGER(4, 4);
 RECLU_BENCH_DGER(4, 6);
 RECLU_BENCH_DGER(4, 8);
 RECLU_BENCH_DGER(6, 4);
-RECLU_BENCH_DGER(2, 12);
+RECLU_BENCH_DGER(8, 4);    // production tile on NEON (dger_c)
+// Wide-JBS tiles: AArch64's 32 vector registers hold these spill-free. Once the
+// kernel aligns every column store (dger_neon.hpp), these JBS=8 tiles edge out
+// <8,4> on the LU walk -- ~6% at /120 on an M2 Pro -- since the extra column
+// streams and deeper x reuse then become the binding factor. The win is small
+// and size-dependent (they lose to <8,4> at tiny trailing blocks), so the
+// production tile stays <8,4> pending an end-to-end bench_lu comparison.
+RECLU_BENCH_DGER(8, 6);
+RECLU_BENCH_DGER(8, 8);
+RECLU_BENCH_DGER(12, 4);
+RECLU_BENCH_DGER(4, 12);
+#else
+// AVX2 / scalar fallback: RB is a multiple of 4 (4 doubles per 256-bit vector).
+RECLU_BENCH_DGER(4, 4);    // single row vector
+RECLU_BENCH_DGER(4, 6);
+RECLU_BENCH_DGER(8, 4);    // production tile on AVX2 (dger_c)
+RECLU_BENCH_DGER(8, 6);
+RECLU_BENCH_DGER(8, 8);
+RECLU_BENCH_DGER(12, 4);
+RECLU_BENCH_DGER(4, 12);
+#endif
 
 // Naive doubly-nested loop over the same LU walk: the lower-bound reference the
 // tuned kernels are expected to beat.
