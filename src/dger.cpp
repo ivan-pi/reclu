@@ -1,32 +1,19 @@
 #include "dger.hpp"
 
 // Rank-1 update  A -= x * y^T  (the LU trailing-submatrix update). x is the
-// (contiguous) pivot column; y is the pivot row, passed with incy = lda so it
-// is read in place. The architecture is
-// selected entirely inside dger.hpp; dger_dispatch picks the production
-// <MR, JBS> tile per instruction set so both ABI entry points below inline the
-// same kernel body. See dger_neon.hpp / dger_avx2.hpp for the operand contract
-// and the MR (row vectors) / JBS (jammed columns) tile parameters.
+// (contiguous) pivot column; y is the pivot row, passed with incy = lda so it is
+// read in place. dger.hpp selects the per-ISA kernel (dger_neon_kernel /
+// dger_avx2_kernel / dger_fallback_kernel) behind dger_kernel<RB, JBS>, so both
+// ABI entry points below share one call. The tile is <rows, cols>; <8,4> is an
+// 8-row x 4-column tile and measured best on the NEON LU walk (the scalar
+// fallback ignores it). Re-confirm with bench_kernels when retuning.
 namespace {
 inline void dger_dispatch(int m, int n,
     const double * __restrict__ x,
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
-    // Tile is <rows, cols>; the row count is a multiple of the ISA's vector width
-    // (2 for NEON, 4 for AVX2). All three below are the same 8-row x 4-column tile.
-#if defined(__ARM_NEON)
-    // <8,4> (8 rows x 4 jammed columns) measured best on the NEON LU-walk
-    // micro-benchmark. dger_kernel 16-byte-aligns every column store (peeling a
-    // leading row, and for odd lda splitting the columns by parity) to avoid the
-    // Apple-Silicon misalignment penalty -- see dger_neon.hpp. Re-confirm with
-    // bench_kernels when retuning; the grid now also covers wider tiles.
     dger_kernel<8, 4>(m, n, x, y, incy, A, lda);
-#elif defined(__AVX2__) && defined(__FMA__)
-    dger_kernel<8, 4, /*vec_rem=*/true>(m, n, x, y, incy, A, lda);
-#else
-    dger_kernel<4, 4>(m, n, x, y, incy, A, lda);   // scalar fallback (RB == 4)
-#endif
 }
 } // namespace
 

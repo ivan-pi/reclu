@@ -3,28 +3,20 @@
 
 // Register-tiled rank-1 update (BLAS DGER) micro-kernel, AVX2/FMA-vectorized.
 //
-// x86-64 counterpart of dger_neon.hpp: it exposes the same header-only
-// daxpy_c / dger_kernel API, so the architecture-opaque dispatch header
-// dger.hpp and the bench_kernels micro-benchmark consume either header
-// interchangeably. When AVX2+FMA are not available the SIMD bodies are compiled
-// out and the kernel degrades to a portable scalar fallback (the same shape
-// dger_neon.hpp takes off NEON), so this header also serves as the scalar path
-// for non-NEON targets. src/dger.cpp instantiates the production tile and
-// exports it as the stable C ABI symbol `dger_c`.
+// x86-64 counterpart of dger_neon.hpp, exposing dger_avx2_kernel<RB, JBS,
+// vec_rem>. dger.hpp includes it only on an AVX2+FMA target and otherwise uses
+// its own dger_fallback_kernel, so this file is purely the AVX2 path. src/dger.cpp
+// exports the production tile as the stable C ABI symbol `dger_c`.
 //
-// The `vec_rem` template flag selects how the < 4-row tail of each column block
-// is handled: when true, a single masked AVX2 pass (maskload/fnmadd/maskstore);
-// when false, a scalar cleanup loop. It is a compile-time `if constexpr` switch
-// so only the chosen tail is emitted, and it has no effect on the non-AVX2
-// scalar fallback. NEON (dger_neon.hpp) has no such knob, so callers shared with
-// the NEON path must rely on the default.
+// The `vec_rem` template flag selects the < 4-row tail: true = one masked AVX2
+// pass (maskload/fnmadd/maskstore), false = a scalar cleanup loop. Compile-time
+// `if constexpr`, so only the chosen tail is emitted.
 
-#if defined(__AVX2__) && defined(__FMA__)
+// Included only on an AVX2+FMA target (dger.hpp guards it), so it depends on
+// <immintrin.h> unconditionally; other targets use dger.hpp's fallback instead.
 #include <immintrin.h>
-#define RECLU_DGER_AVX2 1
-#endif
 
-// daxpy: y += alpha * x. See dger_kernel for the `vec_rem` tail-handling flag.
+// daxpy: y += alpha * x. See dger_avx2_kernel for the `vec_rem` tail flag.
 template<bool vec_rem = false>
 inline void daxpy_c(int n, double alpha,
     const double * __restrict__ x,
@@ -33,7 +25,6 @@ inline void daxpy_c(int n, double alpha,
     if (alpha == 0.0) return;
     int i = 0;
 
-#ifdef RECLU_DGER_AVX2
     const __m256d v_alpha = _mm256_set1_pd(alpha);
 
     for (; i + 4 <= n; i += 4) {
@@ -57,9 +48,8 @@ inline void daxpy_c(int n, double alpha,
         }
         return;
     }
-#endif
 
-    // Scalar remainder (vec_rem == false, or the non-AVX2 fallback).
+    // Scalar remainder (vec_rem == false).
     for (; i < n; i++)
         y[i] += alpha * x[i];
 }
@@ -88,7 +78,7 @@ inline void daxpy_c(int n, double alpha,
 // vx[] arrays stay register-resident (verify in the asm; a stack spill negates
 // the tiling). RB == 4 reproduces the single-row-vector kernel.
 template<int RB, int JBS, bool vec_rem = false>
-inline void dger_kernel(
+inline void dger_avx2_kernel(
     int m, int n,
     const double * __restrict__ x,
     const double * __restrict__ y, int incy,
@@ -96,10 +86,9 @@ inline void dger_kernel(
 {
     static_assert(RB >= 4 && RB % 4 == 0,
         "AVX2 tile row count must be a positive multiple of 4 (4 doubles/vector)");
+    constexpr int MR = RB / 4;   // 256-bit row vectors handled per main-loop pass
     int j = 0;
 
-#ifdef RECLU_DGER_AVX2
-    constexpr int MR = RB / 4;   // 256-bit row vectors handled per main-loop pass
 #define matA(i, j) A[(i) + (j) * lda]
 
     for (; j + (JBS - 1) < n; j += JBS) {
@@ -159,10 +148,8 @@ inline void dger_kernel(
         }
     }
 #undef matA
-#endif
 
-    // Column remainder: < JBS trailing columns left, one axpy each. Also the
-    // sole path on non-AVX2 targets (j is still 0 here).
+    // Column remainder: < JBS trailing columns left, one axpy each.
     for (; j < n; j++)
         daxpy_c<vec_rem>(m, -y[j * incy], x, &A[j * lda]);
 }

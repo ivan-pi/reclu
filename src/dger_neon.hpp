@@ -11,18 +11,16 @@
 // element is stored exactly once. The row dimension is the only one vectorized;
 // columns are jammed so each x load is reused across them.
 
-#include <cstdint>   // std::uintptr_t (alignment peel in dger_kernel)
-
-#ifdef __ARM_NEON
+// Included only on a NEON target (dger.hpp guards it), so it depends on
+// <arm_neon.h> unconditionally; non-NEON builds use dger.hpp's fallback instead.
 #include <arm_neon.h>
-#endif
+#include <cstdint>   // std::uintptr_t (alignment peel in dger_aligned_sweep)
 
 // Full-unroll hint for the small, compile-time-bounded tile loops. "#pragma GCC
 // unroll N" is honored by both GCC and Clang; the count must be a literal (>=
 // the largest tile dimension used), not a template parameter, hence a fixed 16.
 #define RECLU_FULL_UNROLL _Pragma("GCC unroll 16")
 
-#ifdef __ARM_NEON
 // Rank-1 update of an NB-column strip: As -= x * ys^T, with As the strip's first
 // column (stride lda) and ys its first pivot-row entry (stride incy).
 //
@@ -135,10 +133,11 @@ inline void dger_aligned_sweep(int m, int n,
     int j = 0;
     dger_cols_cascade<RB, JBS>(j, m, n, x, y, incy, A, lda);
 }
-#endif // __ARM_NEON
 
 // Rank-1 update  A -= x * y^T, register-tiled -- the LU trailing-submatrix update
-// (LAPACK DGETF2 hard-wires alpha = -one), so the scale is fixed at -1.
+// (LAPACK DGETF2 hard-wires alpha = -one), so the scale is fixed at -1. This is
+// the NEON path; dger.hpp selects it per target and holds the scalar reference
+// (dger_fallback_kernel).
 //
 //   RB  rows per pass (a multiple of 2; RB/2 128-bit row vectors).
 //   JBS trailing columns jammed per pass. Keep JBS + RB/2 under the 32 AArch64
@@ -148,13 +147,12 @@ inline void dger_aligned_sweep(int m, int n,
 // y is read only as broadcast scalars, so incy is a free index scaling (the LU
 // update passes the pivot row with incy = lda).
 template<int RB, int JBS>
-inline void dger_kernel(
+inline void dger_neon_kernel(
     int m, int n,
     const double * __restrict__ x,
     const double * __restrict__ y, int incy,
     double * __restrict__ A, int lda)
 {
-#ifdef __ARM_NEON
     // Alignment dispatch. Strips run fastest with every column base 16-byte
     // aligned; whether one sweep achieves that depends on lda:
     //   * lda even -> all columns share one alignment class; one peeled sweep
@@ -171,15 +169,6 @@ inline void dger_kernel(
         dger_aligned_sweep<RB, JBS>(m, ne, x, y, 2 * incy, A, 2 * lda);
         dger_aligned_sweep<RB, JBS>(m, no, x, y + incy, 2 * incy, A + lda, 2 * lda);
     }
-#else
-    // Portable scalar fallback (ARM without NEON): textbook column-major loop.
-    for (int j = 0; j < n; j++) {
-        const double yj = y[j * incy];
-        double * __restrict__ c = &A[j * lda];
-        for (int i = 0; i < m; i++)
-            c[i] -= x[i] * yj;
-    }
-#endif
 }
 
 #endif // RECLU_DGER_NEON_HPP
