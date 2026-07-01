@@ -161,8 +161,8 @@ RECLU_BENCH_DGER(8, 6);
 RECLU_BENCH_DGER(8, 8);
 RECLU_BENCH_DGER(12, 4);
 RECLU_BENCH_DGER(4, 12);
-#else
-// AVX2 / scalar fallback: RB is a multiple of 4 (4 doubles per 256-bit vector).
+#elif defined(__AVX2__) && defined(__FMA__)
+// AVX2: RB is a multiple of 4 (4 doubles per 256-bit vector).
 RECLU_BENCH_DGER(4, 4);    // single row vector
 RECLU_BENCH_DGER(4, 6);
 RECLU_BENCH_DGER(8, 4);    // production tile on AVX2 (dger_c)
@@ -171,6 +171,9 @@ RECLU_BENCH_DGER(8, 8);
 RECLU_BENCH_DGER(12, 4);
 RECLU_BENCH_DGER(4, 12);
 #endif
+// No sweep on the scalar fallback: dger_kernel<RB,JBS> is dger_fallback_kernel
+// there regardless of tile, so every entry would measure the same plain loop
+// (already covered by DgerNaive below).
 
 // Naive doubly-nested loop over the same LU walk: the lower-bound reference the
 // tuned kernels are expected to beat.
