@@ -38,6 +38,19 @@ CXX_CANDIDATES = ("c++", "g++", "clang++", "icpx", "clang-cl")
 BENCHMARKS = ("bench_lu", "bench_dger", "bench_ltri_solve",
               "bench_idamax", "bench_idamax_tri")
 
+# Fortran rank-1 trailing-update kernels selectable for the unblocked reclu_lu
+# (the `reclu` line in bench_lu), passed through as -DRECLU_RANK1_KERNEL=...
+# Mirrors the RECLU_RANK1_KERNEL cache variable documented in CMakeLists.txt.
+RANK1_KERNELS = (
+    "dger_c",
+    "dger_blas",
+    "dger_dc",
+    "dger_nested",
+    "dger_col",
+    "dger_forall",
+    "dger_ispc",  # external ISPC kernel; only valid together with --use-ispc
+)
+
 # Positional START STOP STRIDE range per benchmark (empty -> built-in default).
 QUICK_RANGES = {
     "bench_lu": ("8", "384", "32"),
@@ -204,9 +217,28 @@ def parse_args(argv=None):
         help="Fortran flags; setting --fflags or --cxxflags replaces CMAKE_BUILD_TYPE",
     )
     parser.add_argument("--cxxflags", help="C++ flags (see --fflags)")
+    parser.add_argument(
+        "--rank1-kernel",
+        choices=RANK1_KERNELS,
+        help="Fortran rank-1 update kernel for the unblocked reclu_lu "
+        "(-DRECLU_RANK1_KERNEL=..., the `reclu` line in bench_lu; "
+        "default: CMake default, dger_c)",
+    )
     parser.add_argument("--bla-vendor", help="passed through as -DBLA_VENDOR=...")
     parser.add_argument(
         "--blas-libraries", help="passed through as -DBLAS_LIBRARIES=..."
+    )
+    parser.add_argument(
+        "--use-ispc",
+        action="store_true",
+        help="build the experimental ISPC update kernels (-DRECLU_USE_ISPC=ON); "
+        "ISPC autodetects the most capable target for the runner",
+    )
+    parser.add_argument(
+        "--ispc-jbs",
+        type=int,
+        help="column block width (JBS) for the blocked ISPC kernel "
+        "(-DRECLU_ISPC_JBS=..., only with --use-ispc)",
     )
     parser.add_argument("--fc", help="Fortran compiler (overrides FC)")
     parser.add_argument("--cxx", help="C++ compiler (overrides CXX)")
@@ -224,6 +256,12 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if args.min_time is None:
         args.min_time = 0.2 if args.quick else 0.5
+    if args.ispc_jbs is not None and not args.use_ispc:
+        parser.error("--ispc-jbs has no effect without --use-ispc")
+    if args.ispc_jbs is not None and args.ispc_jbs < 1:
+        parser.error("--ispc-jbs must be a positive integer")
+    if args.rank1_kernel == "dger_ispc" and not args.use_ispc:
+        parser.error("--rank1-kernel dger_ispc requires --use-ispc")
     return args
 
 
@@ -241,6 +279,17 @@ def main(argv=None):
         sys.exit("collect.py: cmake not found on PATH -- install CMake >= 3.15")
     if args.run_tests and not have("ctest"):
         sys.exit("collect.py: ctest not found on PATH -- required with --run-tests")
+    # The ISPC kernels need the ispc compiler; catch a missing one here with a
+    # clear message rather than deep inside CMake's enable_language(ISPC).
+    # (CMAKE_ISPC_COMPILER can point elsewhere; honour it before failing.)
+    if args.use_ispc and not (have("ispc") or os.environ.get("CMAKE_ISPC_COMPILER")):
+        sys.exit(
+            "collect.py: --use-ispc given but the ispc compiler was not found on "
+            "PATH. ispc is a niche tool and not usually installed by default; "
+            "get it from your package manager (e.g. apt-get install ispc, brew "
+            "install ispc) or from https://ispc.github.io/ispc.html, then re-run "
+            "(or point CMake at it with CMAKE_ISPC_COMPILER=/path/to/ispc)."
+        )
 
     fc = pick_compiler(args.fc, "FC", FORTRAN_CANDIDATES)
     if not fc:
@@ -289,6 +338,17 @@ def main(argv=None):
     else:
         meta["build_type"] = "Release (CMake defaults)"
 
+    # Fortran rank-1 update kernel for the `reclu` line in bench_lu (blank ->
+    # CMake's default, dger_c). Record whatever was requested for comparability.
+    if args.rank1_kernel:
+        meta["rank1_kernel"] = args.rank1_kernel
+
+    # ISPC update kernels: target ISA is left to ispc's autodetection; only the
+    # JBS block width is exposed here (record it so runs remain comparable).
+    meta["ispc_kernels"] = "1" if args.use_ispc else "0"
+    if args.use_ispc and args.ispc_jbs is not None:
+        meta["ispc_jbs"] = str(args.ispc_jbs)
+
     configure = [
         "cmake",
         "-S",
@@ -306,6 +366,12 @@ def main(argv=None):
         configure.append(f"-DBLA_VENDOR={args.bla_vendor}")
     if args.blas_libraries:
         configure.append(f"-DBLAS_LIBRARIES={args.blas_libraries}")
+    if args.rank1_kernel:
+        configure.append(f"-DRECLU_RANK1_KERNEL={args.rank1_kernel}")
+    if args.use_ispc:
+        configure.append("-DRECLU_USE_ISPC=ON")
+        if args.ispc_jbs is not None:
+            configure.append(f"-DRECLU_ISPC_JBS={args.ispc_jbs}")
     if custom_flags:
         configure += [
             f"-DCMAKE_Fortran_FLAGS={fflags}",

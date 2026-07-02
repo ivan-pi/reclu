@@ -47,15 +47,19 @@ inline void rank1_strip_ispc(
     }
 }
 
-// Update the trailing panel of the factorization, matching the dger_c ABI:
+// Core trailing-panel update, matching the dger_c ABI:
 //
 //    A_ij -= x_i * y_j   for i = 0..m-1, j = 0..n-1
 //
 // with x the contiguous pivot column (incx = 1), y the pivot row (stride incy),
 // and A the trailing block in column-major order with leading dimension lda.
-// `export` gives the symbol C linkage; generic_lu.cpp declares the prototype
-// directly rather than relying on the ispc-generated header.
-export void dger_ispc(
+//
+// Kept unexported so the exported entry points below can call it without ISPC
+// warning: since 1.29 ISPC-to-ISPC calls into an exported symbol warn, and from
+// 1.30 exported functions generate only their external version by default -- so
+// route such calls through a non-exported function. See "Updating ISPC Programs
+// For Changes In ISPC 1.29.0" at https://ispc.github.io/ispc.html.
+static void dger_ispc_impl(
         uniform int m, uniform int n,
         const uniform double x[],         // pivot column, stride 1
         const uniform double y[],         // pivot row,    stride incy
@@ -84,15 +88,26 @@ export void dger_ispc(
         }
 }
 
-// Fortran ABI adapter (gfortran's single trailing underscore): lets the external
-// subroutine `dger_ispc` be called straight from Fortran -- e.g. the bench_dger
-// driver -- with no bind(c) wrapper. Arguments arrive by reference in the kernel
-// order (m, n, A, lda, x, y, incy), mirroring dger_c_ in src/dger.cpp.
+// C-linkage entry point; generic_lu.cpp declares the prototype directly.
+export void dger_ispc(
+        uniform int m, uniform int n,
+        const uniform double x[],         // pivot column, stride 1
+        const uniform double y[],         // pivot row,    stride incy
+        uniform int incy,
+        uniform double A[],               // trailing block, column stride lda
+        uniform int lda)
+{
+    dger_ispc_impl(m, n, x, y, incy, A, lda);
+}
+
+// Fortran entry point, platform-specific name mangling (trailing underscore).
+// Arguments are passed by reference, in the kernel order (m, n, A, lda, x, y,
+// incy), mirroring dger_c_ in src/dger.cpp.
 export void dger_ispc_(
         const uniform int * uniform m, const uniform int * uniform n,
         uniform double * uniform A, const uniform int * uniform lda,
         const uniform double * uniform x, const uniform double * uniform y,
         const uniform int * uniform incy)
 {
-    dger_ispc(*m, *n, x, y, *incy, A, *lda);
+    dger_ispc_impl(*m, *n, x, y, *incy, A, *lda);
 }

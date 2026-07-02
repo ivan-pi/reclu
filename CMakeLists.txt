@@ -30,7 +30,7 @@ option(RECLU_EXPORT_LAPACK_SYMBOLS
 #   dger_col    column-wise array syntax
 #   dger_forall forall
 set(RECLU_RANK1_KERNEL "dger_c" CACHE STRING
-    "Rank-1 trailing-update kernel for the unblocked LU (dger_c, dger_blas, dger_dc, dger_nested, dger_col, dger_forall)")
+    "Rank-1 trailing-update kernel for the unblocked LU (dger_c, dger_blas, dger_dc, dger_nested, dger_col, dger_forall; dger_ispc requires RECLU_USE_ISPC)")
 
 # Compile-time selection of ltri_solve's direct (base-case) kernel in
 # src/reclu_blas.F90. Both variants are timed by bench_ltri_solve. Valid names:
@@ -122,6 +122,14 @@ if(RECLU_EXPORT_LAPACK_SYMBOLS)
 endif()
 if(RECLU_USE_DGER_C)
     target_compile_definitions(reclu PRIVATE RECLU_USE_DGER_C=1)
+endif()
+# The dger_ispc kernel is external and only compiled/linked in when
+# RECLU_USE_ISPC is ON, so reject that combination up front rather than failing
+# at link time.
+if(RECLU_RANK1_KERNEL STREQUAL "dger_ispc" AND NOT RECLU_USE_ISPC)
+    message(FATAL_ERROR
+        "RECLU_RANK1_KERNEL=dger_ispc requires RECLU_USE_ISPC=ON "
+        "(the dger_ispc kernel is only built with the ISPC kernels).")
 endif()
 # Kernel/tuning selections forwarded to the Fortran preprocessor (see the
 # option definitions above for what each controls).
