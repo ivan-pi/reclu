@@ -201,7 +201,28 @@ contains
     ! unblocked+DGEMM combination, kept as a sibling so bench_ltri_solve can
     ! weigh it against the recursion.
     !
-    ! Partition L into LTRI_SOLVE_BLK-wide block rows and sweep top to bottom.
+    ! The libflame algorithms referenced here (blk/unb var1..var4) are from
+    ! https://github.com/flame/libflame/tree/master/src/blas/3/trsm/lln/flamec
+    ! We adopt only their matrix *partitioning*, not FLAME's FLA_Obj machinery.
+    ! They come in two families, along orthogonal axes:
+    !
+    !   * var1/var2 partition the triangle L into block rows (and B by rows).
+    !     This is the family that turns the solve into GEMM + a small diagonal
+    !     solve -- the reason blocked TRSM is fast -- so it is the one worth
+    !     porting. var1 is left-looking (GEMM the already-solved rows into the
+    !     current block, then solve it; implemented here). var2 is right-looking
+    !     (solve the block, then GEMM it out of the rows below); the recursive
+    !     ltri_solve above is the divide-and-conquer form of var2.
+    !   * var3/var4 partition B by *columns* (the right-hand sides) and solve
+    !     each column panel against the whole L. Since TRSM columns are
+    !     independent, this decomposes nothing and creates no GEMM; it is only
+    !     an outer cache-blocking of the RHS, useful when r is very large. Our
+    !     r is modest (a panel width) and DGEMM already blocks the RHS
+    !     internally, so var3/var4 are not ported. Their unblocked forms
+    !     (unb_var3/var4, one column via TRSV) are just the r = 1 case the
+    !     level-2 kernels below already handle in their column-tail loop.
+    !
+    ! Partition L into LTRI_SOLVE_BSIZE-wide block rows and sweep top to bottom.
     ! For the block at rows [i : i+b-1], with all rows above it (1 : i-1)
     ! already solved:
     !
