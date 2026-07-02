@@ -40,6 +40,12 @@ set(RECLU_RANK1_KERNEL "dger_c" CACHE STRING
 set(RECLU_LTRI_KERNEL "ltri_solve_rank1" CACHE STRING
     "Direct base-case kernel for ltri_solve (ltri_solve_rank1, ltri_solve_dot)")
 
+# Triangle order at/above which ltri_solve delegates to vendor DTRSM instead of
+# recursing (0 disables; read the machine-specific crossover off bench_ltri_solve
+# -- the size where the dtrsm row overtakes ltri_solve).
+set(RECLU_LTRI_XOVER "0" CACHE STRING
+    "Order at/above which ltri_solve calls vendor DTRSM (0 = never)")
+
 # Use the architecture-opaque C dger_c kernel (AVX2/NEON/scalar, selected in
 # dger.hpp) for the *C++* LU trailing-submatrix update, in place of the
 # #pragma omp simd loop in generic_lu.cpp. Turn OFF -- together with
@@ -116,6 +122,8 @@ endif()
 target_compile_definitions(reclu PRIVATE RECLU_RANK1_UPDATE=${RECLU_RANK1_KERNEL})
 # ltri_solve base-case kernel (see RECLU_LTRI_KERNEL above).
 target_compile_definitions(reclu PRIVATE RECLU_LTRI_KERNEL=${RECLU_LTRI_KERNEL})
+# ltri_solve -> vendor DTRSM crossover order (see RECLU_LTRI_XOVER above).
+target_compile_definitions(reclu PRIVATE RECLU_LTRI_XOVER=${RECLU_LTRI_XOVER})
 
 # --- Experimental ISPC kernels -----------------------------------------------
 if(RECLU_USE_ISPC)

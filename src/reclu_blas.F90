@@ -22,6 +22,20 @@
 #ifndef RECLU_LTRI_KERNEL
 #define RECLU_LTRI_KERNEL ltri_solve_rank1
 #endif
+!
+! ltri_solve wins over vendor DTRSM only up to some triangle order; past that
+! the vendor's own blocked solve pulls ahead (its packing and register-blocked
+! GEMM microkernel start paying off, and the DGEMM dependency reclu already
+! links means calling DTRSM costs nothing extra). RECLU_LTRI_XOVER is that
+! crossover: at orders >= it, ltri_solve hands the whole triangle to DTRSM
+! instead of recursing. Read the crossover straight off bench_ltri_solve (the
+! size where the dtrsm row overtakes ltri_solve) and set it here. The default,
+! 0, disables delegation -- the recursion runs all the way down, matching the
+! machine (an Nvidia Grace with sequential ArmPL) where vendor DTRSM never
+! wins at the sizes the LU produces.
+#ifndef RECLU_LTRI_XOVER
+#define RECLU_LTRI_XOVER 0
+#endif
 module reclu_blas
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
@@ -56,6 +70,12 @@ module reclu_blas
     ! tail); it is also small enough that the triangle (1 KiB) stays
     ! L1-resident across the column-block sweeps of the kernel.
     integer, parameter :: LTRI_SOLVE_NB = 16
+
+    ! Triangle order at or above which ltri_solve delegates to vendor DTRSM
+    ! instead of recursing (see the RECLU_LTRI_XOVER note in the module header).
+    ! <= 0 disables delegation; the comparison against it then folds away at
+    ! compile time, so the recursion path pays nothing for the knob.
+    integer, parameter :: LTRI_SOLVE_XOVER = RECLU_LTRI_XOVER
 
     interface
         ! General matrix-matrix product: C := alpha*op(A)*op(B) + beta*C.
@@ -108,6 +128,13 @@ contains
     ! TriangularSolve.jl (the solve behind RecursiveFactorization.jl) and
     ! ReLAPACK's recursive xTRSM.
     !
+    ! At the top, once a triangle is large enough that the vendor's own blocked
+    ! DTRSM is faster than this recursion (order >= LTRI_SOLVE_XOVER, machine-
+    ! specific and disabled by default), the whole triangle is handed to DTRSM
+    ! instead. Checking before the split means the vendor always gets the
+    ! largest block -- its throughput rises with size, so delegating the whole
+    ! order-t triangle beats recursing one level into two order-t/2 DTRSMs.
+    !
     ! No argument checking is done (the callers validate once at their entry
     ! points), there is no alpha, and no division either: the unit diagonal
     ! makes the solve a pure sequence of rank-1 eliminations.
@@ -127,6 +154,14 @@ contains
         if (t <= LTRI_SOLVE_NB) then
             ! Direct kernel, selected at compile time (RECLU_LTRI_KERNEL).
             call RECLU_LTRI_KERNEL(t, r, A, lda, B, ldb)
+            return
+        end if
+
+        if (LTRI_SOLVE_XOVER > 0 .and. t >= LTRI_SOLVE_XOVER) then
+            ! Large triangle: the vendor's blocked DTRSM is faster here. Both
+            ! operands are compile-time constants when delegation is disabled
+            ! (XOVER <= 0), so this whole branch folds away in that build.
+            call dtrsm('L', 'L', 'N', 'U', t, r, 1.0_dp, A, lda, B, ldb)
             return
         end if
 
