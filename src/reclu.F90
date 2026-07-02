@@ -12,7 +12,9 @@
 ! which is textually included into reclu_lu below so the chosen kernel is
 ! inlined rather than called across a module boundary). The default, dger_c,
 ! matches the historical RECLU_USE_DGER_C=ON behaviour. Other choices:
-! dger_blas (reference BLAS DGER), dger_nested, dger_dc, dger_col, dger_forall.
+! dger_blas (reference BLAS DGER), dger_nested, dger_dc, dger_col, dger_forall,
+! and -- only when the library is built with RECLU_USE_ISPC -- dger_ispc, the
+! experimental external ISPC kernel.
 #ifndef RECLU_RANK1_UPDATE
 #define RECLU_RANK1_UPDATE dger_c
 #endif
@@ -35,6 +37,21 @@ module reclu
     ! kernels are contained procedures from rank1_update_kernels.inc; dger_c is
     ! external (src/dger.cpp), so it needs this interface in scope instead.
 #include "dger_c_interface.inc"
+
+#ifdef RECLU_USE_ISPC
+    ! Explicit interface for the experimental external ISPC rank-1 update kernel
+    ! (experiments/ispc/update_ispc.ispc, symbol dger_ispc). Same shape as
+    ! dger_c; only in scope when the library is built with RECLU_USE_ISPC, so it
+    ! can be selected as RECLU_RANK1_UPDATE=dger_ispc for the unblocked reclu_lu.
+    interface
+        subroutine dger_ispc(m, n, a, lda, x, y, incy)
+            import :: dp
+            integer,  intent(in)    :: m, n, lda, incy
+            real(dp), intent(in)    :: x(m), y(*)
+            real(dp), intent(inout) :: a(lda,*)
+        end subroutine
+    end interface
+#endif
 
 contains
 
@@ -143,9 +160,11 @@ contains
         end subroutine
 
         ! Rank-1 update kernel menu (dger_nested, dger_dc, dger_col, dger_forall,
-        ! dger_blas, dger_c); RECLU_RANK1_UPDATE picks which one update_trailing
-        ! calls. Included here, rather than used from reclu_rank1_update_kernels,
-        ! so the selected kernel inlines into reclu_lu without cross-module LTO.
+        ! dger_blas, dger_c; plus the external dger_ispc under RECLU_USE_ISPC,
+        ! whose interface is declared at module scope above);
+        ! RECLU_RANK1_UPDATE picks which one update_trailing calls. Included here,
+        ! rather than used from reclu_rank1_update_kernels, so the selected kernel
+        ! inlines into reclu_lu without cross-module LTO.
 #include "rank1_update_kernels.inc"
 
     end subroutine reclu_lu_nocheck

@@ -24,7 +24,7 @@ on:
         type: string
         required: false
       rank1_kernel:
-        description: 'Fortran rank-1 update kernel for the reclu line in bench_lu'
+        description: 'Fortran rank-1 update kernel for the reclu line in bench_lu (dger_ispc needs use_ispc)'
         type: choice
         default: default
         options:
@@ -35,6 +35,7 @@ on:
           - dger_nested
           - dger_col
           - dger_forall
+          - dger_ispc
       use_ispc:
         description: 'Build the experimental ISPC update kernels (ispc autodetects the target ISA)'
         type: boolean

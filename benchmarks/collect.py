@@ -47,6 +47,7 @@ RANK1_KERNELS = (
     "dger_nested",
     "dger_col",
     "dger_forall",
+    "dger_ispc",  # external ISPC kernel; only valid together with --use-ispc
 )
 
 # Positional START STOP STRIDE range per benchmark (empty -> built-in default).
@@ -255,6 +256,8 @@ def parse_args(argv=None):
         parser.error("--ispc-jbs has no effect without --use-ispc")
     if args.ispc_jbs is not None and args.ispc_jbs < 1:
         parser.error("--ispc-jbs must be a positive integer")
+    if args.rank1_kernel == "dger_ispc" and not args.use_ispc:
+        parser.error("--rank1-kernel dger_ispc requires --use-ispc")
     return args
 
 

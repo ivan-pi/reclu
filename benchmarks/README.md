@@ -55,8 +55,9 @@ flags:
 - `--min-time SEC` — per-point timing budget; `--quick` for a fast smoke test.
 - `--rank1-kernel KERNEL` — Fortran rank-1 update kernel used by the unblocked
   `reclu_lu` (the `reclu` line in `bench_lu`): one of `dger_c` (default),
-  `dger_blas`, `dger_dc`, `dger_nested`, `dger_col`, `dger_forall`. Passed
-  through as `-DRECLU_RANK1_KERNEL=...`.
+  `dger_blas`, `dger_dc`, `dger_nested`, `dger_col`, `dger_forall`, or
+  `dger_ispc` (the experimental ISPC kernel, which additionally needs
+  `--use-ispc`). Passed through as `-DRECLU_RANK1_KERNEL=...`.
 - `--use-ispc` — build the experimental ISPC update kernels
   (`-DRECLU_USE_ISPC=ON`; needs `ispc` on `PATH`). The target ISA is left to
   ispc's autodetection — the most capable one for the host. Add
