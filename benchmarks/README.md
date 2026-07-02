@@ -4,8 +4,9 @@
 
 `collect.sh` is a one-shot data-collection harness meant to be handed to anyone
 willing to test the library: it builds reclu, runs the `bench_lu`, `bench_dger`,
-and `bench_idamax`/`bench_idamax_tri` benchmarks, records machine and toolchain
-metadata, and bundles the numeric tables into a single `tar.gz` to send back.
+`bench_ltri_solve`, and `bench_idamax`/`bench_idamax_tri` benchmarks, records
+machine and toolchain metadata, and bundles the numeric tables into a single
+`tar.gz` to send back.
 It needs only the build prerequisites (a Fortran compiler, a C++ compiler,
 CMake, and BLAS) — **gnuplot is not required**, since the plots are produced
 later from the collected `.dat` tables.
@@ -148,14 +149,11 @@ curves by default.
 
 `bench_ltri_solve` times the one triangular-solve case the recursive LU issues
 — `DTRSM('L','L','N','U')`, unit-lower, in place — five ways: vendor `dtrsm`,
-reclu's recursive `ltri_solve` driver, the iterative blocked `ltri_solve_blk`
-(libflame `blk_var1`: fixed block rows, one DGEMM against the solved rows plus
-an unblocked kernel on the diagonal), and the two base-case kernels
-`ltri_solve_rank1` (right-looking, the default) and `ltri_solve_dot`
-(left-looking, register-accumulating, TriangularSolve.jl-style). A solve
-consumes its right-hand sides, so each batch runs over a pool of pre-filled B
-slices, each solved once (see the source header); the rate is the exact
-`(t-1)·t·r` unit-diagonal flop count. It is plotted by
+reclu's recursive `ltri_solve`, the iterative blocked `ltri_solve_blk`, and the
+two level-2 kernels `ltri_solve_rank1` and `ltri_solve_dot` (see
+`docs/ltri_solve.md`). A solve consumes its right-hand sides, so each batch runs
+over a pool of pre-filled B slices, each solved once (see the source header);
+the rate is the exact `(t-1)·t·r` unit-diagonal flop count. Plot with
 `plot_bench_ltri_solve.gp` (same conventions as `plot_bench_dger.gp`).
 
 ```sh
@@ -165,41 +163,21 @@ cmake --build build
 gnuplot -c benchmarks/plot_bench_ltri_solve.gp ltri.dat   # -> ltri.png
 ```
 
-**Fair comparison needs the vendor row on one core.** The `ltri_solve*` kernels
-are single-threaded, so a multi-threaded vendor `dtrsm` is one-core-vs-many. On
-Apple Accelerate (the only vendor here with a threading-mode switch)
-`bench_ltri_solve` pins single-threaded by default, like `bench_lu`; override
-with `BENCH_LTRI_ACCELERATE_THREADING=multi`. For other BLAS, run the whole
-benchmark single-threaded (e.g. `OMP_NUM_THREADS=1`,
-`OPENBLAS_NUM_THREADS=1`) or the `dtrsm` row is not comparable to the rest.
+Whether the vendor `dtrsm` beats `ltri_solve`, and from what order on (if at
+all), depends entirely on the linked BLAS — use the benchmark to find out on the
+target machine. If there is a crossover, read it off (the order where the
+`dtrsm` row overtakes `ltri_solve`) and either point the LU at the vendor-reliant
+`reclu_relapack` driver, or keep `reclu_recursive` and set `RECLU_LTRI_XOVER` to
+that order so larger triangles delegate to `dtrsm`. Run single-threaded so the
+vendor row is comparable (see **Single-threaded comparison** below).
 
-**The `dtrsm` vs `ltri_solve` crossover is entirely BLAS-dependent, and it
-picks the LU strategy.** Two measured extremes (single-threaded):
-
-- **Sequential ArmPL (Nvidia Grace)**: vendor DTRSM is weak at the small
-  triangle orders the recursion produces (6.6–14 GFLOP/s at orders 16–50,
-  vs DGEMM's 20–30), so `ltri_solve` wins and the all-reclu `reclu_recursive`
-  path is fastest. Build with `RECLU_LTRI_XOVER=0` (never delegate; the
-  default).
-- **Apple Accelerate (M2 Pro)**: the vendor DTRSM beats the hand kernels at
-  essentially every order, so on this backend `reclu_relapack` (which calls
-  vendor DTRSM/DGEMM/DLASWP throughout) is the better driver, or build
-  `reclu_recursive` with a low `RECLU_LTRI_XOVER` so every solve above the base
-  kernel goes straight to DTRSM. (Take any single spectacular number with care:
-  vendor BLAS on Apple silicon dispatches to size-specific code paths, so the
-  curve is not monotonic — read the crossover as a trend, not off one point.)
-
-Three compile-time knobs (CMake cache variables) tune this without touching
-source:
+Compile-time knobs (CMake cache variables), no source edits:
 
 | Variable            | Effect                                                         |
 | ------------------- | -------------------------------------------------------------- |
-| `RECLU_LTRI_KERNEL` | base-case kernel: `ltri_solve_rank1` (default) or `ltri_solve_dot` |
+| `RECLU_LTRI_KERNEL` | level-2 kernel: `ltri_solve_rank1` (default) or `ltri_solve_dot` |
 | `RECLU_LTRI_XOVER`  | triangle order at/above which `ltri_solve` calls vendor DTRSM (`0` = never) |
 | `RECLU_LTRI_BLK`    | block-row width for the iterative `ltri_solve_blk` (default 16) |
-
-Read the crossover straight off this benchmark — the size where the `dtrsm`
-row overtakes `ltri_solve` — and set `-DRECLU_LTRI_XOVER` to it:
 
 ```sh
 cmake -B build -DRECLU_LTRI_XOVER=64 -DRECLU_LTRI_KERNEL=ltri_solve_rank1
@@ -219,27 +197,19 @@ the table, and the `lda` column always records the value actually used.
 BENCH_LU_PAD=8 ./build/benchmarks/bench_lu --min-time 0.2 128 1024 128 > lu.dat
 ```
 
-## Apple Accelerate threading (`BENCH_LU_ACCELERATE_THREADING`)
+## Single-threaded comparison
 
-When CMake finds **Apple Accelerate** as the BLAS backend, `bench_lu` is built
-with its threading-control API (`BLASSetThreading`, from Accelerate's
-`thread_api.h`) and pins the threading mode at startup so the `dgemm`/`dtrsm`
-ceilings and `dgetrf` row are timed reproducibly rather than at the mercy of
-Accelerate's runtime default. Accelerate exposes only a binary choice — it does
-**not** let you set an explicit thread count — so this fixes *whether* it
-threads, not how many threads multi-threaded mode uses.
+`bench_lu` and `bench_ltri_solve` time reclu's single-threaded kernels next to
+vendor BLAS rows (`dgemm`, `dtrsm`, `dgetrf`). If the vendor BLAS runs
+multi-threaded those rows are one-core-vs-many and not comparable, so run the
+whole benchmark single-threaded. Most BLAS honour an environment variable
+(`OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, …).
 
-The default is single-threaded. Override with the
-`BENCH_LU_ACCELERATE_THREADING` environment variable (`single` or `multi`); the
-mode actually set is echoed as a `#` comment line at the top of the table.
-
-```sh
-# multi-threaded Accelerate (macOS, Accelerate-linked build)
-BENCH_LU_ACCELERATE_THREADING=multi ./build/benchmarks/bench_lu > lu.dat
-```
-
-On any non-Accelerate backend the API does not exist, so this support is
-compiled out entirely and the variable is ignored.
+One backend has no thread-count variable but a runtime switch instead; when CMake
+detects it, the benchmarks call `configure_accelerate_threading` at startup to
+pin the mode (single-threaded by default; the mode set is echoed as a `#` comment
+above the table). Override with `RECLU_BENCH_ACCELERATE_THREADING=multi`. On every
+other backend that call is a compiled-out no-op.
 
 ## C++ kernel micro-benchmarks (Google Benchmark)
 

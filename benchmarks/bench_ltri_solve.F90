@@ -7,11 +7,9 @@ program bench_ltri_solve
     !! recursive-vs-blocked question, and the crossover against the vendor DTRSM
     !! can all be located on the target machine.
     !!
-    !! When the linked BLAS is Apple Accelerate, its threading mode is pinned at
-    !! startup (single-threaded by default, like bench_lu) so the vendor DTRSM
-    !! row is timed on the same single core as reclu's kernels rather than
-    !! against Accelerate's multi-threaded default -- otherwise the comparison
-    !! is one core versus many. Override with BENCH_LTRI_ACCELERATE_THREADING.
+    !! The vendor DTRSM row is timed on one core (configure_accelerate_threading,
+    !! shared with bench_lu) so it matches reclu's single-threaded kernels rather
+    !! than a multi-threaded vendor default.
     !!
     !! The sweep uses square problems (order t = n with r = n right-hand
     !! sides, lda = ldb = n), matching bench_lu's dtrsm row; the strided
@@ -30,12 +28,9 @@ program bench_ltri_solve
     use iso_fortran_env, only: dp => real64, int64
     use reclu_blas, only: dtrsm, ltri_solve, ltri_solve_blk, &
         ltri_solve_rank1, ltri_solve_dot, ltri_solve_proc
-    use reclu_benchmark_utils, only: parse_args, fill_tiled
+    use reclu_benchmark_utils, only: parse_args, fill_tiled, &
+        configure_accelerate_threading
     implicit none
-
-#ifdef RECLU_BENCH_HAS_ACCELERATE
-#include "accelerate_thread_api.inc"
-#endif
 
     ! Default size sweep: the solve runs on the recursion's small triangles
     ! (orders 16, 32, 64, ...) most of the time, so concentrate there, with
@@ -55,10 +50,7 @@ program bench_ltri_solve
     real(dp)       :: last_time
 
     call parse_args(default_sizes, sizes, min_time)
-
-#ifdef RECLU_BENCH_HAS_ACCELERATE
-    call configure_accelerate_threading()
-#endif
+    call configure_accelerate_threading()   ! no-op off the vendor with a switch
 
     ! --- Correctness checks ---
     ! All variants against an independent forward substitution, on a size that
@@ -96,44 +88,6 @@ program bench_ltri_solve
     end do
 
 contains
-
-#ifdef RECLU_BENCH_HAS_ACCELERATE
-    ! Pin Apple Accelerate's BLAS threading so the vendor DTRSM row is timed on
-    ! one core, matching reclu's single-threaded kernels (Accelerate's default
-    ! is multi-threaded, which would otherwise be one-core-vs-many). Accelerate
-    ! offers only single/multi, not a thread count. Controlled by
-    ! BENCH_LTRI_ACCELERATE_THREADING = single (default) | multi.
-    subroutine configure_accelerate_threading()
-        character(len=*), parameter :: var = "BENCH_LTRI_ACCELERATE_THREADING"
-        character(len=64) :: val
-        character(len=16) :: label
-        integer :: length, status, rc, mode
-
-        mode  = BLAS_THREADING_SINGLE_THREADED
-        label = "single-threaded"
-        call get_environment_variable(var, val, length, status)
-        if (status == 0 .and. length > 0) then
-            select case (trim(adjustl(val)))
-            case ("single", "single-threaded")
-                mode  = BLAS_THREADING_SINGLE_THREADED
-                label = "single-threaded"
-            case ("multi", "multi-threaded")
-                mode  = BLAS_THREADING_MULTI_THREADED
-                label = "multi-threaded"
-            case default
-                write(*, '(A)') "ERROR: "//var//" must be 'single' or 'multi'"
-                error stop 1
-            end select
-        end if
-
-        rc = BLASSetThreading(mode)
-        if (rc /= 0) then
-            write(*, '(A,I0)') "ERROR: BLASSetThreading failed with status ", rc
-            error stop 1
-        end if
-        write(*, '(A)') "# Accelerate threading = "//trim(label)
-    end subroutine
-#endif
 
     ! DTRSM presented through the ltri_solve interface: the exact case the LU
     ! drivers issue ('L','L','N','U', alpha = 1), so all variants time the

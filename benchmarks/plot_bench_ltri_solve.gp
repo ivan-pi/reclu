@@ -33,8 +33,11 @@ if (!exists("outfile")) {
 }
 
 # Variants in plotting order (vendor DTRSM first as the reference ceiling).
-# Edit this list to add/remove variants.
-strategies = "dtrsm ltri_solve ltri_solve_blk ltri_solve_rank1 ltri_solve_dot"
+# Override from the command line, e.g.
+#   gnuplot -e "strategies='dtrsm ltri_solve'" -c plot_bench_ltri_solve.gp ...
+if (!exists("strategies")) {
+    strategies = "dtrsm ltri_solve ltri_solve_blk ltri_solve_rank1 ltri_solve_dot"
+}
 
 load "palette.gp"   # per-strategy line colors (set GNUPLOT_LIB=benchmarks; see README)
 

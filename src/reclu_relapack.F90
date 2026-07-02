@@ -23,22 +23,21 @@ module reclu_relapack
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use reclu, only: reclu_lu_nocheck
-    ! The level-3 kernels come from reclu's shared BLAS surface; the row
-    ! interchange is the vendor LAPACK DLASWP, interfaced locally below (a
-    ! LAPACK, not BLAS, symbol -- it stays out of reclu_blas so that module
-    ! carries no LAPACK dependency). Together they keep this driver a faithful
-    ! BLAS/LAPACK-reliant counterpart to the all-reclu reclu_recursive.
     use reclu_blas, only: dtrsm, dgemm
+    ! Row interchange: vendor LAPACK DLASWP when RECLU_HAS_LAPACK is defined
+    ! (interfaced locally below -- a LAPACK, not BLAS, symbol, so it stays out of
+    ! reclu_blas), otherwise reclu's own apply_perm. Either is reached through
+    ! the laswp(np, ipiv, A, lda, ncol) wrapper, so the call sites are the same.
+#ifndef RECLU_HAS_LAPACK
+    use reclu_recursive, only: laswp => apply_perm
+#endif
     implicit none
     private
 
     public :: reclu_relapack_dgetrf
 
+#ifdef RECLU_HAS_LAPACK
     interface
-        ! LAPACK batched row interchange: for k = k1..k2 (stepping by the sign
-        ! of incx) swap row k with row ipiv(k) across all n columns of A. A
-        ! build that exercises this module must link a LAPACK that provides it
-        ! (most bundled BLAS -- OpenBLAS, ArmPL, MKL -- do).
         subroutine dlaswp(n, a, lda, k1, k2, ipiv, incx)
             import :: dp
             integer,  intent(in)    :: n, lda, k1, k2, incx
@@ -46,6 +45,7 @@ module reclu_relapack
             real(dp), intent(inout) :: a(lda, *)
         end subroutine dlaswp
     end interface
+#endif
 
     ! ReLAPACK's default crossover size (CROSSOVER in config.h). Column blocks of
     ! this width or narrower are factored by the unblocked panel kernel instead
@@ -102,7 +102,7 @@ contains
         ! row swaps to A_R, then U_R = L \ A_R via the unit-lower triangular solve.
         if (m < n) then
             rn = n - m
-            call dlaswp(rn, A(1, m+1), lda, 1, m, ipiv, 1)
+            call laswp(m, ipiv, A(1, m+1), lda, rn)
             call dtrsm('L', 'L', 'N', 'U', m, rn, 1.0_dp, A, lda, A(1, m+1), lda)
         end if
     end subroutine reclu_relapack_dgetrf
@@ -148,7 +148,7 @@ contains
         call dgetrf_rec(m, n1, A, lda, ipiv, info, crossover)
 
         ! apply pivots ipiv_T to A_R.
-        call dlaswp(n2, A(1, n1+1), lda, 1, n1, ipiv, 1)
+        call laswp(n1, ipiv, A(1, n1+1), lda, n2)
 
         ! A_TR = A_TL \ A_TR  (unit lower triangular solve in place).
         call dtrsm('L', 'L', 'N', 'U', n1, n2, 1.0_dp, A, lda, A(1, n1+1), lda)
@@ -164,7 +164,7 @@ contains
 
         ! apply pivots ipiv_B to A_BL, then shift the recorded pivots into this
         ! block's global frame.
-        call dlaswp(n1, A(n1+1, 1), lda, 1, n2, ipiv(n1+1), 1)
+        call laswp(n2, ipiv(n1+1), A(n1+1, 1), lda, n1)
         ipiv(n1+1:n) = ipiv(n1+1:n) + n1
     end subroutine dgetrf_rec
 
@@ -180,5 +180,17 @@ contains
             n1 = n / 2
         end if
     end function drec_split
+
+#ifdef RECLU_HAS_LAPACK
+    ! Apply the first np pivots (rows 1..np, ipiv absolute within the block) to
+    ! the ncol columns at A via vendor DLASWP -- same effect and argument order
+    ! as reclu's apply_perm, so the call sites are guard-agnostic.
+    subroutine laswp(np, ipiv, A, lda, ncol)
+        integer,  intent(in)    :: np, lda, ncol
+        integer,  intent(in)    :: ipiv(*)
+        real(dp), intent(inout) :: A(lda,*)
+        call dlaswp(ncol, A, lda, 1, np, ipiv, 1)
+    end subroutine laswp
+#endif
 
 end module reclu_relapack

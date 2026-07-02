@@ -123,14 +123,13 @@ endif()
 if(RECLU_USE_DGER_C)
     target_compile_definitions(reclu PRIVATE RECLU_USE_DGER_C=1)
 endif()
-# Fortran rank-1 trailing-update kernel (see RECLU_RANK1_KERNEL above).
-target_compile_definitions(reclu PRIVATE RECLU_RANK1_UPDATE=${RECLU_RANK1_KERNEL})
-# ltri_solve base-case kernel (see RECLU_LTRI_KERNEL above).
-target_compile_definitions(reclu PRIVATE RECLU_LTRI_KERNEL=${RECLU_LTRI_KERNEL})
-# ltri_solve -> vendor DTRSM crossover order (see RECLU_LTRI_XOVER above).
-target_compile_definitions(reclu PRIVATE RECLU_LTRI_XOVER=${RECLU_LTRI_XOVER})
-# ltri_solve_blk block-row width (see RECLU_LTRI_BLK above).
-target_compile_definitions(reclu PRIVATE RECLU_LTRI_BLK=${RECLU_LTRI_BLK})
+# Kernel/tuning selections forwarded to the Fortran preprocessor (see the
+# option definitions above for what each controls).
+target_compile_definitions(reclu PRIVATE
+    RECLU_RANK1_UPDATE=${RECLU_RANK1_KERNEL}
+    RECLU_LTRI_KERNEL=${RECLU_LTRI_KERNEL}
+    RECLU_LTRI_XOVER=${RECLU_LTRI_XOVER}
+    RECLU_LTRI_BLK=${RECLU_LTRI_BLK})
 
 # --- Experimental ISPC kernels -----------------------------------------------
 if(RECLU_USE_ISPC)
@@ -158,20 +157,32 @@ if(RECLU_USE_VECTORCLASS)
 endif()
 
 # --- LAPACK (optional) -------------------------------------------------------
-# reclu_relapack, the vendor-reliant driver, calls the LAPACK auxiliary DLASWP.
-# That symbol lives in LAPACK, which many bundled BLAS (OpenBLAS, ArmPL, MKL,
-# Accelerate) already provide -- but not all -- so link a LAPACK to the reclu
-# library when one is found, ensuring the symbol resolves for shared-library
-# builds (a static reclu leaves it to the final executable link). If no LAPACK
-# is found and the linked BLAS lacks DLASWP, only reclu_relapack is affected;
-# the all-reclu reclu_recursive path has no LAPACK dependency.
+# When RECLU_HAS_LAPACK is ON, reclu_relapack uses vendor LAPACK's DLASWP for
+# the row interchange (otherwise reclu's own apply_perm, and no LAPACK is
+# needed). It defaults to whether a LAPACK was found. When ON, link it to the
+# reclu library so DLASWP resolves for shared-library builds.
 find_package(LAPACK)
 if(LAPACK_FOUND)
     message(STATUS "LAPACK found: ${LAPACK_LIBRARIES}")
+endif()
+option(RECLU_HAS_LAPACK
+    "reclu_relapack uses vendor LAPACK DLASWP (else reclu's apply_perm)"
+    ${LAPACK_FOUND})
+if(RECLU_HAS_LAPACK)
+    if(NOT LAPACK_FOUND)
+        message(FATAL_ERROR "RECLU_HAS_LAPACK is ON but no LAPACK was found")
+    endif()
+    target_compile_definitions(reclu PRIVATE RECLU_HAS_LAPACK=1)
     target_link_libraries(reclu PUBLIC ${LAPACK_LIBRARIES})
-else()
-    message(STATUS
-        "LAPACK not found; reclu_relapack needs DLASWP from the linked BLAS")
+    # When reclu also exports the bare-name dgetf2/dgetrf drop-ins, both they
+    # and the vendor's like-named routines are now on the link line; which one
+    # an external caller binds is link-order dependent. DLASWP itself is
+    # unaffected (reclu defines no dlaswp).
+    if(RECLU_EXPORT_LAPACK_SYMBOLS)
+        message(WARNING "RECLU_HAS_LAPACK with RECLU_EXPORT_LAPACK_SYMBOLS: "
+            "reclu's dgetf2/dgetrf and the vendor LAPACK's coexist on the link "
+            "line; symbol resolution is link-order dependent.")
+    endif()
 endif()
 
 # --- Benchmarks --------------------------------------------------------------

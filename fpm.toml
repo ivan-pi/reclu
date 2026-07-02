@@ -12,10 +12,9 @@ keywords = ["lu", "factorization", "lapack", "blas", "linear-algebra"]
 auto-executables = false
 auto-tests = false
 auto-examples = false
-# lapack for the DLASWP called by reclu_relapack (the vendor-reliant driver);
-# blas for everything else. On systems whose BLAS already bundles LAPACK this
-# is redundant but harmless.
-link = ["blas", "lapack"]
+# The fpm build does not define RECLU_HAS_LAPACK, so reclu_relapack uses reclu's
+# own apply_perm rather than vendor DLASWP -- only BLAS is needed.
+link = ["blas"]
 
 [preprocess]
 [preprocess.cpp]

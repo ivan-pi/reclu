@@ -107,8 +107,8 @@ inline void dger_cols_cascade(int &j, int m, int n,
 // One peeled, jammed sweep over n columns that share a 16-byte alignment (caller
 // guarantees lda is even). NEON loads/stores are 16 bytes wide and pair into
 // 32-byte ldp/stp, so an 8-byte-misaligned base straddles a 16-byte (and, one
-// pass in four, a cache-line) boundary -- a large Apple-Silicon penalty. Peel
-// one leading row (a double is 8 bytes, restoring 16-byte alignment); with lda
+// pass in four, a cache-line) boundary -- a penalty on some cores. Peel one
+// leading row (a double is 8 bytes, restoring 16-byte alignment); with lda
 // even this aligns every column, and x peels in lockstep so it aligns too.
 template<int RB, int JBS>
 inline void dger_aligned_sweep(int m, int n,
