@@ -1,4 +1,4 @@
-! Unit tests for ltri_solve (reclu_ltri_solve), the specialized in-place
+! Unit tests for ltri_solve (reclu_blas), the specialized in-place
 ! unit-lower triangular solve replacing DTRSM('L','L','N','U', t, r, 1.0, ...)
 ! in the recursive LU drivers.
 !
@@ -17,7 +17,7 @@ program test_ltri_solve
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
-    use reclu_ltri_solve, only: ltri_solve
+    use reclu_blas, only: ltri_solve
     implicit none
 
     integer, parameter :: ts(*) = [1, 2, 3, 7, 8, 15, 16, 17, 24, 31, 32, &

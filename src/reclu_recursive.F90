@@ -8,14 +8,14 @@
 !
 ! The matrix is split by columns into [AL AR]; the left panel AL is factored
 ! recursively, the pivots are applied to AR, the upper block U12 is obtained
-! with a triangular solve (ltri_solve, src/reclu_ltri_solve.F90), the Schur
+! with a triangular solve (ltri_solve, src/reclu_blas.F90), the Schur
 ! complement of the trailing block is formed with a matrix multiply (DGEMM),
 ! and the trailing block A22 is then factored recursively. Once a block is
 ! narrower than `blocksize`, the unblocked `reclu_lu` kernel takes over. The
 ! level-3 calls are where the arithmetic intensity — and the performance — of
 ! the blocked scheme comes from; ltri_solve rather than BLAS DTRSM because
 ! vendor DTRSM is far off its matrix-multiply speed at the small triangle
-! orders the recursion produces (see reclu_ltri_solve's header).
+! orders the recursion produces (see ltri_solve's header in reclu_blas).
 !
 ! Only double precision and the single-threaded path are implemented; threading
 ! (e.g. OpenMP tasks over the recursion) is left for a follow-up.
@@ -23,7 +23,7 @@ module reclu_recursive
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use reclu, only: reclu_lu_nocheck
-    use reclu_ltri_solve, only: ltri_solve
+    use reclu_blas, only: dgemm, ltri_solve
     implicit none
     private
 
@@ -31,8 +31,6 @@ module reclu_recursive
     ! The DLASWP-style batched row interchange. Public so reclu_relapack can
     ! reuse it and so it can be unit tested directly.
     public :: apply_perm
-    ! Re-exported so reclu_relapack can share the same BLAS interfaces.
-    public :: dtrsm, dgemm
 
     ! Defaults mirroring RecursiveFactorization.jl. `blocksize` is the column
     ! width below which the unblocked kernel is used; `threshold` is the problem
@@ -40,30 +38,6 @@ module reclu_recursive
     ! kernel. The factorization is not sensitive to these values, only its speed.
     integer, parameter :: DEFAULT_BLOCKSIZE = 16
     integer, parameter :: DEFAULT_THRESHOLD = 48
-
-    ! Explicit interfaces for the external BLAS level-3 routines called below.
-    interface
-        ! Triangular solve with multiple RHS: B := alpha * op(A)^{-1} * B.
-        subroutine dtrsm(side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb)
-            import :: dp
-            character, intent(in)    :: side, uplo, transa, diag
-            integer,   intent(in)    :: m, n, lda, ldb
-            real(dp),  intent(in)    :: alpha
-            real(dp),  intent(in)    :: a(lda, *)
-            real(dp),  intent(inout) :: b(ldb, *)
-        end subroutine dtrsm
-
-        ! General matrix-matrix product: C := alpha*op(A)*op(B) + beta*C.
-        subroutine dgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, &
-                beta, c, ldc)
-            import :: dp
-            character, intent(in)    :: transa, transb
-            integer,   intent(in)    :: m, n, k, lda, ldb, ldc
-            real(dp),  intent(in)    :: alpha, beta
-            real(dp),  intent(in)    :: a(lda, *), b(ldb, *)
-            real(dp),  intent(inout) :: c(ldc, *)
-        end subroutine dgemm
-    end interface
 
 contains
 

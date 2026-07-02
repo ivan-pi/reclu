@@ -74,7 +74,7 @@ add_library(reclu
     src/reclu_dgetf2.F90
     src/reclu_pivot_kernels.F90
     src/reclu_rank1_update_kernels.F90
-    src/reclu_ltri_solve.F90
+    src/reclu_blas.F90
     src/reclu_recursive.F90
     src/reclu_relapack.F90
     src/reclu_dgetrf.F90)

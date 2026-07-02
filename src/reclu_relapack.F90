@@ -24,9 +24,9 @@ module reclu_relapack
     ! The batched row interchange is the same swap sequence as the recursive
     ! kernel's apply_perm; reuse it here under ReLAPACK's original DLASWP name to
     ! signal the lineage from the C library. Note apply_perm's argument order
-    ! (np, P, A, lda, ncol), which differs from LAPACK's DLASWP. The BLAS level-3
-    ! interfaces (dtrsm, dgemm) are re-exported by reclu_recursive too.
-    use reclu_recursive, only: laswp => apply_perm, dtrsm, dgemm
+    ! (np, P, A, lda, ncol), which differs from LAPACK's DLASWP.
+    use reclu_recursive, only: laswp => apply_perm
+    use reclu_blas, only: dtrsm, dgemm
     implicit none
     private
 

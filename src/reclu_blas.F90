@@ -1,40 +1,37 @@
-! Specialized triangular solve for the recursive LU drivers: the one DTRSM
-! case they ever issue -- side 'L', uplo 'L', trans 'N', diag 'U', alpha = 1 --
-! computed in place, B := L^{-1} * B, with the unit-lower-triangular L stored
-! in the strictly lower part of A (the diagonal and upper part are not read).
+! Central home for reclu's BLAS surface.
 !
-! Motivation: vendor DTRSM is the weakest routine the recursion leans on. On
-! an Nvidia Grace with sequential ArmPL the measured square DTRSM runs at
-! 6.6-14 GFLOP/s for orders 16-50 while DGEMM does 20-30 GFLOP/s at the same
-! sizes -- and the recursion calls DTRSM almost exclusively on such small
-! triangles (orders 16, 32, 64, ...). So ltri_solve never hands a small
-! triangle to the BLAS: triangles of order <= LTRI_SOLVE_NB are solved with
-! the direct kernel below, and larger ones are split so that all remaining
-! work becomes one DGEMM per level (B2 := B2 - L21 * X1), which the BLAS runs at
-! matrix-multiply speed. This mirrors TriangularSolve.jl (the solve behind
-! RecursiveFactorization.jl) and ReLAPACK's recursive xTRSM.
+! Every external BLAS routine the library calls is declared here, once, with
+! an explicit interface (dgemm, dtrsm, idamax), so the callers -- the
+! recursive LU drivers, the pivot kernels -- share a single set of
+! declarations instead of each carrying its own interface block.
 !
-! No argument checking is done (the callers validate once at their entry
-! points), there is no alpha, and no division either: the unit diagonal makes
-! the solve a pure sequence of rank-1 eliminations.
-module reclu_ltri_solve
+! The module also hosts reclu's own replacements for BLAS routines whose
+! vendor implementations fall short at the sizes the recursion produces.
+! Currently that is ltri_solve, the specialized unit-lower triangular solve
+! standing in for the one DTRSM case the LU drivers issue. Keeping the
+! replacements next to the interfaces they shadow makes the substitution
+! explicit: a caller picks `dtrsm` or `ltri_solve` from the same shelf.
+module reclu_blas
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     implicit none
     private
 
+    ! External BLAS routines (explicit interfaces below).
+    public :: dgemm, dtrsm, idamax
+    ! reclu's specialized unit-lower triangular solve (replaces the DTRSM
+    ! 'L','L','N','U', alpha = 1 case; see the header comment on the routine).
     public :: ltri_solve
 
-    ! Triangle order at or below which the direct kernel runs. 16 matches the
-    ! recursion's own splits (nsplit rounds to multiples of 8, so the drivers
-    ! request orders 16, 32, 64, ... plus at most one ragged tail); it is also
-    ! small enough that the triangle (1 KiB) stays L1-resident across the
-    ! column-block sweeps of the kernel.
+    ! Triangle order at or below which ltri_solve's direct kernel runs. 16
+    ! matches the recursion's own splits (nsplit rounds to multiples of 8, so
+    ! the drivers request orders 16, 32, 64, ... plus at most one ragged
+    ! tail); it is also small enough that the triangle (1 KiB) stays
+    ! L1-resident across the column-block sweeps of the kernel.
     integer, parameter :: LTRI_SOLVE_NB = 16
 
-    ! The off-diagonal update of the recursive split is a plain matrix
-    ! multiply; that is the whole point (see above), so it goes to the BLAS.
     interface
+        ! General matrix-matrix product: C := alpha*op(A)*op(B) + beta*C.
         subroutine dgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, &
                 beta, c, ldc)
             import :: dp
@@ -44,11 +41,50 @@ module reclu_ltri_solve
             real(dp),  intent(in)    :: a(lda, *), b(ldb, *)
             real(dp),  intent(inout) :: c(ldc, *)
         end subroutine dgemm
+
+        ! Triangular solve with multiple RHS: B := alpha * op(A)^{-1} * B.
+        subroutine dtrsm(side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb)
+            import :: dp
+            character, intent(in)    :: side, uplo, transa, diag
+            integer,   intent(in)    :: m, n, lda, ldb
+            real(dp),  intent(in)    :: alpha
+            real(dp),  intent(in)    :: a(lda, *)
+            real(dp),  intent(inout) :: b(ldb, *)
+        end subroutine dtrsm
+
+        ! Index of the entry of largest magnitude in dx(1:n) (1-based).
+        integer function idamax(n, dx, incx)
+            import :: dp
+            integer,  intent(in) :: n, incx
+            real(dp), intent(in) :: dx(*)
+        end function idamax
     end interface
 
 contains
 
-    ! Solve L * X = B in place: B(1:t, 1:r) is overwritten with X, where L is
+    ! Specialized triangular solve for the recursive LU drivers: the one DTRSM
+    ! case they ever issue -- side 'L', uplo 'L', trans 'N', diag 'U',
+    ! alpha = 1 -- computed in place, B := L^{-1} * B, with the
+    ! unit-lower-triangular L stored in the strictly lower part of A (the
+    ! diagonal and upper part are not read).
+    !
+    ! Motivation: vendor DTRSM is the weakest routine the recursion leans on.
+    ! On an Nvidia Grace with sequential ArmPL the measured square DTRSM runs
+    ! at 6.6-14 GFLOP/s for orders 16-50 while DGEMM does 20-30 GFLOP/s at the
+    ! same sizes -- and the recursion calls DTRSM almost exclusively on such
+    ! small triangles (orders 16, 32, 64, ...). So ltri_solve never hands a
+    ! small triangle to the BLAS: triangles of order <= LTRI_SOLVE_NB are
+    ! solved with the direct kernel below, and larger ones are split so that
+    ! all remaining work becomes one DGEMM per level (B2 := B2 - L21 * X1),
+    ! which the BLAS runs at matrix-multiply speed. This mirrors
+    ! TriangularSolve.jl (the solve behind RecursiveFactorization.jl) and
+    ! ReLAPACK's recursive xTRSM.
+    !
+    ! No argument checking is done (the callers validate once at their entry
+    ! points), there is no alpha, and no division either: the unit diagonal
+    ! makes the solve a pure sequence of rank-1 eliminations.
+    !
+    ! Solves L * X = B in place: B(1:t, 1:r) is overwritten with X, where L is
     ! the t-by-t unit lower triangle stored strictly below the diagonal of A.
     ! Equivalent to DTRSM('L','L','N','U', t, r, 1.0, A, lda, B, ldb).
     recursive subroutine ltri_solve(t, r, A, lda, B, ldb)
@@ -138,4 +174,4 @@ contains
         end do
     end subroutine ltri_solve_kernel
 
-end module reclu_ltri_solve
+end module reclu_blas

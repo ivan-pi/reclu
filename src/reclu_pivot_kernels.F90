@@ -8,6 +8,7 @@ module reclu_pivot_kernels
     !! benchmark (bench_idamax) can compare how compilers vectorize them; their
     !! shared semantics are pinned by test/test_find_pivot.F90.
     use iso_fortran_env, only: dp => real64
+    use reclu_blas, only: idamax
     implicit none
     private
 
@@ -25,14 +26,6 @@ module reclu_pivot_kernels
             import :: dp
             integer,  intent(in) :: n
             real(dp), intent(in) :: a(n)
-        end function
-    end interface
-
-    interface
-        integer function idamax(n, dx, incx)
-            import :: dp
-            integer,  intent(in) :: n, incx
-            real(dp), intent(in) :: dx(*)
         end function
     end interface
 

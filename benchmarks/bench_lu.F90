@@ -18,8 +18,8 @@
 program lu_bench
     use iso_fortran_env, only: dp => real64, int64
     use reclu, only: reclu_lu, reclu_lu_cxx, reclu_lu_flops
-    use reclu_recursive, only: reclu_rlu, dtrsm, dgemm
-    use reclu_ltri_solve, only: ltri_solve
+    use reclu_recursive, only: reclu_rlu
+    use reclu_blas, only: dtrsm, dgemm, ltri_solve
     use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps, fill_tiled
     implicit none
 
