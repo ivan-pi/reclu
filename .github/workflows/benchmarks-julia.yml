@@ -27,6 +27,14 @@ on:
         description: 'Additional flags appended to both the C++ and Fortran compiler flags'
         type: string
         default: ''
+      use_ispc:
+        description: 'Build libreclu with the experimental ISPC update kernels (ispc autodetects the target ISA)'
+        type: boolean
+        default: false
+      ispc_jbs:
+        description: 'ISPC column block width (JBS); blank = CMake default. Only used with use_ispc'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -52,9 +60,15 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install build dependencies
+        env:
+          USE_ISPC: ${{ inputs.use_ispc }}
         run: |
           sudo apt-get update
           sudo apt-get install -y gfortran g++ cmake ninja-build libopenblas-dev gnuplot
+          # ispc is only needed for the experimental update kernels; skip it
+          # otherwise. The build target ISA is left to ispc's autodetection.
+          [ "$USE_ISPC" = "true" ] && sudo apt-get install -y ispc
+          true
 
       - uses: julia-actions/setup-julia@v2
         with:
@@ -74,6 +88,8 @@ jobs:
           MARCH_NATIVE: ${{ inputs.march_native }}
           FAST_MATH: ${{ inputs.fast_math }}
           EXTRA_FLAGS: ${{ inputs.extra_flags }}
+          USE_ISPC: ${{ inputs.use_ispc }}
+          ISPC_JBS: ${{ inputs.ispc_jbs }}
         run: |
           flags=""
           [ "$MARCH_NATIVE" = "true" ] && flags="$flags -march=native"
@@ -81,8 +97,15 @@ jobs:
           flags="$flags $EXTRA_FLAGS"
           flags="$(echo "$flags" | xargs)"   # trim surrounding whitespace
           echo "Extra compiler flags: '${flags:-<none>}'"
+          # ispc target ISA is left to autodetection; only JBS is exposed here.
+          ispc_args=()
+          if [ "$USE_ISPC" = "true" ]; then
+            ispc_args+=(-DRECLU_USE_ISPC=ON)
+            [ -n "$ISPC_JBS" ] && ispc_args+=(-DRECLU_ISPC_JBS="$ISPC_JBS")
+          fi
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
-            -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_Fortran_FLAGS="$flags"
+            -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_Fortran_FLAGS="$flags" \
+            "${ispc_args[@]}"
           cmake --build build --config Release
 
       - name: Install Julia packages
@@ -96,11 +119,14 @@ jobs:
           MARCH_NATIVE: ${{ inputs.march_native }}
           FAST_MATH: ${{ inputs.fast_math }}
           EXTRA_FLAGS: ${{ inputs.extra_flags }}
+          USE_ISPC: ${{ inputs.use_ispc }}
+          ISPC_JBS: ${{ inputs.ispc_jbs }}
         run: |
           mkdir -p reclu-results-julia
           lscpu > reclu-results-julia/lscpu.txt
           { echo "march_native=$MARCH_NATIVE"; echo "fast_math=$FAST_MATH"; \
-            echo "extra_flags=$EXTRA_FLAGS"; } > reclu-results-julia/build-flags.txt
+            echo "extra_flags=$EXTRA_FLAGS"; echo "use_ispc=$USE_ISPC"; \
+            echo "ispc_jbs=$ISPC_JBS"; } > reclu-results-julia/build-flags.txt
           julia -e 'using InteractiveUtils, LinearAlgebra; versioninfo(verbose=true); println(); println("BLAS config: ", BLAS.get_config()); println("BLAS threads: ", BLAS.get_num_threads()); println("Julia threads: ", Threads.nthreads())' \
             > reclu-results-julia/julia-versioninfo.txt
 

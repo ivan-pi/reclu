@@ -74,3 +74,4 @@ reclu-results-*.tar.gz
 
 # generated plots
 *.png
+__pycache__/

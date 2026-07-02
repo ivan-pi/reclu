@@ -23,6 +23,27 @@ on:
         description: 'Extra C++ flags (blank = Release defaults)'
         type: string
         required: false
+      rank1_kernel:
+        description: 'Fortran rank-1 update kernel for the reclu line in bench_lu (dger_ispc needs use_ispc)'
+        type: choice
+        default: default
+        options:
+          - default
+          - dger_c
+          - dger_blas
+          - dger_dc
+          - dger_nested
+          - dger_col
+          - dger_forall
+          - dger_ispc
+      use_ispc:
+        description: 'Build the experimental ISPC update kernels (ispc autodetects the target ISA)'
+        type: boolean
+        default: false
+      ispc_jbs:
+        description: 'ISPC column block width (JBS); blank = CMake default. Only used with use_ispc'
+        type: string
+        required: false
       make_plots:
         description: 'Render the gnuplot plots (PNG) from the collected tables'
         type: boolean
@@ -40,9 +61,16 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install build dependencies
+        env:
+          USE_ISPC: ${{ inputs.use_ispc }}
         run: |
           sudo apt-get update
           sudo apt-get install -y gfortran g++ cmake ninja-build libopenblas-dev gnuplot
+          # ispc is only needed for the experimental update kernels; skip the
+          # extra package otherwise. The build target ISA is left to ispc's
+          # autodetection (the most capable ISA for the x86-64 runner).
+          [ "$USE_ISPC" = "true" ] && sudo apt-get install -y ispc
+          true
 
       # Inputs go through the environment, never interpolated into the script
       # text, so flag values with spaces (e.g. --fflags "-O3 -march=native")
@@ -57,12 +85,22 @@ jobs:
           MIN_TIME: ${{ inputs.min_time }}
           FFLAGS: ${{ inputs.fflags }}
           CXXFLAGS: ${{ inputs.cxxflags }}
+          RANK1_KERNEL: ${{ inputs.rank1_kernel }}
+          USE_ISPC: ${{ inputs.use_ispc }}
+          ISPC_JBS: ${{ inputs.ispc_jbs }}
         run: |
           args=(--no-archive --output reclu-results)
           [ "$QUICK" = "true" ] && args+=(--quick)
           [ -n "$MIN_TIME" ] && args+=(--min-time "$MIN_TIME")
           [ -n "$FFLAGS" ] && args+=(--fflags "$FFLAGS")
           [ -n "$CXXFLAGS" ] && args+=(--cxxflags "$CXXFLAGS")
+          # 'default' is the sentinel for "leave RECLU_RANK1_KERNEL unset".
+          [ -n "$RANK1_KERNEL" ] && [ "$RANK1_KERNEL" != "default" ] \
+            && args+=(--rank1-kernel "$RANK1_KERNEL")
+          if [ "$USE_ISPC" = "true" ]; then
+            args+=(--use-ispc)
+            [ -n "$ISPC_JBS" ] && args+=(--ispc-jbs "$ISPC_JBS")
+          fi
           python3 benchmarks/collect.py "${args[@]}"
 
       # Each plot_bench_<name>.gp turns reclu-results/data/<name>.dat into a PNG
