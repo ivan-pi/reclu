@@ -47,15 +47,16 @@ inline void rank1_strip_ispc(
     }
 }
 
-// Update the trailing panel of the factorization, matching the dger_c ABI:
+// Core trailing-panel update, matching the dger_c ABI:
 //
 //    A_ij -= x_i * y_j   for i = 0..m-1, j = 0..n-1
 //
 // with x the contiguous pivot column (incx = 1), y the pivot row (stride incy),
 // and A the trailing block in column-major order with leading dimension lda.
-// `export` gives the symbol C linkage; generic_lu.cpp declares the prototype
-// directly rather than relying on the ispc-generated header.
-export void dger_ispc(
+// Kept unexported so the exported entry points below can call it without ISPC
+// warning about ISPC-to-ISPC calls into an exported symbol; both `dger_ispc`
+// (C linkage) and `dger_ispc_` (Fortran ABI) are thin wrappers over this.
+static void dger_ispc_impl(
         uniform int m, uniform int n,
         const uniform double x[],         // pivot column, stride 1
         const uniform double y[],         // pivot row,    stride incy
@@ -84,15 +85,30 @@ export void dger_ispc(
         }
 }
 
+// C-linkage entry point. `export` gives the symbol C linkage; generic_lu.cpp
+// declares the prototype directly rather than relying on the ispc-generated
+// header. Delegates to the unexported core.
+export void dger_ispc(
+        uniform int m, uniform int n,
+        const uniform double x[],         // pivot column, stride 1
+        const uniform double y[],         // pivot row,    stride incy
+        uniform int incy,
+        uniform double A[],               // trailing block, column stride lda
+        uniform int lda)
+{
+    dger_ispc_impl(m, n, x, y, incy, A, lda);
+}
+
 // Fortran ABI adapter (gfortran's single trailing underscore): lets the external
 // subroutine `dger_ispc` be called straight from Fortran -- e.g. the bench_dger
 // driver -- with no bind(c) wrapper. Arguments arrive by reference in the kernel
-// order (m, n, A, lda, x, y, incy), mirroring dger_c_ in src/dger.cpp.
+// order (m, n, A, lda, x, y, incy), mirroring dger_c_ in src/dger.cpp. Delegates
+// to the unexported core so no exported symbol is called from ISPC.
 export void dger_ispc_(
         const uniform int * uniform m, const uniform int * uniform n,
         uniform double * uniform A, const uniform int * uniform lda,
         const uniform double * uniform x, const uniform double * uniform y,
         const uniform int * uniform incy)
 {
-    dger_ispc(*m, *n, x, y, *incy, A, *lda);
+    dger_ispc_impl(*m, *n, x, y, *incy, A, *lda);
 }
