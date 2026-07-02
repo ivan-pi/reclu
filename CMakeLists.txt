@@ -151,9 +151,20 @@ if(RECLU_USE_VECTORCLASS)
 endif()
 
 # --- LAPACK (optional) -------------------------------------------------------
+# reclu_relapack, the vendor-reliant driver, calls the LAPACK auxiliary DLASWP.
+# That symbol lives in LAPACK, which many bundled BLAS (OpenBLAS, ArmPL, MKL,
+# Accelerate) already provide -- but not all -- so link a LAPACK to the reclu
+# library when one is found, ensuring the symbol resolves for shared-library
+# builds (a static reclu leaves it to the final executable link). If no LAPACK
+# is found and the linked BLAS lacks DLASWP, only reclu_relapack is affected;
+# the all-reclu reclu_recursive path has no LAPACK dependency.
 find_package(LAPACK)
 if(LAPACK_FOUND)
     message(STATUS "LAPACK found: ${LAPACK_LIBRARIES}")
+    target_link_libraries(reclu PUBLIC ${LAPACK_LIBRARIES})
+else()
+    message(STATUS
+        "LAPACK not found; reclu_relapack needs DLASWP from the linked BLAS")
 endif()
 
 # --- Benchmarks --------------------------------------------------------------

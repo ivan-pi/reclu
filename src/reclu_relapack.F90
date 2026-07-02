@@ -10,27 +10,42 @@
 !
 ! The recursion is the Toledo (1997) scheme reclu_recursive already uses (the
 ! split functions are in fact identical); the distinguishing knob is ReLAPACK's
-! CROSSOVER (see DEFAULT_CROSSOVER below). To keep reclu's BLAS-only footprint,
-! the base case uses reclu_lu_nocheck in place of LAPACK's DGETF2 and reclu_recursive's
-! apply_perm (aliased to `laswp`) in place of DLASWP; `info` uses reclu_recursive's first-failure
-! bookkeeping for LAPACK-compatible singular detection. (Per-procedure docs
-! below cover each of these.)
+! CROSSOVER (see DEFAULT_CROSSOVER below). This is reclu's "lean on the vendor"
+! strategy: it replaces only the unblocked panel (reclu_lu_nocheck in place of
+! LAPACK's DGETF2) and otherwise calls the vendor library throughout -- the
+! level-3 DTRSM/DGEMM and the row interchange DLASWP -- unlike reclu_recursive,
+! which additionally substitutes reclu's own ltri_solve and apply_perm. `info`
+! uses first-failure bookkeeping for LAPACK-compatible singular detection.
+! (Per-procedure docs below cover each of these.)
 !
 ! Only double precision and the single-threaded path are implemented.
 module reclu_relapack
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use reclu, only: reclu_lu_nocheck
-    ! The batched row interchange is the same swap sequence as the recursive
-    ! kernel's apply_perm; reuse it here under ReLAPACK's original DLASWP name to
-    ! signal the lineage from the C library. Note apply_perm's argument order
-    ! (np, P, A, lda, ncol), which differs from LAPACK's DLASWP.
-    use reclu_recursive, only: laswp => apply_perm
+    ! The level-3 kernels come from reclu's shared BLAS surface; the row
+    ! interchange is the vendor LAPACK DLASWP, interfaced locally below (a
+    ! LAPACK, not BLAS, symbol -- it stays out of reclu_blas so that module
+    ! carries no LAPACK dependency). Together they keep this driver a faithful
+    ! BLAS/LAPACK-reliant counterpart to the all-reclu reclu_recursive.
     use reclu_blas, only: dtrsm, dgemm
     implicit none
     private
 
     public :: reclu_relapack_dgetrf
+
+    interface
+        ! LAPACK batched row interchange: for k = k1..k2 (stepping by the sign
+        ! of incx) swap row k with row ipiv(k) across all n columns of A. A
+        ! build that exercises this module must link a LAPACK that provides it
+        ! (most bundled BLAS -- OpenBLAS, ArmPL, MKL -- do).
+        subroutine dlaswp(n, a, lda, k1, k2, ipiv, incx)
+            import :: dp
+            integer,  intent(in)    :: n, lda, k1, k2, incx
+            integer,  intent(in)    :: ipiv(*)
+            real(dp), intent(inout) :: a(lda, *)
+        end subroutine dlaswp
+    end interface
 
     ! ReLAPACK's default crossover size (CROSSOVER in config.h). Column blocks of
     ! this width or narrower are factored by the unblocked panel kernel instead
@@ -87,7 +102,7 @@ contains
         ! row swaps to A_R, then U_R = L \ A_R via the unit-lower triangular solve.
         if (m < n) then
             rn = n - m
-            call laswp(m, ipiv, A(1, m+1), lda, rn)
+            call dlaswp(rn, A(1, m+1), lda, 1, m, ipiv, 1)
             call dtrsm('L', 'L', 'N', 'U', m, rn, 1.0_dp, A, lda, A(1, m+1), lda)
         end if
     end subroutine reclu_relapack_dgetrf
@@ -133,7 +148,7 @@ contains
         call dgetrf_rec(m, n1, A, lda, ipiv, info, crossover)
 
         ! apply pivots ipiv_T to A_R.
-        call laswp(n1, ipiv, A(1, n1+1), lda, n2)
+        call dlaswp(n2, A(1, n1+1), lda, 1, n1, ipiv, 1)
 
         ! A_TR = A_TL \ A_TR  (unit lower triangular solve in place).
         call dtrsm('L', 'L', 'N', 'U', n1, n2, 1.0_dp, A, lda, A(1, n1+1), lda)
@@ -149,7 +164,7 @@ contains
 
         ! apply pivots ipiv_B to A_BL, then shift the recorded pivots into this
         ! block's global frame.
-        call laswp(n2, ipiv(n1+1), A(n1+1, 1), lda, n1)
+        call dlaswp(n1, A(n1+1, 1), lda, 1, n2, ipiv(n1+1), 1)
         ipiv(n1+1:n) = ipiv(n1+1:n) + n1
     end subroutine dgetrf_rec
 

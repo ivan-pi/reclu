@@ -3,7 +3,9 @@
 ! Every external BLAS routine the library calls is declared here, once, with
 ! an explicit interface (dgemm, dtrsm, idamax), so the callers -- the
 ! recursive LU drivers, the pivot kernels -- share a single set of
-! declarations instead of each carrying its own interface block.
+! declarations instead of each carrying its own interface block. (The LAPACK
+! auxiliary DLASWP, used only by the vendor-reliant reclu_relapack driver,
+! deliberately stays in that module -- reclu_blas carries no LAPACK dependency.)
 !
 ! The module also hosts reclu's own replacements for BLAS routines whose
 ! vendor implementations fall short at the sizes the recursion produces.

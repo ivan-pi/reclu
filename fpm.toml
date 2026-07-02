@@ -12,7 +12,10 @@ keywords = ["lu", "factorization", "lapack", "blas", "linear-algebra"]
 auto-executables = false
 auto-tests = false
 auto-examples = false
-link = ["blas"]
+# lapack for the DLASWP called by reclu_relapack (the vendor-reliant driver);
+# blas for everything else. On systems whose BLAS already bundles LAPACK this
+# is redundant but harmless.
+link = ["blas", "lapack"]
 
 [preprocess]
 [preprocess.cpp]
