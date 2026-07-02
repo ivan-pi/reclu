@@ -20,8 +20,8 @@ program test_ltri_solve
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
-    use reclu_blas, only: ltri_solve, ltri_solve_rank1, ltri_solve_dot, &
-        ltri_solve_proc
+    use reclu_blas, only: ltri_solve, ltri_solve_blk, ltri_solve_rank1, &
+        ltri_solve_dot, ltri_solve_proc
     implicit none
 
     integer, parameter :: ts(*) = [1, 2, 3, 7, 8, 15, 16, 17, 24, 31, 32, &
@@ -37,6 +37,10 @@ program test_ltri_solve
             ! recursive driver and both direct kernels.
             call check_case("ltri_solve", ltri_solve, ts(it), rs(ir), pad=0)
             call check_case("ltri_solve", ltri_solve, ts(it), rs(ir), pad=7)
+            call check_case("ltri_solve_blk", ltri_solve_blk, &
+                ts(it), rs(ir), pad=0)
+            call check_case("ltri_solve_blk", ltri_solve_blk, &
+                ts(it), rs(ir), pad=7)
             call check_case("ltri_solve_rank1", ltri_solve_rank1, &
                 ts(it), rs(ir), pad=0)
             call check_case("ltri_solve_rank1", ltri_solve_rank1, &

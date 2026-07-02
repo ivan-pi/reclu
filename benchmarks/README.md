@@ -144,6 +144,67 @@ time, swapping the BLAS backend (`--bla-vendor`, `--blas-libraries`) shifts the
 ceiling visibly on the same plot. `plot_bench_lu.gp` plots them alongside the LU
 curves by default.
 
+## Triangular solve (`bench_ltri_solve`) and picking a strategy
+
+`bench_ltri_solve` times the one triangular-solve case the recursive LU issues
+— `DTRSM('L','L','N','U')`, unit-lower, in place — five ways: vendor `dtrsm`,
+reclu's recursive `ltri_solve` driver, the iterative blocked `ltri_solve_blk`
+(libflame `blk_var1`: fixed block rows, one DGEMM against the solved rows plus
+an unblocked kernel on the diagonal), and the two base-case kernels
+`ltri_solve_rank1` (right-looking, the default) and `ltri_solve_dot`
+(left-looking, register-accumulating, TriangularSolve.jl-style). A solve
+consumes its right-hand sides, so each batch runs over a pool of pre-filled B
+slices, each solved once (see the source header); the rate is the exact
+`(t-1)·t·r` unit-diagonal flop count. It is plotted by
+`plot_bench_ltri_solve.gp` (same conventions as `plot_bench_dger.gp`).
+
+```sh
+cmake -B build -DRECLU_BUILD_BENCHMARKS=ON
+cmake --build build
+./build/benchmarks/bench_ltri_solve 8 256 8 > ltri.dat
+gnuplot -c benchmarks/plot_bench_ltri_solve.gp ltri.dat   # -> ltri.png
+```
+
+**Fair comparison needs the vendor row on one core.** The `ltri_solve*` kernels
+are single-threaded, so a multi-threaded vendor `dtrsm` is one-core-vs-many. On
+Apple Accelerate (the only vendor here with a threading-mode switch)
+`bench_ltri_solve` pins single-threaded by default, like `bench_lu`; override
+with `BENCH_LTRI_ACCELERATE_THREADING=multi`. For other BLAS, run the whole
+benchmark single-threaded (e.g. `OMP_NUM_THREADS=1`,
+`OPENBLAS_NUM_THREADS=1`) or the `dtrsm` row is not comparable to the rest.
+
+**The `dtrsm` vs `ltri_solve` crossover is entirely BLAS-dependent, and it
+picks the LU strategy.** Two measured extremes (single-threaded):
+
+- **Sequential ArmPL (Nvidia Grace)**: vendor DTRSM is weak at the small
+  triangle orders the recursion produces (6.6–14 GFLOP/s at orders 16–50,
+  vs DGEMM's 20–30), so `ltri_solve` wins and the all-reclu `reclu_recursive`
+  path is fastest. Build with `RECLU_LTRI_XOVER=0` (never delegate; the
+  default).
+- **Apple Accelerate (M2 Pro)**: the vendor DTRSM beats the hand kernels at
+  essentially every order, so on this backend `reclu_relapack` (which calls
+  vendor DTRSM/DGEMM/DLASWP throughout) is the better driver, or build
+  `reclu_recursive` with a low `RECLU_LTRI_XOVER` so every solve above the base
+  kernel goes straight to DTRSM. (Take any single spectacular number with care:
+  vendor BLAS on Apple silicon dispatches to size-specific code paths, so the
+  curve is not monotonic — read the crossover as a trend, not off one point.)
+
+Three compile-time knobs (CMake cache variables) tune this without touching
+source:
+
+| Variable            | Effect                                                         |
+| ------------------- | -------------------------------------------------------------- |
+| `RECLU_LTRI_KERNEL` | base-case kernel: `ltri_solve_rank1` (default) or `ltri_solve_dot` |
+| `RECLU_LTRI_XOVER`  | triangle order at/above which `ltri_solve` calls vendor DTRSM (`0` = never) |
+| `RECLU_LTRI_BLK`    | block-row width for the iterative `ltri_solve_blk` (default 16) |
+
+Read the crossover straight off this benchmark — the size where the `dtrsm`
+row overtakes `ltri_solve` — and set `-DRECLU_LTRI_XOVER` to it:
+
+```sh
+cmake -B build -DRECLU_LTRI_XOVER=64 -DRECLU_LTRI_KERNEL=ltri_solve_rank1
+```
+
 ## Leading-dimension alignment (`BENCH_LU_PAD`)
 
 Column alignment is a known source of measurement bias for the SIMD kernels, so

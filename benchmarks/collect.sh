@@ -288,16 +288,20 @@ if [ "$quick" -eq 1 ]; then
     lu_range="8 384 32"
     dger_range="32 512 96"     # 32,128,224,320,416,512
     idamax_range="32 512 96"
+    ltri_range="8 128 16"      # 8,24,...,120
 else
     lu_range="8 500 16"        # 8,24,...,488 (matches the built-in default)
     dger_range=""              # bench_dger uses its own default sweep
     idamax_range=""            # bench_idamax* use their own default sweep
+    ltri_range="8 256 8"       # dense sweep to locate the dtrsm crossover
 fi
 
 # shellcheck disable=SC2086
 run bench_lu        "$bench_bin/bench_lu"        --min-time "$min_time" $lu_range
 # shellcheck disable=SC2086
 run bench_dger      "$bench_bin/bench_dger"      --min-time "$min_time" $dger_range
+# shellcheck disable=SC2086
+run bench_ltri_solve "$bench_bin/bench_ltri_solve" --min-time "$min_time" $ltri_range
 # shellcheck disable=SC2086
 run bench_idamax    "$bench_bin/bench_idamax"    --min-time "$min_time" $idamax_range
 # shellcheck disable=SC2086

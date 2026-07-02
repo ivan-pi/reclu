@@ -28,25 +28,6 @@ if(LAPACK_FOUND)
     target_compile_definitions(bench_lu PRIVATE RECLU_BENCH_HAS_LAPACK=1)
 endif()
 
-# Apple Accelerate ships a threading-control API (BLASSetThreading /
-# BLASGetThreading, declared in <Accelerate/.../thread_api.h>). When Accelerate
-# is the BLAS backend, define a macro so bench_lu can pin the threading mode for
-# reproducible timings instead of leaving it to Accelerate's runtime default.
-# No extra linking is needed -- the symbols come in with the Accelerate
-# framework that BLAS::BLAS already pulls in; bench_lu just declares the
-# bind(c) interface itself.
-#
-# Detection: FindBLAS resolves Accelerate with find_library(NAMES Accelerate),
-# so BLAS_LIBRARIES holds the framework path (".../Accelerate.framework"), which
-# the regex matches. We also honour an explicit -DBLA_VENDOR=Apple pin, which is
-# the deterministic signal of intent and does not depend on a path string.
-if(BLAS_LIBRARIES MATCHES "Accelerate" OR BLA_VENDOR MATCHES "Apple")
-    target_compile_definitions(bench_lu PRIVATE RECLU_BENCH_HAS_ACCELERATE=1)
-    # For #include "accelerate_thread_api.inc" (the bind(c) threading interface).
-    target_include_directories(bench_lu PRIVATE ${PROJECT_SOURCE_DIR}/src)
-    message(STATUS "bench_lu: Apple Accelerate threading control enabled")
-endif()
-
 add_executable(bench_crossover bench_crossover.F90)
 target_link_libraries(bench_crossover PRIVATE reclu)
 
@@ -57,6 +38,28 @@ endif()
 
 add_executable(bench_ltri_solve bench_ltri_solve.F90)
 target_link_libraries(bench_ltri_solve PRIVATE reclu)
+
+# Apple Accelerate ships a threading-control API (BLASSetThreading /
+# BLASGetThreading, declared in <Accelerate/.../thread_api.h>). When Accelerate
+# is the BLAS backend, define a macro so the benchmarks that time vendor BLAS
+# against reclu's single-threaded kernels (bench_lu, bench_ltri_solve) can pin
+# the threading mode -- otherwise the vendor rows run multi-threaded (one core
+# vs many). No extra linking is needed: the symbols come in with the Accelerate
+# framework that BLAS::BLAS already pulls in; the benchmarks declare the bind(c)
+# interface themselves (src/accelerate_thread_api.inc).
+#
+# Detection: FindBLAS resolves Accelerate with find_library(NAMES Accelerate),
+# so BLAS_LIBRARIES holds the framework path (".../Accelerate.framework"), which
+# the regex matches. We also honour an explicit -DBLA_VENDOR=Apple pin, which is
+# the deterministic signal of intent and does not depend on a path string.
+if(BLAS_LIBRARIES MATCHES "Accelerate" OR BLA_VENDOR MATCHES "Apple")
+    foreach(_t bench_lu bench_ltri_solve)
+        target_compile_definitions(${_t} PRIVATE RECLU_BENCH_HAS_ACCELERATE=1)
+        target_include_directories(${_t} PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    endforeach()
+    message(STATUS
+        "bench_lu, bench_ltri_solve: Apple Accelerate threading control enabled")
+endif()
 
 add_executable(bench_idamax bench_idamax.F90)
 target_link_libraries(bench_idamax PRIVATE reclu)

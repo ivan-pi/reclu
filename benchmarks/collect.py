@@ -35,16 +35,20 @@ FORTRAN_CANDIDATES = (
 )
 CXX_CANDIDATES = ("c++", "g++", "clang++", "icpx", "clang-cl")
 
-BENCHMARKS = ("bench_lu", "bench_dger", "bench_idamax", "bench_idamax_tri")
+BENCHMARKS = ("bench_lu", "bench_dger", "bench_ltri_solve",
+              "bench_idamax", "bench_idamax_tri")
 
 # Positional START STOP STRIDE range per benchmark (empty -> built-in default).
 QUICK_RANGES = {
     "bench_lu": ("8", "384", "32"),
     "bench_dger": ("32", "512", "96"),
+    "bench_ltri_solve": ("8", "128", "16"),
     "bench_idamax": ("32", "512", "96"),
     "bench_idamax_tri": ("32", "512", "96"),
 }
-FULL_RANGES = {"bench_lu": ("8", "500", "16")}  # others use their own default sweep
+# Others use their own default sweep; ltri gets a dense sweep to locate the
+# dtrsm crossover.
+FULL_RANGES = {"bench_lu": ("8", "500", "16"), "bench_ltri_solve": ("8", "256", "8")}
 
 
 def log(message):

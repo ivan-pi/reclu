@@ -38,6 +38,16 @@
 #ifndef RECLU_LTRI_XOVER
 #define RECLU_LTRI_XOVER 0
 #endif
+!
+! ltri_solve_blk is an alternative to the recursive ltri_solve: an iterative
+! *blocked* solve in the libflame mould (FLA_Trsm_lln_blk_var1), sweeping the
+! triangle in fixed RECLU_LTRI_BLK-wide block rows, each a single optimized
+! DGEMM against the already-solved rows followed by an unblocked kernel on the
+! b-by-b diagonal. It exists to be benchmarked against the recursion; the block
+! width is this knob.
+#ifndef RECLU_LTRI_BLK
+#define RECLU_LTRI_BLK 16
+#endif
 module reclu_blas
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
@@ -51,6 +61,7 @@ module reclu_blas
     ! its two direct kernels, and their common interface (for benchmarks/tests
     ! that take the kernels as procedure arguments).
     public :: ltri_solve
+    public :: ltri_solve_blk
     public :: ltri_solve_rank1, ltri_solve_dot
     public :: ltri_solve_proc
 
@@ -78,6 +89,11 @@ module reclu_blas
     ! <= 0 disables delegation; the comparison against it then folds away at
     ! compile time, so the recursion path pays nothing for the knob.
     integer, parameter :: LTRI_SOLVE_XOVER = RECLU_LTRI_XOVER
+
+    ! Block-row width for the iterative blocked solve ltri_solve_blk. (Named
+    ! _BSIZE, not _BLK, so it does not collide with the ltri_solve_blk
+    ! procedure -- Fortran identifiers are case-insensitive.)
+    integer, parameter :: LTRI_SOLVE_BSIZE = RECLU_LTRI_BLK
 
     interface
         ! General matrix-matrix product: C := alpha*op(A)*op(B) + beta*C.
@@ -179,6 +195,49 @@ contains
             A(t1+1, 1), lda, B, ldb, 1.0_dp, B(t1+1, 1), ldb)
         call ltri_solve(t2, r, A(t1+1, t1+1), lda, B(t1+1, 1), ldb)
     end subroutine ltri_solve
+
+    ! Iterative blocked solve, libflame's left-looking FLA_Trsm_lln_blk_var1.
+    ! Same result and interface as ltri_solve; a different shape of the same
+    ! unblocked+DGEMM combination, kept as a sibling so bench_ltri_solve can
+    ! weigh it against the recursion.
+    !
+    ! Partition L into LTRI_SOLVE_BLK-wide block rows and sweep top to bottom.
+    ! For the block at rows [i : i+b-1], with all rows above it (1 : i-1)
+    ! already solved:
+    !
+    !   [ L00  0  ] [ X0 ]   [ B0 ]        X0 known
+    !   [ L10 L11 ] [ X1 ] = [ B1 ]   =>   L11 X1 = B1 - L10 X0
+    !
+    !   B1 := B1 - L10 * X0          one DGEMM, (b x r) -= (b x i-1)(i-1 x r)
+    !   X1 := tril(L11) \ B1         one unblocked kernel on the b x b diagonal
+    !
+    ! "Left-looking": the growing DGEMM gathers every prior contribution into
+    ! B1 in one shot before the diagonal solve, so each B block is written once
+    ! (unlike the recursion / right-looking form, which revisits trailing rows
+    ! at every level). The DGEMM's reduction dimension K = i-1 grows toward t,
+    ! so the bulk of the work lands in large, DGEMM-friendly calls; only the
+    ! b x b diagonal ever touches the level-2 kernel. To get the right-looking
+    ! var2 instead, solve the diagonal first and DGEMM the rows *below*.
+    subroutine ltri_solve_blk(t, r, A, lda, B, ldb)
+        integer, intent(in) :: t, r, lda, ldb
+        real(dp), intent(in)    :: A(lda,*)
+        real(dp), intent(inout) :: B(ldb,*)
+
+        integer :: i, bs
+
+        if (t <= 0 .or. r <= 0) return
+
+        do i = 1, t, LTRI_SOLVE_BSIZE
+            bs = min(LTRI_SOLVE_BSIZE, t - i + 1)
+            if (i > 1) then
+                ! B1 := B1 - L10 * X0  (X0 = already-solved rows 1:i-1).
+                call dgemm('N', 'N', bs, r, i - 1, -1.0_dp, &
+                    A(i, 1), lda, B, ldb, 1.0_dp, B(i, 1), ldb)
+            end if
+            ! X1 := tril(L11) \ B1 on the bs x bs diagonal block.
+            call RECLU_LTRI_KERNEL(bs, r, A(i, i), lda, B(i, 1), ldb)
+        end do
+    end subroutine ltri_solve_blk
 
     ! Split point for the recursion: round t down to a multiple of 8, same
     ! formula as reclu_recursive's nsplit. Only reached for t > LTRI_SOLVE_NB.

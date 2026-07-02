@@ -46,6 +46,11 @@ set(RECLU_LTRI_KERNEL "ltri_solve_rank1" CACHE STRING
 set(RECLU_LTRI_XOVER "0" CACHE STRING
     "Order at/above which ltri_solve calls vendor DTRSM (0 = never)")
 
+# Block-row width for the iterative blocked solve ltri_solve_blk (the libflame
+# blk_var1 alternative to the recursive ltri_solve); tuned via bench_ltri_solve.
+set(RECLU_LTRI_BLK "16" CACHE STRING
+    "Block-row width for the iterative blocked ltri_solve_blk")
+
 # Use the architecture-opaque C dger_c kernel (AVX2/NEON/scalar, selected in
 # dger.hpp) for the *C++* LU trailing-submatrix update, in place of the
 # #pragma omp simd loop in generic_lu.cpp. Turn OFF -- together with
@@ -124,6 +129,8 @@ target_compile_definitions(reclu PRIVATE RECLU_RANK1_UPDATE=${RECLU_RANK1_KERNEL
 target_compile_definitions(reclu PRIVATE RECLU_LTRI_KERNEL=${RECLU_LTRI_KERNEL})
 # ltri_solve -> vendor DTRSM crossover order (see RECLU_LTRI_XOVER above).
 target_compile_definitions(reclu PRIVATE RECLU_LTRI_XOVER=${RECLU_LTRI_XOVER})
+# ltri_solve_blk block-row width (see RECLU_LTRI_BLK above).
+target_compile_definitions(reclu PRIVATE RECLU_LTRI_BLK=${RECLU_LTRI_BLK})
 
 # --- Experimental ISPC kernels -----------------------------------------------
 if(RECLU_USE_ISPC)
