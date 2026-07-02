@@ -1,6 +1,9 @@
 ! Unit tests for ltri_solve (reclu_blas), the specialized in-place
 ! unit-lower triangular solve replacing DTRSM('L','L','N','U', t, r, 1.0, ...)
-! in the recursive LU drivers.
+! in the recursive LU drivers, and for both of its direct kernels
+! (ltri_solve_rank1, ltri_solve_dot), which are complete solves in their own
+! right and are checked over the full size sweep, not just the base-case
+! orders.
 !
 ! Checks, over a sweep of triangle orders t (direct-kernel sizes, recursion
 ! sizes, ragged and power-of-two) and RHS counts r:
@@ -17,7 +20,8 @@ program test_ltri_solve
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan
-    use reclu_blas, only: ltri_solve
+    use reclu_blas, only: ltri_solve, ltri_solve_rank1, ltri_solve_dot, &
+        ltri_solve_proc
     implicit none
 
     integer, parameter :: ts(*) = [1, 2, 3, 7, 8, 15, 16, 17, 24, 31, 32, &
@@ -29,8 +33,18 @@ program test_ltri_solve
 
     do it = 1, size(ts)
         do ir = 1, size(rs)
-            call check_case(ts(it), rs(ir), pad=0)   ! tight leading dimensions
-            call check_case(ts(it), rs(ir), pad=7)   ! sub-block strides
+            ! Tight leading dimensions and sub-block strides, for the
+            ! recursive driver and both direct kernels.
+            call check_case("ltri_solve", ltri_solve, ts(it), rs(ir), pad=0)
+            call check_case("ltri_solve", ltri_solve, ts(it), rs(ir), pad=7)
+            call check_case("ltri_solve_rank1", ltri_solve_rank1, &
+                ts(it), rs(ir), pad=0)
+            call check_case("ltri_solve_rank1", ltri_solve_rank1, &
+                ts(it), rs(ir), pad=7)
+            call check_case("ltri_solve_dot", ltri_solve_dot, &
+                ts(it), rs(ir), pad=0)
+            call check_case("ltri_solve_dot", ltri_solve_dot, &
+                ts(it), rs(ir), pad=7)
         end do
     end do
 
@@ -38,7 +52,9 @@ program test_ltri_solve
 
 contains
 
-    subroutine check_case(t, r, pad)
+    subroutine check_case(name, solve, t, r, pad)
+        character(len=*), intent(in) :: name
+        procedure(ltri_solve_proc) :: solve
         integer, intent(in) :: t, r, pad
 
         real(dp), allocatable :: A(:,:), B(:,:), Bref(:,:), Bpad(:,:)
@@ -80,7 +96,7 @@ contains
             end do
         end do
 
-        call ltri_solve(t, r, A, lda, B, ldb)
+        call solve(t, r, A, lda, B, ldb)
 
         ! 1./2. Agreement with the reference (NaN from a stray read of the
         ! seeded entries fails this comparison too). The recursion sums in
@@ -90,8 +106,9 @@ contains
         do j = 1, r
             do i = 1, t
                 if (.not. (abs(B(i, j) - Bref(i, j)) <= tol)) then
-                    print *, "mismatch: t=", t, " r=", r, " pad=", pad, &
-                        " at (", i, ",", j, "): ", B(i, j), " vs ", Bref(i, j)
+                    print *, "mismatch in ", name, ": t=", t, " r=", r, &
+                        " pad=", pad, " at (", i, ",", j, "): ", B(i, j), &
+                        " vs ", Bref(i, j)
                     error stop 1
                 end if
             end do

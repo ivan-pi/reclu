@@ -11,6 +11,17 @@
 ! standing in for the one DTRSM case the LU drivers issue. Keeping the
 ! replacements next to the interfaces they shadow makes the substitution
 ! explicit: a caller picks `dtrsm` or `ltri_solve` from the same shelf.
+!
+! The base-case kernel of ltri_solve is selected at compile time via the
+! RECLU_LTRI_KERNEL macro (mirroring RECLU_RANK1_UPDATE for the LU panel):
+!   ltri_solve_rank1   right-looking rank-1 eliminations   [default]
+!   ltri_solve_dot     left-looking dot-product form (TriangularSolve.jl-style
+!                      register accumulation, one store per element)
+! Both are complete solves in their own right and stay public so the
+! micro-benchmark (bench_ltri_solve) and the unit tests can compare them.
+#ifndef RECLU_LTRI_KERNEL
+#define RECLU_LTRI_KERNEL ltri_solve_rank1
+#endif
 module reclu_blas
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
@@ -20,8 +31,24 @@ module reclu_blas
     ! External BLAS routines (explicit interfaces below).
     public :: dgemm, dtrsm, idamax
     ! reclu's specialized unit-lower triangular solve (replaces the DTRSM
-    ! 'L','L','N','U', alpha = 1 case; see the header comment on the routine).
+    ! 'L','L','N','U', alpha = 1 case; see the header comment on the routine),
+    ! its two direct kernels, and their common interface (for benchmarks/tests
+    ! that take the kernels as procedure arguments).
     public :: ltri_solve
+    public :: ltri_solve_rank1, ltri_solve_dot
+    public :: ltri_solve_proc
+
+    abstract interface
+        ! Common shape of ltri_solve and its direct kernels: solve L * X = B in
+        ! place, L the t-by-t unit lower triangle stored strictly below the
+        ! diagonal of A.
+        subroutine ltri_solve_proc(t, r, A, lda, B, ldb)
+            import :: dp
+            integer, intent(in) :: t, r, lda, ldb
+            real(dp), intent(in)    :: A(lda,*)
+            real(dp), intent(inout) :: B(ldb,*)
+        end subroutine ltri_solve_proc
+    end interface
 
     ! Triangle order at or below which ltri_solve's direct kernel runs. 16
     ! matches the recursion's own splits (nsplit rounds to multiples of 8, so
@@ -74,8 +101,9 @@ contains
     ! same sizes -- and the recursion calls DTRSM almost exclusively on such
     ! small triangles (orders 16, 32, 64, ...). So ltri_solve never hands a
     ! small triangle to the BLAS: triangles of order <= LTRI_SOLVE_NB are
-    ! solved with the direct kernel below, and larger ones are split so that
-    ! all remaining work becomes one DGEMM per level (B2 := B2 - L21 * X1),
+    ! solved with one of the direct kernels below (RECLU_LTRI_KERNEL picks
+    ! which), and larger ones are split so that all remaining work becomes
+    ! one DGEMM per level (B2 := B2 - L21 * X1),
     ! which the BLAS runs at matrix-multiply speed. This mirrors
     ! TriangularSolve.jl (the solve behind RecursiveFactorization.jl) and
     ! ReLAPACK's recursive xTRSM.
@@ -97,7 +125,8 @@ contains
         if (t <= 0 .or. r <= 0) return
 
         if (t <= LTRI_SOLVE_NB) then
-            call ltri_solve_kernel(t, r, A, lda, B, ldb)
+            ! Direct kernel, selected at compile time (RECLU_LTRI_KERNEL).
+            call RECLU_LTRI_KERNEL(t, r, A, lda, B, ldb)
             return
         end if
 
@@ -128,18 +157,22 @@ contains
         end if
     end function tsplit
 
-    ! Direct forward substitution for a triangle of order t <= LTRI_SOLVE_NB.
+    ! Direct forward substitution, right-looking (eager rank-1) form.
     !
-    ! Right-looking form over JB-wide blocks of right-hand-side columns: for
-    ! each pivot row k the block rows below are updated with a rank-1
-    ! elimination, B(k+1:t, j:j+JB-1) -= A(k+1:t, k) * B(k, j:j+JB-1). The
-    ! inner loop runs down a contiguous column (unit stride in both A and B)
-    ! so it vectorizes, and the JB pivot-row values are scalars the compiler
-    ! keeps in registers, giving JB independent FMA chains per vector of rows
-    ! and amortizing each A(i,k) load over JB columns. JB is a tuning knob;
-    ! this kernel is also the slot where a NEON micro-kernel (a la dger_c)
-    ! goes if the compiler's code proves not good enough.
-    subroutine ltri_solve_kernel(t, r, A, lda, B, ldb)
+    ! Works for any order t but is meant for t <= LTRI_SOLVE_NB. Over JB-wide
+    ! blocks of right-hand-side columns: for each pivot row k the block rows
+    ! below are updated with a rank-1 elimination,
+    ! B(k+1:t, j:j+JB-1) -= A(k+1:t, k) * B(k, j:j+JB-1). The inner loop runs
+    ! down a contiguous column (unit stride in both A and B) so it vectorizes,
+    ! and the JB pivot-row values are scalars the compiler keeps in registers,
+    ! giving JB independent FMA chains per vector of rows and amortizing each
+    ! A(i,k) load over JB columns. The cost of the eager form: every B element
+    ! is read *and written* back once per pivot above it (~t/2 read-modify-
+    ! write sweeps per element); ltri_solve_dot below trades exactly this
+    ! away. JB is a tuning knob; this kernel is also the slot where a NEON
+    ! micro-kernel (a la dger_c) goes if the compiler's code proves not good
+    ! enough.
+    subroutine ltri_solve_rank1(t, r, A, lda, B, ldb)
         integer, intent(in) :: t, r, lda, ldb
         real(dp), intent(in)    :: A(lda,*)
         real(dp), intent(inout) :: B(ldb,*)
@@ -172,6 +205,104 @@ contains
                 end do
             end do
         end do
-    end subroutine ltri_solve_kernel
+    end subroutine ltri_solve_rank1
+
+    ! Direct forward substitution, left-looking (lazy, dot-product) form --
+    ! the strategy of TriangularSolve.jl's ldiv! kernels, in portable Fortran.
+    !
+    ! The solution rows are produced in RB-row blocks held in local
+    ! accumulators (x0..x3, one RB-vector per RHS column of the JB-wide
+    ! sweep). For each block:
+    !   1. load the B block into the accumulators (its only full read);
+    !   2. dot phase: fold in the updates from ALL previously solved rows,
+    !      x -= A(rows, k) * B(k, col) for k < block start -- columns of A are
+    !      read contiguously, the solved B row values are scalar broadcasts,
+    !      and the accumulators never leave the register file;
+    !   3. substitute within the RB x RB diagonal block on the accumulators;
+    !   4. store the finished block (its only write).
+    ! So each B element makes one load/store round trip instead of the ~t/2
+    ! read-modify-write sweeps of the rank-1 form: same flops, about a third
+    ! of the memory micro-ops, and the substitution recurrence runs through
+    ! registers rather than store-to-load forwarding. RB and JB are tuning
+    ! knobs; RB=8 keeps each accumulator at 4 NEON (2 AVX2) vector registers,
+    ! 16 (8) in total for the block.
+    subroutine ltri_solve_dot(t, r, A, lda, B, ldb)
+        integer, intent(in) :: t, r, lda, ldb
+        real(dp), intent(in)    :: A(lda,*)
+        real(dp), intent(inout) :: B(ldb,*)
+
+        integer, parameter :: RB = 8
+        integer, parameter :: JB = 4
+        real(dp) :: x0(RB), x1(RB), x2(RB), x3(RB)
+        real(dp) :: b0, b1, b2, b3
+        integer :: i0, ib, i, j, k, kk, jend
+
+        jend = r - mod(r, JB)
+        do j = 1, jend, JB
+            do i0 = 1, t, RB
+                ib = min(RB, t - i0 + 1)
+                do i = 1, ib
+                    x0(i) = B(i0+i-1, j)
+                    x1(i) = B(i0+i-1, j+1)
+                    x2(i) = B(i0+i-1, j+2)
+                    x3(i) = B(i0+i-1, j+3)
+                end do
+                do k = 1, i0 - 1
+                    b0 = B(k, j)
+                    b1 = B(k, j+1)
+                    b2 = B(k, j+2)
+                    b3 = B(k, j+3)
+                    do i = 1, ib
+                        x0(i) = x0(i) - A(i0+i-1, k) * b0
+                        x1(i) = x1(i) - A(i0+i-1, k) * b1
+                        x2(i) = x2(i) - A(i0+i-1, k) * b2
+                        x3(i) = x3(i) - A(i0+i-1, k) * b3
+                    end do
+                end do
+                do kk = 1, ib - 1
+                    b0 = x0(kk)
+                    b1 = x1(kk)
+                    b2 = x2(kk)
+                    b3 = x3(kk)
+                    do i = kk + 1, ib
+                        x0(i) = x0(i) - A(i0+i-1, i0+kk-1) * b0
+                        x1(i) = x1(i) - A(i0+i-1, i0+kk-1) * b1
+                        x2(i) = x2(i) - A(i0+i-1, i0+kk-1) * b2
+                        x3(i) = x3(i) - A(i0+i-1, i0+kk-1) * b3
+                    end do
+                end do
+                do i = 1, ib
+                    B(i0+i-1, j)   = x0(i)
+                    B(i0+i-1, j+1) = x1(i)
+                    B(i0+i-1, j+2) = x2(i)
+                    B(i0+i-1, j+3) = x3(i)
+                end do
+            end do
+        end do
+
+        do j = jend + 1, r
+            do i0 = 1, t, RB
+                ib = min(RB, t - i0 + 1)
+                do i = 1, ib
+                    x0(i) = B(i0+i-1, j)
+                end do
+                do k = 1, i0 - 1
+                    b0 = B(k, j)
+                    do i = 1, ib
+                        x0(i) = x0(i) - A(i0+i-1, k) * b0
+                    end do
+                end do
+                do kk = 1, ib - 1
+                    b0 = x0(kk)
+                    do i = kk + 1, ib
+                        x0(i) = x0(i) - A(i0+i-1, i0+kk-1) * b0
+                    end do
+                end do
+                do i = 1, ib
+                    B(i0+i-1, j) = x0(i)
+                end do
+            end do
+        end do
+    end subroutine ltri_solve_dot
 
 end module reclu_blas

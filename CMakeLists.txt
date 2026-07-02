@@ -32,6 +32,14 @@ option(RECLU_EXPORT_LAPACK_SYMBOLS
 set(RECLU_RANK1_KERNEL "dger_c" CACHE STRING
     "Rank-1 trailing-update kernel for the unblocked LU (dger_c, dger_blas, dger_dc, dger_nested, dger_col, dger_forall)")
 
+# Compile-time selection of ltri_solve's direct (base-case) kernel in
+# src/reclu_blas.F90. Both variants are timed by bench_ltri_solve. Valid names:
+#   ltri_solve_rank1  right-looking rank-1 eliminations               [default]
+#   ltri_solve_dot    left-looking dot-product form (register accumulation,
+#                     one store per element, TriangularSolve.jl-style)
+set(RECLU_LTRI_KERNEL "ltri_solve_rank1" CACHE STRING
+    "Direct base-case kernel for ltri_solve (ltri_solve_rank1, ltri_solve_dot)")
+
 # Use the architecture-opaque C dger_c kernel (AVX2/NEON/scalar, selected in
 # dger.hpp) for the *C++* LU trailing-submatrix update, in place of the
 # #pragma omp simd loop in generic_lu.cpp. Turn OFF -- together with
@@ -106,6 +114,8 @@ if(RECLU_USE_DGER_C)
 endif()
 # Fortran rank-1 trailing-update kernel (see RECLU_RANK1_KERNEL above).
 target_compile_definitions(reclu PRIVATE RECLU_RANK1_UPDATE=${RECLU_RANK1_KERNEL})
+# ltri_solve base-case kernel (see RECLU_LTRI_KERNEL above).
+target_compile_definitions(reclu PRIVATE RECLU_LTRI_KERNEL=${RECLU_LTRI_KERNEL})
 
 # --- Experimental ISPC kernels -----------------------------------------------
 if(RECLU_USE_ISPC)

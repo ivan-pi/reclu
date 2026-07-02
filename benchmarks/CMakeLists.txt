@@ -55,6 +55,9 @@ if(LAPACK_FOUND)
     target_compile_definitions(bench_crossover PRIVATE RECLU_BENCH_HAS_LAPACK=1)
 endif()
 
+add_executable(bench_ltri_solve bench_ltri_solve.F90)
+target_link_libraries(bench_ltri_solve PRIVATE reclu)
+
 add_executable(bench_idamax bench_idamax.F90)
 target_link_libraries(bench_idamax PRIVATE reclu)
 
@@ -63,7 +66,8 @@ target_link_libraries(bench_idamax_tri PRIVATE reclu)
 
 # These benchmarks consume the shared size-range parser module. Linking the
 # object library pulls in its objects and the module include path.
-foreach(_t bench_lu bench_crossover bench_dger bench_idamax bench_idamax_tri)
+foreach(_t bench_lu bench_crossover bench_dger bench_ltri_solve bench_idamax
+        bench_idamax_tri)
     target_link_libraries(${_t} PRIVATE reclu_benchmark_utils)
 endforeach()
 
