@@ -40,15 +40,19 @@ add_executable(bench_ltri_solve bench_ltri_solve.F90)
 target_link_libraries(bench_ltri_solve PRIVATE reclu)
 
 # configure_accelerate_threading (in reclu_benchmark_utils) pins the vendor BLAS
-# threading mode; it needs the vendor's threading-control API, which only Apple
-# Accelerate exposes. Enable it when Accelerate is the backend -- detected via
-# the framework path FindBLAS puts in BLAS_LIBRARIES, or an explicit
-# -DBLA_VENDOR=Apple. No extra linking: the symbols arrive with the Accelerate
-# framework BLAS::BLAS already pulls in.
+# threading mode at runtime. Vendors expose threading differently -- a thread
+# count via an environment variable (OpenBLAS, MKL) or separate sequential and
+# threaded libraries; this helper covers Apple Accelerate, which instead has a
+# runtime BLASSetThreading switch (see src/accelerate_thread_api.inc). Enable it
+# when Accelerate is the backend -- detected via the framework path FindBLAS puts
+# in BLAS_LIBRARIES, or an explicit -DBLA_VENDOR=Apple. No extra linking: the
+# symbols arrive with the Accelerate framework BLAS::BLAS already pulls in.
 if(BLAS_LIBRARIES MATCHES "Accelerate" OR BLA_VENDOR MATCHES "Apple")
     target_compile_definitions(reclu_benchmark_utils
         PRIVATE RECLU_BENCH_HAS_ACCELERATE=1)
-    message(STATUS "reclu_benchmark_utils: vendor BLAS threading control enabled")
+    target_include_directories(reclu_benchmark_utils
+        PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    message(STATUS "reclu_benchmark_utils: Accelerate threading control enabled")
 endif()
 
 add_executable(bench_idamax bench_idamax.F90)

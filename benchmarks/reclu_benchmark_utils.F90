@@ -6,9 +6,6 @@ module reclu_benchmark_utils
     !! the vendor-BLAS threading pin used by the drivers that compare against a
     !! vendor kernel (configure_accelerate_threading).
     use iso_fortran_env, only: dp => real64
-#ifdef RECLU_BENCH_HAS_ACCELERATE
-    use, intrinsic :: iso_c_binding, only: c_int
-#endif
     implicit none
     private
 
@@ -16,21 +13,10 @@ module reclu_benchmark_utils
     public :: configure_accelerate_threading
 
 #ifdef RECLU_BENCH_HAS_ACCELERATE
-    ! Apple Accelerate's threading-control API (thread_api.h): BLASSetThreading
-    ! selects single/multi and returns 0 on success. It is the only vendor BLAS
-    ! exposing such a switch, so this whole block compiles in only for it.
-    enum, bind(c)
-        enumerator :: BLAS_THREADING_MULTI_THREADED = 0
-        enumerator :: BLAS_THREADING_SINGLE_THREADED
-    end enum
-    interface
-        function BLASSetThreading(threading) result(status) &
-                bind(c, name="BLASSetThreading")
-            import :: c_int
-            integer(c_int), value :: threading
-            integer(c_int) :: status
-        end function
-    end interface
+    ! Apple Accelerate's threading-control API (BLASSetThreading), the vendor
+    ! this helper targets because it lacks a thread-count environment variable.
+    ! The self-contained interface lives in src/ so other code can reuse it.
+#include "accelerate_thread_api.inc"
 #endif
 
 contains
