@@ -53,6 +53,10 @@ flags:
 - `--bla-vendor OpenBLAS` — pin a BLAS backend, or `--blas-libraries
   /path/to/libblas.so` to point CMake straight at a specific library.
 - `--min-time SEC` — per-point timing budget; `--quick` for a fast smoke test.
+- `--rank1-kernel KERNEL` — Fortran rank-1 update kernel used by the unblocked
+  `reclu_lu` (the `reclu` line in `bench_lu`): one of `dger_c` (default),
+  `dger_blas`, `dger_dc`, `dger_nested`, `dger_col`, `dger_forall`. Passed
+  through as `-DRECLU_RANK1_KERNEL=...`.
 - `--use-ispc` — build the experimental ISPC update kernels
   (`-DRECLU_USE_ISPC=ON`; needs `ispc` on `PATH`). The target ISA is left to
   ispc's autodetection — the most capable one for the host. Add

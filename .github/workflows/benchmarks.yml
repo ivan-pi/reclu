@@ -23,6 +23,18 @@ on:
         description: 'Extra C++ flags (blank = Release defaults)'
         type: string
         required: false
+      rank1_kernel:
+        description: 'Fortran rank-1 update kernel for the reclu line in bench_lu'
+        type: choice
+        default: default
+        options:
+          - default
+          - dger_c
+          - dger_blas
+          - dger_dc
+          - dger_nested
+          - dger_col
+          - dger_forall
       use_ispc:
         description: 'Build the experimental ISPC update kernels (ispc autodetects the target ISA)'
         type: boolean
@@ -72,6 +84,7 @@ jobs:
           MIN_TIME: ${{ inputs.min_time }}
           FFLAGS: ${{ inputs.fflags }}
           CXXFLAGS: ${{ inputs.cxxflags }}
+          RANK1_KERNEL: ${{ inputs.rank1_kernel }}
           USE_ISPC: ${{ inputs.use_ispc }}
           ISPC_JBS: ${{ inputs.ispc_jbs }}
         run: |
@@ -80,6 +93,9 @@ jobs:
           [ -n "$MIN_TIME" ] && args+=(--min-time "$MIN_TIME")
           [ -n "$FFLAGS" ] && args+=(--fflags "$FFLAGS")
           [ -n "$CXXFLAGS" ] && args+=(--cxxflags "$CXXFLAGS")
+          # 'default' is the sentinel for "leave RECLU_RANK1_KERNEL unset".
+          [ -n "$RANK1_KERNEL" ] && [ "$RANK1_KERNEL" != "default" ] \
+            && args+=(--rank1-kernel "$RANK1_KERNEL")
           if [ "$USE_ISPC" = "true" ]; then
             args+=(--use-ispc)
             [ -n "$ISPC_JBS" ] && args+=(--ispc-jbs "$ISPC_JBS")
