@@ -53,6 +53,10 @@ flags:
 - `--bla-vendor OpenBLAS` — pin a BLAS backend, or `--blas-libraries
   /path/to/libblas.so` to point CMake straight at a specific library.
 - `--min-time SEC` — per-point timing budget; `--quick` for a fast smoke test.
+- `--use-ispc` — build the experimental ISPC update kernels
+  (`-DRECLU_USE_ISPC=ON`; needs `ispc` on `PATH`). The target ISA is left to
+  ispc's autodetection — the most capable one for the host. Add
+  `--ispc-jbs N` to set the blocked kernel's column block width (JBS).
 
 **Run `./benchmarks/collect.sh --help` to see all available options.**
 
