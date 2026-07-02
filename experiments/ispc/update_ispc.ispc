@@ -90,9 +90,7 @@ static void dger_ispc_impl(
         }
 }
 
-// C-linkage entry point. `export` gives the symbol C linkage; generic_lu.cpp
-// declares the prototype directly rather than relying on the ispc-generated
-// header.
+// C-linkage entry point; generic_lu.cpp declares the prototype directly.
 export void dger_ispc(
         uniform int m, uniform int n,
         const uniform double x[],         // pivot column, stride 1
@@ -104,10 +102,9 @@ export void dger_ispc(
     dger_ispc_impl(m, n, x, y, incy, A, lda);
 }
 
-// Fortran entry point, platform-specific name mangling (trailing underscore):
-// lets the subroutine `dger_ispc` be called straight from Fortran -- e.g. the
-// bench_dger driver -- with no bind(c) wrapper. Arguments arrive by reference in
-// the kernel order (m, n, A, lda, x, y, incy), mirroring dger_c_ in src/dger.cpp.
+// Fortran entry point, platform-specific name mangling (trailing underscore).
+// Arguments arrive by reference in the kernel order (m, n, A, lda, x, y, incy),
+// mirroring dger_c_ in src/dger.cpp.
 export void dger_ispc_(
         const uniform int * uniform m, const uniform int * uniform n,
         uniform double * uniform A, const uniform int * uniform lda,
