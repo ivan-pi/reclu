@@ -19,6 +19,7 @@ program lu_bench
     use iso_fortran_env, only: dp => real64, int64
     use reclu, only: reclu_lu, reclu_lu_cxx, reclu_lu_flops
     use reclu_recursive, only: reclu_rlu, dtrsm, dgemm
+    use reclu_ltri_solve, only: ltri_solve
     use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps, fill_tiled
     implicit none
 
@@ -113,6 +114,11 @@ program lu_bench
         call setup_trsm(n, lda)
         call report(n, lda, "dtrsm", &
             bench(trsm_wrap, n, n, lda, trsm_flops, initial_reps=3))
+        ! Same solve through reclu's ltri_solve (direct small-triangle kernel +
+        ! recursion into DGEMM), on the same operand as the dtrsm row so the
+        ! two are directly comparable.
+        call report(n, lda, "ltri_solve", &
+            bench(ltri_solve_wrap, n, n, lda, trsm_flops, initial_reps=3))
         print '()'
     end do
 
@@ -151,6 +157,17 @@ contains
         integer,  intent(inout) :: ipiv(*)
         integer,  intent(out)   :: info
         call dtrsm('L', 'L', 'N', 'U', m, n, 1.0_dp, trsm_a, lda, a, lda)
+        info = 0
+    end subroutine
+
+    ! Adapter presenting reclu's ltri_solve on the same fixed trsm_a operand (the
+    ! exact DTRSM case above, computed by the specialized routine).
+    subroutine ltri_solve_wrap(m, n, a, lda, ipiv, info)
+        integer,  intent(in)    :: m, n, lda
+        real(dp), intent(inout) :: a(lda,*)
+        integer,  intent(inout) :: ipiv(*)
+        integer,  intent(out)   :: info
+        call ltri_solve(m, n, trsm_a, lda, a, lda)
         info = 0
     end subroutine
 

@@ -8,12 +8,14 @@
 !
 ! The matrix is split by columns into [AL AR]; the left panel AL is factored
 ! recursively, the pivots are applied to AR, the upper block U12 is obtained
-! with a triangular solve (DTRSM), the Schur complement of the trailing block
-! is formed with a matrix multiply (DGEMM), and the trailing block A22 is then
-! factored recursively. Once a block is narrower than `blocksize`, the
-! unblocked `reclu_lu` kernel takes over. The BLAS level-3 calls (DTRSM, DGEMM)
-! are where the arithmetic intensity — and the performance — of the blocked
-! scheme comes from.
+! with a triangular solve (ltri_solve, src/reclu_ltri_solve.F90), the Schur
+! complement of the trailing block is formed with a matrix multiply (DGEMM),
+! and the trailing block A22 is then factored recursively. Once a block is
+! narrower than `blocksize`, the unblocked `reclu_lu` kernel takes over. The
+! level-3 calls are where the arithmetic intensity — and the performance — of
+! the blocked scheme comes from; ltri_solve rather than BLAS DTRSM because
+! vendor DTRSM is far off its matrix-multiply speed at the small triangle
+! orders the recursion produces (see reclu_ltri_solve's header).
 !
 ! Only double precision and the single-threaded path are implemented; threading
 ! (e.g. OpenMP tasks over the recursion) is left for a follow-up.
@@ -21,6 +23,7 @@ module reclu_recursive
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use reclu, only: reclu_lu_nocheck
+    use reclu_ltri_solve, only: ltri_solve
     implicit none
     private
 
@@ -118,8 +121,7 @@ contains
         ! with AL = A(1:mnmin, 1:mnmin) are applied.
         if (m < n) then
             call apply_perm(mnmin, ipiv, A(1, mnmin+1), lda, n - mnmin)
-            call dtrsm('L', 'L', 'N', 'U', mnmin, n - mnmin, 1.0_dp, &
-                A, lda, A(1, mnmin+1), lda)
+            call ltri_solve(mnmin, n - mnmin, A, lda, A(1, mnmin+1), lda)
         end if
     end subroutine reclu_rlu
 
@@ -162,7 +164,7 @@ contains
         call apply_perm(n1, ipiv, A(1, n1+1), lda, n2)
 
         ! U12 = L11 \ A12  (unit lower triangular solve in place).
-        call dtrsm('L', 'L', 'N', 'U', n1, n2, 1.0_dp, A, lda, A(1, n1+1), lda)
+        call ltri_solve(n1, n2, A, lda, A(1, n1+1), lda)
 
         ! Schur complement: A'22 = A22 - L21 * U12.
         call dgemm('N', 'N', m2, n2, n1, -1.0_dp, &

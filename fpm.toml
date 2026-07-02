@@ -53,3 +53,8 @@ main = "test_rank1_update.F90"
 name = "test_permutation"
 source-dir = "test"
 main = "test_permutation.f90"
+
+[[test]]
+name = "test_ltri_solve"
+source-dir = "test"
+main = "test_ltri_solve.f90"

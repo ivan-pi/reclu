@@ -74,6 +74,7 @@ add_library(reclu
     src/reclu_dgetf2.F90
     src/reclu_pivot_kernels.F90
     src/reclu_rank1_update_kernels.F90
+    src/reclu_ltri_solve.F90
     src/reclu_recursive.F90
     src/reclu_relapack.F90
     src/reclu_dgetrf.F90)
@@ -188,6 +189,11 @@ if(RECLU_BUILD_TESTS)
     add_executable(test_permutation test/test_permutation.f90)
     target_link_libraries(test_permutation PRIVATE reclu)
     add_test(NAME permutation COMMAND test_permutation)
+
+    # Specialized unit-lower triangular solve (ltri_solve vs reference substitution).
+    add_executable(test_ltri_solve test/test_ltri_solve.f90)
+    target_link_libraries(test_ltri_solve PRIVATE reclu)
+    add_test(NAME ltri_solve COMMAND test_ltri_solve)
 
     if(LAPACK_FOUND)
         # Factorisation comparison and solve verification against LAPACK.
