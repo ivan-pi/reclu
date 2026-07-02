@@ -53,9 +53,14 @@ inline void rank1_strip_ispc(
 //
 // with x the contiguous pivot column (incx = 1), y the pivot row (stride incy),
 // and A the trailing block in column-major order with leading dimension lda.
+//
 // Kept unexported so the exported entry points below can call it without ISPC
-// warning about ISPC-to-ISPC calls into an exported symbol; both `dger_ispc`
-// (C linkage) and `dger_ispc_` (Fortran ABI) are thin wrappers over this.
+// warning about ISPC-to-ISPC calls into an exported symbol. Since ISPC 1.29 such
+// calls warn, and from 1.30 exported functions generate only their external
+// (C/C++-callable) version by default -- so the internal call would break -- the
+// fix being to route ISPC-to-ISPC calls through a non-exported function. See
+// "Updating ISPC Programs For Changes In ISPC 1.29.0" at
+// https://ispc.github.io/ispc.html.
 static void dger_ispc_impl(
         uniform int m, uniform int n,
         const uniform double x[],         // pivot column, stride 1
@@ -87,7 +92,7 @@ static void dger_ispc_impl(
 
 // C-linkage entry point. `export` gives the symbol C linkage; generic_lu.cpp
 // declares the prototype directly rather than relying on the ispc-generated
-// header. Delegates to the unexported core.
+// header.
 export void dger_ispc(
         uniform int m, uniform int n,
         const uniform double x[],         // pivot column, stride 1
@@ -99,11 +104,10 @@ export void dger_ispc(
     dger_ispc_impl(m, n, x, y, incy, A, lda);
 }
 
-// Fortran ABI adapter (gfortran's single trailing underscore): lets the external
-// subroutine `dger_ispc` be called straight from Fortran -- e.g. the bench_dger
-// driver -- with no bind(c) wrapper. Arguments arrive by reference in the kernel
-// order (m, n, A, lda, x, y, incy), mirroring dger_c_ in src/dger.cpp. Delegates
-// to the unexported core so no exported symbol is called from ISPC.
+// Fortran entry point, platform-specific name mangling (trailing underscore):
+// lets the subroutine `dger_ispc` be called straight from Fortran -- e.g. the
+// bench_dger driver -- with no bind(c) wrapper. Arguments arrive by reference in
+// the kernel order (m, n, A, lda, x, y, incy), mirroring dger_c_ in src/dger.cpp.
 export void dger_ispc_(
         const uniform int * uniform m, const uniform int * uniform n,
         uniform double * uniform A, const uniform int * uniform lda,
