@@ -140,10 +140,11 @@ use reclu_recursive, only: reclu_lu => reclu_rlu
 call reclu_lu(m, n, A, lda, ipiv, info)   ! identical call site
 ```
 
-The triangular solve and Schur-complement update are delegated to the BLAS
-level-3 routines `DTRSM`/`DGEMM`; since BLAS is a mandatory dependency of the
-`reclu` target, this kernel is always built. Optional trailing arguments
-`blocksize` and `threshold` tune the recursion.
+The triangular solve is handled by reclu's in-repo `ltri_solve` kernel for the
+exact `DTRSM('L','L','N','U')` case the recursion issues, while the
+Schur-complement update still delegates to BLAS `DGEMM`; since BLAS is a
+mandatory dependency of the `reclu` target, this kernel is always built.
+Optional trailing arguments `blocksize` and `threshold` tune the recursion.
 Currently double precision and single-threaded.
 
 ## Usage (C / C++)

@@ -5,15 +5,17 @@
 ! reclu_recursive's reclu_rlu, but is organized to mirror ReLAPACK's C kernel:
 ! a thin driver factoring the leading min(m,n) columns (finishing a wide matrix
 ! with one pivoted DTRSM), and a recursive kernel that splits the columns,
-! factors the left panel, updates the right panel (DLASWP + DTRSM), forms the
+! factors the left panel, updates the right panel (DLASWP + triangular solve), forms the
 ! Schur complement (DGEMM), and recurses on the trailing block.
 !
 ! The recursion is the Toledo (1997) scheme reclu_recursive already uses (the
 ! split functions are in fact identical); the distinguishing knob is ReLAPACK's
 ! CROSSOVER (see DEFAULT_CROSSOVER below). To keep reclu's BLAS-only footprint,
-! the base case uses reclu_lu_nocheck in place of LAPACK's DGETF2 and reclu_recursive's
-! apply_perm (aliased to `laswp`) in place of DLASWP; `info` uses reclu_recursive's first-failure
-! bookkeeping for LAPACK-compatible singular detection. (Per-procedure docs
+! the base case uses reclu_lu_nocheck in place of LAPACK's DGETF2, reclu_recursive's
+! apply_perm (aliased to `laswp`) in place of DLASWP, and reclu_recursive's
+! `ltri_solve` in place of the exact DTRSM case the recursion needs; `info` uses
+! reclu_recursive's first-failure bookkeeping for LAPACK-compatible singular
+! detection. (Per-procedure docs
 ! below cover each of these.)
 !
 ! Only double precision and the single-threaded path are implemented.
@@ -24,9 +26,10 @@ module reclu_relapack
     ! The batched row interchange is the same swap sequence as the recursive
     ! kernel's apply_perm; reuse it here under ReLAPACK's original DLASWP name to
     ! signal the lineage from the C library. Note apply_perm's argument order
-    ! (np, P, A, lda, ncol), which differs from LAPACK's DLASWP. The BLAS level-3
-    ! interfaces (dtrsm, dgemm) are re-exported by reclu_recursive too.
-    use reclu_recursive, only: laswp => apply_perm, dtrsm, dgemm
+    ! (np, P, A, lda, ncol), which differs from LAPACK's DLASWP. The exact
+    ! triangular solve used by the LU recursion lives in reclu_recursive too,
+    ! alongside the shared DGEMM interface.
+    use reclu_recursive, only: laswp => apply_perm, ltri_solve, dgemm
     implicit none
     private
 
@@ -88,7 +91,7 @@ contains
         if (m < n) then
             rn = n - m
             call laswp(m, ipiv, A(1, m+1), lda, rn)
-            call dtrsm('L', 'L', 'N', 'U', m, rn, 1.0_dp, A, lda, A(1, m+1), lda)
+            call ltri_solve(m, rn, A, lda, A(1, m+1), lda)
         end if
     end subroutine reclu_relapack_dgetrf
 
@@ -136,7 +139,7 @@ contains
         call laswp(n1, ipiv, A(1, n1+1), lda, n2)
 
         ! A_TR = A_TL \ A_TR  (unit lower triangular solve in place).
-        call dtrsm('L', 'L', 'N', 'U', n1, n2, 1.0_dp, A, lda, A(1, n1+1), lda)
+        call ltri_solve(n1, n2, A, lda, A(1, n1+1), lda)
 
         ! A_BR = A_BR - A_BL * A_TR  (Schur complement).
         call dgemm('N', 'N', m2, n2, n1, -1.0_dp, &

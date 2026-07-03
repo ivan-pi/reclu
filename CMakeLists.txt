@@ -169,6 +169,10 @@ if(RECLU_BUILD_TESTS)
     target_compile_definitions(test_reclu_fortran_recursive PRIVATE RECLU_TEST_RECURSIVE=1)
     add_test(NAME reclu_fortran_recursive COMMAND test_reclu_fortran_recursive)
 
+    add_executable(test_ltri_solve test/test_ltri_solve.F90)
+    target_link_libraries(test_ltri_solve PRIVATE reclu)
+    add_test(NAME ltri_solve COMMAND test_ltri_solve)
+
     # Systematic size sweep (square/rectangular, reconstruction + solve + singular info).
     add_executable(test_reclu_sweep test/test_reclu_sweep.f90)
     target_link_libraries(test_reclu_sweep PRIVATE reclu)

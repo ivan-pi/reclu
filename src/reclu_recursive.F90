@@ -8,10 +8,10 @@
 !
 ! The matrix is split by columns into [AL AR]; the left panel AL is factored
 ! recursively, the pivots are applied to AR, the upper block U12 is obtained
-! with a triangular solve (DTRSM), the Schur complement of the trailing block
+! with a unit-lower triangular solve, the Schur complement of the trailing block
 ! is formed with a matrix multiply (DGEMM), and the trailing block A22 is then
 ! factored recursively. Once a block is narrower than `blocksize`, the
-! unblocked `reclu_lu` kernel takes over. The BLAS level-3 calls (DTRSM, DGEMM)
+! unblocked `reclu_lu` kernel takes over. The DGEMM and triangular-solve stages
 ! are where the arithmetic intensity — and the performance — of the blocked
 ! scheme comes from.
 !
@@ -28,8 +28,9 @@ module reclu_recursive
     ! The DLASWP-style batched row interchange. Public so reclu_relapack can
     ! reuse it and so it can be unit tested directly.
     public :: apply_perm
-    ! Re-exported so reclu_relapack can share the same BLAS interfaces.
-    public :: dtrsm, dgemm
+    ! In-repo triangular solve for the exact LU-driver case (left, lower, no-transpose,
+    ! unit diagonal), plus DGEMM for the Schur-complement update.
+    public :: ltri_solve, dtrsm, dgemm
 
     ! Defaults mirroring RecursiveFactorization.jl. `blocksize` is the column
     ! width below which the unblocked kernel is used; `threshold` is the problem
@@ -63,6 +64,38 @@ module reclu_recursive
     end interface
 
 contains
+
+    ! In-place left solve for the exact triangular system the recursive LU drivers
+    ! issue:
+    !
+    !   B := L^{-1} * B
+    !
+    ! with L a t-by-t unit-lower-triangular matrix stored in A(1:t,1:t), and B a
+    ! t-by-r right-hand side block. This is the DTRSM case
+    ! ('L','L','N','U', alpha = 1). The loop ordering follows the same forward
+    ! substitution as TriangularSolve.jl's lower-triangular ldiv! specialization,
+    ! but written to match Fortran's column-major storage directly by solving one
+    ! contiguous RHS column at a time.
+    subroutine ltri_solve(t, r, A, lda, B, ldb)
+        integer, intent(in) :: t, r, lda, ldb
+        real(dp), intent(in)    :: A(lda,*)
+        real(dp), intent(inout) :: B(ldb,*)
+
+        integer :: j, i, k
+        real(dp) :: bij
+
+        if (t <= 0 .or. r <= 0) return
+
+        do j = 1, r
+            do i = 2, t
+                bij = B(i, j)
+                do k = 1, i - 1
+                    bij = bij - A(i, k) * B(k, j)
+                end do
+                B(i, j) = bij
+            end do
+        end do
+    end subroutine ltri_solve
 
     ! Recursively blocked LU of the m-by-n matrix A (lda its leading dimension),
     ! overwriting A with its L\U factors and recording 1-based pivots in ipiv.
@@ -118,8 +151,7 @@ contains
         ! with AL = A(1:mnmin, 1:mnmin) are applied.
         if (m < n) then
             call apply_perm(mnmin, ipiv, A(1, mnmin+1), lda, n - mnmin)
-            call dtrsm('L', 'L', 'N', 'U', mnmin, n - mnmin, 1.0_dp, &
-                A, lda, A(1, mnmin+1), lda)
+            call ltri_solve(mnmin, n - mnmin, A, lda, A(1, mnmin+1), lda)
         end if
     end subroutine reclu_rlu
 
@@ -162,7 +194,7 @@ contains
         call apply_perm(n1, ipiv, A(1, n1+1), lda, n2)
 
         ! U12 = L11 \ A12  (unit lower triangular solve in place).
-        call dtrsm('L', 'L', 'N', 'U', n1, n2, 1.0_dp, A, lda, A(1, n1+1), lda)
+        call ltri_solve(n1, n2, A, lda, A(1, n1+1), lda)
 
         ! Schur complement: A'22 = A22 - L21 * U12.
         call dgemm('N', 'N', m2, n2, n1, -1.0_dp, &

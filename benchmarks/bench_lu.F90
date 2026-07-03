@@ -18,7 +18,7 @@
 program lu_bench
     use iso_fortran_env, only: dp => real64, int64
     use reclu, only: reclu_lu, reclu_lu_cxx, reclu_lu_flops
-    use reclu_recursive, only: reclu_rlu, dtrsm, dgemm
+    use reclu_recursive, only: reclu_rlu, ltri_solve, dtrsm, dgemm
     use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps, fill_tiled
     implicit none
 
@@ -111,6 +111,8 @@ program lu_bench
         call report(n, lda, "dgemm", &
             bench(gemm_wrap, n, n, lda, gemm_flops, initial_reps=3))
         call setup_trsm(n, lda)
+        call report(n, lda, "ltri_solve", &
+            bench(ltri_solve_wrap, n, n, lda, trsm_flops, initial_reps=3))
         call report(n, lda, "dtrsm", &
             bench(trsm_wrap, n, n, lda, trsm_flops, initial_reps=3))
         print '()'
@@ -139,6 +141,18 @@ contains
         integer,  intent(out)   :: info
         call dgemm('N', 'N', m, n, n, -1.0_dp, gemm_a, lda, gemm_b, lda, &
                    1.0_dp, a, lda)
+        info = 0
+    end subroutine
+
+    ! Adapter presenting the in-repo left unit-lower triangular solve through the
+    ! same lu_factor_proc interface as DGETRF. This is exactly the DTRSM variant
+    ! the recursive LU drivers issue.
+    subroutine ltri_solve_wrap(m, n, a, lda, ipiv, info)
+        integer,  intent(in)    :: m, n, lda
+        real(dp), intent(inout) :: a(lda,*)
+        integer,  intent(inout) :: ipiv(*)
+        integer,  intent(out)   :: info
+        call ltri_solve(m, n, trsm_a, lda, a, lda)
         info = 0
     end subroutine
 

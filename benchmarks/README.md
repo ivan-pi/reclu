@@ -144,14 +144,14 @@ See each program's `--help` for its usage summary (`bench_crossover` also takes
 
 ## Level-3 BLAS upper bounds (`bench_lu`)
 
-`bench_lu` also times square `dgemm` (`C := C - A*B`, `2n³` flop) and `dtrsm`
-(`solve L*X = B` in place, `n³` flop) at each size, reported as the `dgemm` and
-`dtrsm` rows. They are the level-3 building blocks of a blocked/recursive LU, so
-their rates are practical **upper bounds** on what the LU kernels can reach on
-the linked BLAS — and since they come from whichever BLAS was found at configure
-time, swapping the BLAS backend (`--bla-vendor`, `--blas-libraries`) shifts the
-ceiling visibly on the same plot. `plot_bench_lu.gp` plots them alongside the LU
-curves by default.
+`bench_lu` also times square `dgemm` (`C := C - A*B`, `2n³` flop), the in-repo
+`ltri_solve` kernel, and BLAS `dtrsm` for the exact same solve
+(`L*X = B` in place with unit-lower `L`, `n³` flop). The `ltri_solve` and
+`dtrsm` rows therefore time the precise triangular-solve operation the recursive
+LU drivers issue, while `dgemm` and `dtrsm` remain the level-3 BLAS building
+blocks / upper bounds for a blocked LU on the linked BLAS backend. Swapping the
+BLAS backend (`--bla-vendor`, `--blas-libraries`) shifts that ceiling visibly on
+the same plot. `plot_bench_lu.gp` plots them alongside the LU curves by default.
 
 ## Leading-dimension alignment (`BENCH_LU_PAD`)
 
