@@ -43,7 +43,7 @@ option(RECLU_USE_DGER_C "Use the C dger_c kernel (AVX2/NEON/scalar) in the C++ L
 # drivers for the exact DTRSM('L','L','N','U') case. When ON, ltri_solve in
 # src/reclu_recursive.F90 routes through the blocked C++ kernel in src/ltri.cpp;
 # when OFF it keeps the portable Fortran loop nest as a fallback.
-option(RECLU_USE_LTRI_C "Use the blocked C++ ltri_solve kernel in the recursive LU drivers" ON)
+option(RECLU_USE_LTRI_C "Use the blocked C++ ltri_solve kernel in the recursive LU drivers" OFF)
 
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
