@@ -83,6 +83,20 @@ inline void ltri_blocked_kernel(int t, int r,
     }
 }
 
+inline void ltri_scalar_kernel(int t, int r,
+    const double * __restrict__ A, int lda,
+    double * __restrict__ B, int ldb)
+{
+    for (int jb = 0; jb < r; jb += prod_cbs) {
+        const int cb = std::min(prod_cbs, r - jb);
+
+        for (int j = 0; j < cb; j += prod_jbs) {
+            const int nb = std::min(prod_jbs, cb - j);
+            solve_diag_block_dispatch(t, nb, A, lda, &B[(jb + j) * ldb], ldb);
+        }
+    }
+}
+
 } // namespace
 
 extern "C"
@@ -93,7 +107,11 @@ void ltri_solve_c(int t, int r,
     if (t <= 0 || r <= 0)
         return;
 
+#if defined(__ARM_NEON) || (defined(__AVX2__) && defined(__FMA__))
     ltri_blocked_kernel(t, r, A, lda, B, ldb);
+#else
+    ltri_scalar_kernel(t, r, A, lda, B, ldb);
+#endif
 }
 
 extern "C"
