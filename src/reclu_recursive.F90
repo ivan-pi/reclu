@@ -63,6 +63,10 @@ module reclu_recursive
         end subroutine dgemm
     end interface
 
+#ifdef RECLU_USE_LTRI_C
+#include "ltri_c_interface.inc"
+#endif
+
 contains
 
     ! In-place left solve for the exact triangular system the recursive LU drivers
@@ -85,6 +89,11 @@ contains
         real(dp) :: bij
 
         if (t <= 0 .or. r <= 0) return
+
+#ifdef RECLU_USE_LTRI_C
+        call ltri_solve_c(t, r, A, lda, B, ldb)
+        return
+#endif
 
         do j = 1, r
             do i = 2, t

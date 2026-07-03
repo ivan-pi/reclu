@@ -39,6 +39,12 @@ set(RECLU_RANK1_KERNEL "dger_c" CACHE STRING
 # update path at all.
 option(RECLU_USE_DGER_C "Use the C dger_c kernel (AVX2/NEON/scalar) in the C++ LU trailing update (otherwise the scalar baseline)" ON)
 
+# Compile-time selection of the in-repo triangular solve used by the recursive LU
+# drivers for the exact DTRSM('L','L','N','U') case. When ON, ltri_solve in
+# src/reclu_recursive.F90 routes through the blocked C++ kernel in src/ltri.cpp;
+# when OFF it keeps the portable Fortran loop nest as a fallback.
+option(RECLU_USE_LTRI_C "Use the blocked C++ ltri_solve kernel in the recursive LU drivers" ON)
+
 # Experimental: replace the C++ `update_trailing` kernel with the Intel ISPC
 # kernel in experiments/ispc/update_ispc.ispc. See that folder's README.
 option(RECLU_USE_ISPC "Use the experimental ISPC update kernels" OFF)
@@ -69,6 +75,7 @@ find_package(BLAS REQUIRED)
 add_library(reclu
     src/generic_lu.cpp
     src/dger.cpp
+    src/ltri.cpp
     src/find_pivot.cpp
     src/reclu.F90
     src/reclu_dgetf2.F90
@@ -102,6 +109,9 @@ if(RECLU_EXPORT_LAPACK_SYMBOLS)
 endif()
 if(RECLU_USE_DGER_C)
     target_compile_definitions(reclu PRIVATE RECLU_USE_DGER_C=1)
+endif()
+if(RECLU_USE_LTRI_C)
+    target_compile_definitions(reclu PRIVATE RECLU_USE_LTRI_C=1)
 endif()
 # Fortran rank-1 trailing-update kernel (see RECLU_RANK1_KERNEL above). The
 # dger_ispc kernel is external and only compiled/linked in when RECLU_USE_ISPC

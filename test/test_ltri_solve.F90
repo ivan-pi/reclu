@@ -15,6 +15,8 @@ program test_ltri_solve
     call test_case(7, 5, 9, 10, '7x5 padded')
     call test_case(16, 8, 20, 19, '16x8 padded')
     call test_case(17, 9, 21, 24, '17x9 padded')
+    call test_case(9, 17, 12, 20, '9x17 wide padded')
+    call test_case(23, 13, 29, 27, '23x13 blocked remainder')
     call test_case(32, 1, 35, 32, '32x1 padded')
 
     if (failures == 0) then
@@ -82,7 +84,7 @@ contains
         call dtrsm('L', 'L', 'N', 'U', t, r, 1.0_dp, A, lda, Bref, ldb)
 
         err = 0.0_dp
-        if (t > 0 .and. r > 0) err = maxval(abs(B(1:t, 1:r) - Bref(1:t, 1:r)))
+        err = maxval(abs(B - Bref))
         tol = max(1, t) * 100.0_dp * epsilon(1.0_dp)
         write(*,'(2X,A,2X,A,ES10.3,2X,A,ES10.3)') trim(name), 'err=', err, 'tol=', tol
         call check(err <= tol, name)
