@@ -107,6 +107,10 @@ See [`experiments/ispc/README.md`](experiments/ispc/README.md) for the ISPC
 target and column-blocking knobs, and
 [`experiments/vectorclass/README.md`](experiments/vectorclass/README.md) for the
 x86-64 [vector class library](https://agner.org/optimize/#vectorclass) variant.
+For the register-pressure and performance sweep of the NEON DGER/IDAMAX kernels
+(reproducible heat-maps of live registers, spills, and throughput across tile
+sizes and unroll widths), see
+[`experiments/tile_sweep/README.md`](experiments/tile_sweep/README.md).
 
 ## Usage (Fortran)
 
@@ -186,7 +190,7 @@ full contract.
 | `include/reclu.h`                   | Public C header.                                  |
 | `test/`                             | Fortran and C++ tests.                            |
 | `benchmarks/`                       | Fortran and C++ micro-benchmarks.                 |
-| `experiments/`                      | Experimental kernels (ISPC, vector class).        |
+| `experiments/`                      | Experimental kernels (ISPC, vector class) and the tile/unroll register-pressure sweep. |
 
 ## References
 
