@@ -13,7 +13,7 @@
 // single-threaded execution to avoid oversubscription.
 
 #include "reclu_kernels.h"
-#include "isa.hpp"
+#include "kernels_common.hpp"
 
 #include <algorithm>
 #include <cstddef>

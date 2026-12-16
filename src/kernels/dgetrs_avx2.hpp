@@ -1,7 +1,7 @@
 #ifndef RECLU_DGETRS_AVX2_HPP
 #define RECLU_DGETRS_AVX2_HPP
 
-#include "isa.hpp"
+#include "kernels_common.hpp"
 #include "kernels_scalar.hpp"
 
 #include <cmath>

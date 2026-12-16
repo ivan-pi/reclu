@@ -4,7 +4,7 @@
 // Architecture-opaque inline dispatch for all LU factorization micro-kernels
 // (pivot search, rank-1 DGER, rank-4 DGER4, fused update+pivot, and LTRI).
 
-#include "isa.hpp"
+#include "kernels_common.hpp"
 #include "kernels_scalar.hpp"
 
 #if defined(RECLU_ISA_NEON)

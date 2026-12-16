@@ -6,7 +6,7 @@
 //   2. Rank-1 / rank-4 updates & fused column-update + pivot search
 //   3. Write-once register-blocked unit-lower TRSM & 4-col micro-panel solve
 
-#include "isa.hpp"
+#include "kernels_common.hpp"
 #include "kernels_scalar.hpp"
 
 #include <algorithm>

@@ -1,7 +1,7 @@
 #ifndef RECLU_DGETRS_NEON_HPP
 #define RECLU_DGETRS_NEON_HPP
 
-#include "isa.hpp"
+#include "kernels_common.hpp"
 #include "kernels_scalar.hpp"
 
 #include <arm_neon.h>

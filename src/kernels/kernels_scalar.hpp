@@ -8,7 +8,7 @@
 //   * LU triangular solve (dgetrs_scalar_n, dgetrs_scalar_t)
 
 #include "reclu_kernels.h"
-#include "isa.hpp"
+#include "kernels_common.hpp"
 
 #include <cmath>
 #include <cstddef>

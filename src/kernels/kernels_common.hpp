@@ -1,8 +1,8 @@
-#ifndef RECLU_ISA_HPP
-#define RECLU_ISA_HPP
+#ifndef RECLU_KERNELS_COMMON_HPP
+#define RECLU_KERNELS_COMMON_HPP
 
-// Centralized compile-time ISA detection and compiler hint macros for all
-// C++ SIMD micro-kernels in src/kernels/.
+// Common compile-time ISA detection, compiler hint macros, and shared
+// strip-dispatch utilities for all C++ micro-kernels in src/kernels/.
 
 #if defined(__ARM_NEON) && defined(__aarch64__)
 #  define RECLU_ISA_NEON 1
@@ -45,4 +45,4 @@ inline void for_each_strip_421(int n, Fn &&fn) {
     if (j < n)      { fn(RecluStripW<1>{}, j); }
 }
 
-#endif // RECLU_ISA_HPP
+#endif // RECLU_KERNELS_COMMON_HPP
