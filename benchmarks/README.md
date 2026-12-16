@@ -1,278 +1,97 @@
 # Benchmarks
 
-## Collecting results across machines
+## Quick start
 
-`collect.py` is a cross-platform one-shot data-collection harness: it builds
-reclu, runs the standalone benchmarks, records machine and toolchain metadata,
-and bundles the numeric tables into a single `tar.gz` to send back. It needs
-only Python 3 and the build prerequisites (a Fortran compiler, a C++ compiler,
-CMake, and BLAS) — **gnuplot is not required**, since plots are produced later
-from the collected `.dat` tables.
+`collect.py` builds `reclu` with native SIMD (`-DRECLU_ARCH=native`), pins
+nested BLAS threads to 1 for fair single-core comparisons, runs the benchmarks,
+records machine/toolchain metadata, and optionally renders PNG plots:
 
 ```sh
-# full sweep (a few minutes)
-python3 benchmarks/collect.py
+# Fast smoke test (~30 s) + PNG plots (requires gnuplot for --plot)
+python3 benchmarks/collect.py --quick --plot
 
-# quick smoke test first
-python3 benchmarks/collect.py --quick
+# Full sweep (bundles data + metadata into reclu-results-<arch>-<os>-<date>.tar.gz)
+python3 benchmarks/collect.py --plot
+
+# Run only LU factorization + triangular solve
+python3 benchmarks/collect.py --only bench_lu,bench_dgetrs --plot
+
+# OpenMP multi-threaded LU sweep (4 threads, BLAS pinned to 1 thread)
+python3 benchmarks/collect.py --openmp --threads 4 --only bench_lu --plot
 ```
 
-It also supports `--run-tests` (build with tests and run ctest) and
-`--generator` (e.g. `--generator Ninja`, the default on Windows).
+Prerequisites: Python 3, CMake (`>= 3.15`), a Fortran compiler, a C++17
+compiler, and BLAS (`gnuplot` is optional and only needed for `--plot`).
+Run `python3 benchmarks/collect.py --help` for all options (including
+`--bla-vendor`, `--blas-libraries`, `--arch`, `--fc`/`--cxx`, `--all`,
+`--run-tests`, and `--no-archive`).
 
-It prints the path of an archive named after the architecture and date, e.g.
-`reclu-results-x86_64-linux-20260619.tar.gz`. Inside:
+Output layout inside `reclu-results/` (and the `.tar.gz` archive):
 
-| Entry                  | Contents                                             |
-| ---------------------- | ---------------------------------------------------- |
-| `metadata.txt`         | CPU, OS, compiler/BLAS versions, compiler flags, git commit |
-| `data/bench_*.dat`     | The gnuplot-friendly tables from each benchmark      |
-| `cmake-configure.log`  | Configure log (records which BLAS/LAPACK was found)  |
+- `metadata.txt` — OS, CPU, compiler/BLAS versions, git commit, and flags (no hostname or user info)
+- `data/bench_*.dat` — gnuplot-friendly numeric tables
+- `plots/*.png` — rendered plots (when `--plot` is passed)
+- `cmake-configure.log` / `cmake-build.log` — CMake logs
 
-The metadata is deliberately minimal — OS family, CPU, toolchain, and BLAS
-info only. It records no hostname, user name, exact OS build, or other
-identifying details.
+## Available benchmarks
 
-The script auto-detects the compilers (override with `FC`/`CXX`). Some useful
-flags:
+| Target | Default in `collect.py` | What it measures | Plot script |
+|---|:-:|---|---|
+| `bench_lu` | yes | `reclu_lu`, `reclu_rlu`, pure-Fortran `reclu_{lu,rlu}_f`, naive C++, LAPACK `dgetrf`, plus `dgemm`/`dtrsm` ceilings | `plot_bench_lu.gp` |
+| `bench_dgetrs` | yes | `reclu_dgetrs`, pure-Fortran `reclu_dgetrs_f`, scalar, and LAPACK `dgetrs` across `TRANS='N'/'T'` and `nrhs = 1..32` | `plot_bench_dgetrs.gp` |
+| `bench_ltri_solve` | yes | Unit-lower `L \ B`: `ltri_solve`, `ltri_solve_c`, `ltri_solve_f`, `ltri_solve_blk`, rank-1/dot, and vendor `dtrsm` | `plot_bench_ltri_solve.gp` |
+| `bench_dger` | yes | Rank-1 trailing-update kernels (`dger_c`, Fortran variants, BLAS `dger`, optional ISPC) | `plot_bench_dger.gp` |
+| `bench_idamax` (`--tri`) | yes | Pivot search on flat vectors and shrinking LU lower-triangle columns (`find_pivot_c`, Fortran variants, BLAS `idamax`) | `plot_bench_idamax*.gp` |
+| `bench_microkernels` | yes | All 6 production `dgetrf` steps (`PIVOT_TRI`, `LASWP`, `UPDATE_WALK`, `LTRI`, `PANEL`, `SCHUR_GEMM`) vs BLAS/LAPACK | `plot_bench_microkernels.gp` |
+| `bench_crossover` | `--all` | Sweeps recursive `blocksize` (`reclu_rlu`) and `crossover` (`reclu_relapack_dgetrf`) vs `dgetrf` | `plot_bench_crossover.gp` |
+| `bench_register_tiles` | `--all` | Sweeps `(RB x NB)` register tiles for rank-1 `DGER` and rank-4 `DGER4` | `plot_bench_register_tiles.gp` |
+| `perf_lu.jl` / `perf_idamax.jl` | Julia | Standalone Julia comparison against `RecursiveFactorization.jl` and `LoopVectorization.jl` | `plot_bench_{lu,idamax}.gp` |
 
-- `--fflags FLAGS` / `--cxxflags FLAGS` — Fortran/C++ compiler flags. With
-  neither given, the build just uses `CMAKE_BUILD_TYPE=Release` (CMake's `-O3
-  -DNDEBUG` defaults). Supplying either makes the given flags the single source
-  of truth (no build type, so nothing overrides them); pass e.g.
-  `--fflags "-O3 -march=native"` (or `-mcpu=native` on arm64) to light up the
-  architecture-specific SIMD paths.
-- `--bla-vendor OpenBLAS` — pin a BLAS backend, or `--blas-libraries
-  /path/to/libblas.so` to point CMake straight at a specific library.
-- `--min-time SEC` — per-point timing budget; `--quick` for a fast smoke test.
-- `--rank1-kernel KERNEL` — Fortran rank-1 update kernel used by the unblocked
-  `reclu_lu` (the `reclu` line in `bench_lu`): one of `dger_c` (default),
-  `dger_blas`, `dger_dc`, `dger_nested`, `dger_col`, `dger_forall`, or
-  `dger_ispc` (the experimental ISPC kernel, which additionally needs
-  `--use-ispc`). Passed through as `-DRECLU_RANK1_KERNEL=...`.
-- `--use-ispc` — build the experimental ISPC update kernels
-  (`-DRECLU_USE_ISPC=ON`; needs `ispc` on `PATH`). The target ISA is left to
-  ispc's autodetection — the most capable one for the host. Add
-  `--ispc-jbs N` to set the blocked kernel's column block width (JBS).
+## Running benchmarks manually
 
-**Run `python3 benchmarks/collect.py --help` to see all available options.**
-
-Once results come back, the collected `.dat` files feed straight into the
-gnuplot scripts described below.
-
-The Fortran/C++ benchmarks (`bench_*`) are built by CMake along with the rest
-of the project. The Julia scripts (`perf_*.jl`) are standalone and drive
-reclu's compiled kernels through `ccall`, so they need reclu built as a
-**shared** library:
-
-```sh
-cmake -B build -DBUILD_SHARED_LIBS=ON
-cmake --build build --config Release
-```
-
-The scripts find the library automatically under `../build` (override with the
-`RECLU_LIB` environment variable).
-
-## Crossover / blocksize sweep
-
-`bench_crossover` sweeps the recursive base-case width — `blocksize` for
-`reclu_rlu` and `crossover` for `reclu_relapack_dgetrf` — across a square-size
-range and reports GFLOP/s per point, so the knee can be located on the target
-machine. The optimum is not a hardware constant: faster level-3 BLAS
-(DGEMM/DTRSM) pushes it down (splitting pays off sooner), while a faster
-level-2 panel kernel pushes it up. Re-run after changing the BLAS backend or
-the panel kernel.
-
-It is built with the other Fortran benchmarks when `RECLU_BUILD_BENCHMARKS=ON`:
-
-```sh
-cmake -B build -DRECLU_BUILD_BENCHMARKS=ON
-cmake --build build
-
-# default sweep: crossovers 8,12,16,20,24,32,48 over n = 64,128,...,1024
-./build/benchmarks/bench_crossover > cross.dat
-
-# custom: only reclu_rlu, a focused crossover list and size range
-./build/benchmarks/bench_crossover --kernel rlu --crossover 12,16,20,24 \
-    256 1537 256 > cross.dat
-```
-
-When CMake finds LAPACK, a `dgetrf (reference)` block is appended so the tuned
-crossover can be compared against vendor BLAS on the same plot.
-
-Options: `--crossover LIST`, `--kernel rlu|relapack|dgetrf|both|all`,
-`--min-time SECONDS`, and a positional `START STOP STEP` size range with
-standard Fortran do-loop semantics (inclusive of STOP). See
-`bench_crossover --help`.
-
-The output is gnuplot-friendly — one `index` block per kernel, a wide table of
-GFLOP/s with one column per crossover value (the reference block has a single
-column). Plot one kernel's curves, optionally overlaying the reference:
-
-```sh
-# kindex 0 = reclu_rlu, 1 = reclu_relapack_dgetrf (when both are run);
-# refindex points at the dgetrf block (2 with all three blocks present; omit
-# for no baseline). cvals must match the --crossover list used.
-gnuplot -e "cvals='8 12 16 20 24 32 48'; kindex=0; refindex=2" \
-        -c benchmarks/plot_bench_crossover.gp cross.dat
-```
-
-## Benchmark size ranges
-
-All the standalone benchmarks (`bench_lu`, `bench_crossover`, `bench_dger`,
-`bench_idamax`, `bench_idamax_tri`) take an optional `--min-time SECONDS` flag
-and a positional `START STOP STRIDE` size range. The range follows standard
-Fortran do-loop semantics (`do n = START, STOP, STRIDE`) — it is **inclusive**,
-visiting STOP when the stride lands on it exactly. With no range given, each
-falls back to its built-in default size list.
-
-```sh
-# sizes 64, 128, 192, ..., 1024 (1024 included), 0.2 s per point
-./build/benchmarks/bench_dger --min-time 0.2 64 1024 64 > dger.dat
-```
-
-See each program's `--help` for its usage summary (`bench_crossover` also takes
-`--crossover` and `--kernel`).
-
-## Level-3 BLAS upper bounds (`bench_lu`)
-
-`bench_lu` also times square `dgemm` (`C := C - A*B`, `2n³` flop) and `dtrsm`
-(`solve L*X = B` in place, `n³` flop) at each size, reported as the `dgemm` and
-`dtrsm` rows. They are the level-3 building blocks of a blocked/recursive LU, so
-their rates are practical **upper bounds** on what the LU kernels can reach on
-the linked BLAS — and since they come from whichever BLAS was found at configure
-time, swapping the BLAS backend (`--bla-vendor`, `--blas-libraries`) shifts the
-ceiling visibly on the same plot. `plot_bench_lu.gp` plots them alongside the LU
-curves by default.
-
-## Triangular solve (`bench_ltri_solve`) and picking a strategy
-
-`bench_ltri_solve` times the one triangular-solve case the recursive LU issues
-— `DTRSM('L','L','N','U')`, unit-lower, in place — five ways: vendor `dtrsm`,
-reclu's recursive `ltri_solve`, the iterative blocked `ltri_solve_blk`, and the
-two level-2 kernels `ltri_solve_rank1` and `ltri_solve_dot` (see
-`docs/ltri_solve.md`). A solve consumes its right-hand sides, so each batch runs
-over a pool of pre-filled B slices, each solved once (see the source header);
-the rate is the exact `(t-1)·t·r` unit-diagonal flop count. Plot with
-`plot_bench_ltri_solve.gp` (same conventions as `plot_bench_dger.gp`).
-
-```sh
-cmake -B build -DRECLU_BUILD_BENCHMARKS=ON
-cmake --build build
-./build/benchmarks/bench_ltri_solve 8 256 8 > ltri.dat
-gnuplot -c benchmarks/plot_bench_ltri_solve.gp ltri.dat   # -> ltri.png
-```
-
-Whether the vendor `dtrsm` beats `ltri_solve`, and from what order on (if at
-all), depends entirely on the linked BLAS — use the benchmark to find out on the
-target machine. If there is a crossover, read it off (the order where the
-`dtrsm` row overtakes `ltri_solve`) and either point the LU at the vendor-reliant
-`reclu_relapack` driver, or keep `reclu_recursive` and set `RECLU_LTRI_XOVER` to
-that order so larger triangles delegate to `dtrsm`. Run single-threaded so the
-vendor row is comparable (see **Single-threaded comparison** below).
-
-Compile-time knobs (CMake cache variables), no source edits:
-
-| Variable            | Effect                                                         |
-| ------------------- | -------------------------------------------------------------- |
-| `RECLU_LTRI_KERNEL` | level-2 kernel: `ltri_solve_rank1` (default) or `ltri_solve_dot` |
-| `RECLU_LTRI_XOVER`  | triangle order at/above which `ltri_solve` calls vendor DTRSM (`0` = never) |
-| `RECLU_LTRI_BLK`    | block-row width for the iterative `ltri_solve_blk` (default 16) |
-
-```sh
-cmake -B build -DRECLU_LTRI_XOVER=64 -DRECLU_LTRI_KERNEL=ltri_solve_rank1
-```
-
-## Leading-dimension alignment (`BENCH_LU_PAD`)
-
-Column alignment is a known source of measurement bias for the SIMD kernels, so
-`bench_lu` can align the leading dimension. Set the `BENCH_LU_PAD` environment
-variable to a positive integer `p` to round `lda` **up to the next multiple of
-`p`** (so `mod(lda, p) == 0`) for every size; leaving it unset (or empty) keeps
-`lda = n`. The chosen alignment is echoed as a `#` comment line at the top of
-the table, and the `lda` column always records the value actually used.
-
-```sh
-# align the leading dimension to a multiple of 8 elements (64-byte rows)
-BENCH_LU_PAD=8 ./build/benchmarks/bench_lu --min-time 0.2 128 1024 128 > lu.dat
-```
-
-## Single-threaded comparison
-
-`bench_lu` and `bench_ltri_solve` time reclu's single-threaded kernels next to
-vendor BLAS rows (`dgemm`, `dtrsm`, `dgetrf`). If the vendor BLAS runs
-multi-threaded those rows are one-core-vs-many and not comparable, so run the
-whole benchmark single-threaded. Most BLAS honour an environment variable
-(`OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, …).
-
-One backend has no thread-count variable but a runtime switch instead; when CMake
-detects it, the benchmarks call `configure_accelerate_threading` at startup to
-pin the mode (single-threaded by default; the mode set is echoed as a `#` comment
-above the table). Override with `RECLU_BENCH_ACCELERATE_THREADING=multi`. On every
-other backend that call is a compiled-out no-op.
-
-## C++ kernel micro-benchmarks
-
-Two zero-dependency C++ drivers are built automatically whenever
-`RECLU_BUILD_BENCHMARKS=ON` (e.g. `cmake --preset bench`):
+Build with the CMake benchmark preset (`bench` or `bench-omp`):
 
 ```sh
 cmake --preset bench
-cmake --build --preset bench --target bench_microkernels bench_register_tiles
-./build-bench/benchmarks/bench_microkernels --mode all > microkernels.dat
-./build-bench/benchmarks/bench_register_tiles > register_tiles.dat
-GNUPLOT_LIB=benchmarks gnuplot -c benchmarks/plot_bench_microkernels.gp microkernels.dat
-GNUPLOT_LIB=benchmarks gnuplot -c benchmarks/plot_bench_register_tiles.gp register_tiles.dat
+cmake --build --preset bench
 ```
 
-- `bench_microkernels` — benchmarks all 6 steps of production `dgetrf` /
-  `reclu_rlu` (`PIVOT_TRI`, `LASWP`, `UPDATE_WALK`, `LTRI`, `PANEL`,
-  `SCHUR_GEMM`) against BLAS/LAPACK.
-- `bench_register_tiles` — sweeps `(RB x NB)` register tiles over the LU
-  trailing-update walk for rank-1 `DGER` and rank-4 `DGER4`.
-- `bench_dgetrs` (Fortran) — benchmarks `reclu_dgetrs` vs LAPACK `DGETRS`
-  across `TRANS = 'N'/'T'` and `nrhs = 1, 2, 4, 8, 16, 32` (`plot_bench_dgetrs.gp`).
-
-## Julia packages
-
-Beyond the standard library (`LinearAlgebra`, `Libdl`, `Printf`, `Random`),
-each script needs:
-
-| Script            | Packages                                  |
-| ----------------- | ----------------------------------------- |
-| `perf_lu.jl`      | `BenchmarkTools`, `RecursiveFactorization` |
-| `perf_idamax.jl`  | `BenchmarkTools`, `LoopVectorization`      |
-
-Install them with:
+All Fortran drivers accept `--min-time SECONDS` and an optional inclusive
+`START STOP STRIDE` size range (`--help` prints usage):
 
 ```sh
+# Single-threaded LU sweep with 64-byte column alignment (BENCH_LU_PAD=8)
+OPENBLAS_NUM_THREADS=1 BENCH_LU_PAD=8 \
+    ./build-bench/benchmarks/bench_lu --min-time 0.2 64 1024 64 > lu.dat
+
+# All 6 C++ micro-kernel steps
+./build-bench/benchmarks/bench_microkernels --min-time 0.06 > micro.dat
+
+# Render plots manually (GNUPLOT_LIB lets scripts find plot_lines.gp and palette.gp)
+GNUPLOT_LIB=benchmarks gnuplot -c benchmarks/plot_bench_lu.gp lu.dat
+GNUPLOT_LIB=benchmarks gnuplot -c benchmarks/plot_bench_microkernels.gp micro.dat
+```
+
+Notes:
+- **Threading**: On Apple Accelerate, Fortran benchmarks default to
+  single-threaded BLAS via `BLASSetThreading` (override with
+  `RECLU_BENCH_ACCELERATE_THREADING=multi`). On OpenBLAS/MKL/BLIS/ArmPL, pin
+  `*_NUM_THREADS=1` (done automatically by `collect.py`).
+- **Triangular-solve tuning**: `RECLU_LTRI_XOVER` (default `0`),
+  `RECLU_LTRI_KERNEL` (default `ltri_solve_c`), and `RECLU_LTRI_BLK` (default
+  `16`) can be passed at CMake configure time to study `ltri_solve` strategies
+  (see `docs/ltri_solve.md`).
+
+## Julia comparison (`perf_lu.jl`, `perf_idamax.jl`)
+
+Build `reclu` as a **shared** library (`ccall` finds `../build` automatically,
+or set `RECLU_LIB=/path/to/libreclu.{so,dylib}`):
+
+```sh
+cmake -B build-shared -DCMAKE_BUILD_TYPE=Release -DRECLU_ARCH=native -DBUILD_SHARED_LIBS=ON
+cmake --build build-shared
+
 julia -e 'import Pkg; Pkg.add(["BenchmarkTools", "RecursiveFactorization", "LoopVectorization"])'
+RECLU_LIB=$PWD/build-shared/src/libreclu.dylib julia benchmarks/perf_lu.jl > lu_jl.dat
+GNUPLOT_LIB=benchmarks gnuplot -c benchmarks/plot_bench_lu.gp lu_jl.dat
 ```
-
-## Running
-
-Each script writes a whitespace-separated table to stdout that the matching
-gnuplot script turns into a PNG:
-
-```sh
-export GNUPLOT_LIB=benchmarks   # so the plot scripts find palette.gp (see below)
-
-julia benchmarks/perf_lu.jl > lu.dat
-gnuplot -c benchmarks/plot_bench_lu.gp lu.dat
-
-julia benchmarks/perf_idamax.jl > idamax.dat
-gnuplot -c benchmarks/plot_bench_idamax.gp idamax.dat
-```
-
-The `plot_bench_*.gp` scripts share their line colors through `palette.gp`,
-loaded by bare filename — so set `GNUPLOT_LIB=benchmarks` (as above) or run
-gnuplot from inside `benchmarks/`. They also default to the Fortran kernel names;
-to plot the Julia tables instead, pass the strategy list with gnuplot's `-e` flag
-(it runs before `-c` and overrides the script's default):
-
-```sh
-gnuplot -e 'strategies="findmax blas turbo find_pivot_c"' \
-        -c benchmarks/plot_bench_idamax.gp idamax.dat
-```
-
-See the comment header of each script for its environment-variable options.
