@@ -17,9 +17,30 @@
 
 // --- 1. Pivot search --------------------------------------------------------
 
-// Pass-2 winning-block index recovery shared across pivot_neon, dger4_strip,
-// and update_col_and_find_pivot: finds the earliest lane in blk[0..BlkLen-1]
-// matching global_max.
+// In-register winning-lane recovery for 4-element (2 NEON vectors) and
+// 8-element (4 NEON vectors) blocks whose elementwise fabs are already held in
+// registers — eliminates Pass-2 memory reloads and store-to-load stalls.
+inline int32_t find_lane4_neon(float64x2_t a0, float64x2_t a1, double global_max) {
+    if (vgetq_lane_f64(a0, 0) == global_max) return 0;
+    if (vgetq_lane_f64(a0, 1) == global_max) return 1;
+    if (vgetq_lane_f64(a1, 0) == global_max) return 2;
+    return 3;
+}
+
+inline int32_t find_lane8_neon(float64x2_t a0, float64x2_t a1,
+                               float64x2_t a2, float64x2_t a3, double global_max) {
+    if (vgetq_lane_f64(a0, 0) == global_max) return 0;
+    if (vgetq_lane_f64(a0, 1) == global_max) return 1;
+    if (vgetq_lane_f64(a1, 0) == global_max) return 2;
+    if (vgetq_lane_f64(a1, 1) == global_max) return 3;
+    if (vgetq_lane_f64(a2, 0) == global_max) return 4;
+    if (vgetq_lane_f64(a2, 1) == global_max) return 5;
+    if (vgetq_lane_f64(a3, 0) == global_max) return 6;
+    return 7;
+}
+
+// Pass-2 winning-block index recovery from memory (used by find_pivot_neon
+// where `a` is read-only and already hot in L1D).
 template <int BlkLen>
 inline int32_t find_max_in_blk_neon(const double* RECLU_RESTRICT blk, double global_max) {
     #pragma GCC unroll 1
@@ -34,17 +55,38 @@ inline int32_t find_max_in_blk_neon(const double* RECLU_RESTRICT blk, double glo
 // 0 when n < 1.
 //
 // Two-pass 4-way (8 doubles/iter) binary-tree vmaxnmq_f64 + vmaxnmvq_f64 scan
-// with a zero-constant-pool early-exit Pass-2 scan on the single winning block.
+// with an overlapping final 8-element NEON block for ragged `n % 8 != 0`
+// (zero scalar tail for any n >= 8; strict `>` preserves earliest-index ties).
+// Uses an overlapping 4-element NEON scan for n = 4..7.
 inline int32_t find_pivot_neon(const double* RECLU_RESTRICT a, int32_t n) {
     if (RECLU_UNLIKELY(n < 1)) return 0;
-    if (n <= 8) return find_pivot_scalar(a, n);
+    if (n < 4) return find_pivot_scalar(a, n);
+
+    if (n < 8) {
+        float64x2_t a0 = vabsq_f64(vld1q_f64(a + 0));
+        float64x2_t a1 = vabsq_f64(vld1q_f64(a + 2));
+        double gmax = vmaxnmvq_f64(vmaxnmq_f64(a0, a1));
+        int32_t best_block = 0;
+        if (n > 4) {
+            const int32_t t = n - 4;
+            float64x2_t b0 = vabsq_f64(vld1q_f64(a + t + 0));
+            float64x2_t b1 = vabsq_f64(vld1q_f64(a + t + 2));
+            const double bmax = vmaxnmvq_f64(vmaxnmq_f64(b0, b1));
+            if (bmax > gmax) {
+                gmax = bmax;
+                best_block = t;
+                a0 = b0; a1 = b1;
+            }
+        }
+        if (!(gmax >= 0.0)) return 1; // all-NaN input -> index 1
+        return best_block + find_lane4_neon(a0, a1, gmax) + 1;
+    }
 
     double  global_max = -1.0;
     int32_t best_block = -1;
-    int32_t best_idx   = 0;
-    int32_t i          = 0;
+    const int32_t n8   = n & ~7;
 
-    for (; i + 8 <= n; i += 8) {
+    for (int32_t i = 0; i < n8; i += 8) {
         float64x2_t v0 = vabsq_f64(vld1q_f64(a + i + 0));
         float64x2_t v1 = vabsq_f64(vld1q_f64(a + i + 2));
         float64x2_t v2 = vabsq_f64(vld1q_f64(a + i + 4));
@@ -58,20 +100,23 @@ inline int32_t find_pivot_neon(const double* RECLU_RESTRICT a, int32_t n) {
         }
     }
 
-    for (; i < n; ++i) {
-        const double av = std::fabs(a[i]);
-        if (av > global_max) {
-            global_max = av;
-            best_idx   = i;
-            best_block = -1;
+    if (n8 < n) {
+        const int32_t t = n - 8;
+        float64x2_t v0 = vabsq_f64(vld1q_f64(a + t + 0));
+        float64x2_t v1 = vabsq_f64(vld1q_f64(a + t + 2));
+        float64x2_t v2 = vabsq_f64(vld1q_f64(a + t + 4));
+        float64x2_t v3 = vabsq_f64(vld1q_f64(a + t + 6));
+
+        const double bmax = vmaxnmvq_f64(
+            vmaxnmq_f64(vmaxnmq_f64(v0, v1), vmaxnmq_f64(v2, v3)));
+        if (bmax > global_max) {
+            global_max = bmax;
+            best_block = t;
         }
     }
 
-    if (best_block >= 0) {
-        best_idx = best_block + find_max_in_blk_neon<8>(a + best_block, global_max);
-    }
-
-    return best_idx + 1;
+    if (RECLU_UNLIKELY(best_block < 0)) return 1; // all-NaN input -> index 1
+    return best_block + find_max_in_blk_neon<8>(a + best_block, global_max) + 1;
 }
 
 // --- 2. Trailing updates (DGER / DGER4 / fused update+pivot) ----------------
@@ -213,34 +258,44 @@ inline int dger4_strip_neon(int m,
     }
 
     double global_max = -1.0;
+    double col0_abs   = 0.0;
     int best_block = -1;
     int best_idx   = 0;
+    float64x2_t best_a0 = vdupq_n_f64(0.0), best_a1 = vdupq_n_f64(0.0);
+    float64x2_t best_a2 = vdupq_n_f64(0.0), best_a3 = vdupq_n_f64(0.0);
     int i = 0;
 
     auto track4 = [&](float64x2_t v0, float64x2_t v1, int row_idx) {
         if constexpr (TRACK_PIVOT) {
-            const double bmax = vmaxnmvq_f64(vmaxnmq_f64(vabsq_f64(v0), vabsq_f64(v1)));
+            float64x2_t a0 = vabsq_f64(v0), a1 = vabsq_f64(v1);
+            if (row_idx == 0) col0_abs = vgetq_lane_f64(a0, 0);
+            const double bmax = vmaxnmvq_f64(vmaxnmq_f64(a0, a1));
             if (RECLU_UNLIKELY(bmax > global_max)) {
                 global_max = bmax;
                 best_block = row_idx;
+                best_a0 = a0; best_a1 = a1;
             }
         }
     };
     auto track8 = [&](float64x2_t v0, float64x2_t v1,
                       float64x2_t v2, float64x2_t v3, int row_idx) {
         if constexpr (TRACK_PIVOT) {
-            float64x2_t m01 = vmaxnmq_f64(vabsq_f64(v0), vabsq_f64(v1));
-            float64x2_t m23 = vmaxnmq_f64(vabsq_f64(v2), vabsq_f64(v3));
-            const double bmax = vmaxnmvq_f64(vmaxnmq_f64(m01, m23));
+            float64x2_t a0 = vabsq_f64(v0), a1 = vabsq_f64(v1);
+            float64x2_t a2 = vabsq_f64(v2), a3 = vabsq_f64(v3);
+            if (row_idx == 0) col0_abs = vgetq_lane_f64(a0, 0);
+            const double bmax = vmaxnmvq_f64(
+                vmaxnmq_f64(vmaxnmq_f64(a0, a1), vmaxnmq_f64(a2, a3)));
             if (RECLU_UNLIKELY(bmax > global_max)) {
                 global_max = bmax;
                 best_block = row_idx;
+                best_a0 = a0; best_a1 = a1; best_a2 = a2; best_a3 = a3;
             }
         }
     };
     auto track2 = [&](float64x2_t v, int row_idx) {
         if constexpr (TRACK_PIVOT) {
             const double a0 = std::fabs(vgetq_lane_f64(v, 0));
+            if (row_idx == 0) col0_abs = a0;
             if (a0 > global_max) { global_max = a0; best_idx = row_idx;     best_block = -1; }
             const double a1 = std::fabs(vgetq_lane_f64(v, 1));
             if (a1 > global_max) { global_max = a1; best_idx = row_idx + 1; best_block = -1; }
@@ -249,6 +304,7 @@ inline int dger4_strip_neon(int m,
     auto track1 = [&](double v, int row_idx) {
         if constexpr (TRACK_PIVOT) {
             const double a0 = std::fabs(v);
+            if (row_idx == 0) col0_abs = a0;
             if (a0 > global_max) { global_max = a0; best_idx = row_idx; best_block = -1; }
         }
     };
@@ -338,7 +394,7 @@ inline int dger4_strip_neon(int m,
         float64x2_t uv[4];
         RECLU_FULL_UNROLL
         for (int kk = 0; kk < 4; ++kk) {
-            if constexpr (NB == 2) uv[kk] = { u[kk][0], u[kk][1] };
+            if constexpr (NB == 2) uv[kk] = float64x2_t{ u[kk][0], u[kk][1] };
             else                   uv[kk] = vdupq_n_f64(u[kk][0]);
         }
         const double * RECLU_RESTRICT Lcol[4] = { L0, L1, L2, L3 };
@@ -409,14 +465,17 @@ inline int dger4_strip_neon(int m,
     }
 
     if constexpr (TRACK_PIVOT) {
-        if (best_block >= 0) {
-            constexpr int kBlkLen = (NB == 4) ? 4 : 8;
-            best_idx = best_block + find_max_in_blk_neon<kBlkLen>(As + best_block, global_max);
+        // Preserve LAPACK tie-breaking and NaN-diagonal behavior in registers
+        // (zero memory reload of As[0] or As[best_block..]).
+        if (m <= 0 || !(global_max > col0_abs)) {
+            return 0;
         }
-        // Preserve LAPACK tie-breaking and NaN-diagonal behavior: if As[0] is
-        // NaN or ties As[best_idx], diagonal row 0 wins.
-        if (m > 0 && !(std::fabs(As[best_idx]) > std::fabs(As[0]))) {
-            best_idx = 0;
+        if (best_block >= 0) {
+            if constexpr (NB == 4) {
+                best_idx = best_block + find_lane4_neon(best_a0, best_a1, global_max);
+            } else {
+                best_idx = best_block + find_lane8_neon(best_a0, best_a1, best_a2, best_a3, global_max);
+            }
         }
         return best_idx;
     }
@@ -486,57 +545,79 @@ inline int update_col_and_find_pivot_neon(int len,
     const double * RECLU_RESTRICT L0 = L;
     const double * RECLU_RESTRICT L1 = (K >= 2) ? (L + ldl) : nullptr;
     const double * RECLU_RESTRICT L2 = (K >= 3) ? (L + 2 * ldl) : nullptr;
+    const double u0 = u[0];
+    const double u1 = (K >= 2) ? u[1] : 0.0;
+    const double u2 = (K >= 3) ? u[2] : 0.0;
 
-    float64x2_t u01 = { u[0], (K >= 2) ? u[1] : 0.0 };
-    float64x2_t u2v = vdupq_n_f64((K >= 3) ? u[2] : 0.0);
+    // Short-column fast path: avoids NEON setup, cross-lane vmaxnmvq latency,
+    // and ragged scalar tails when len < 16.
+    if (len < 16) {
+        double v0 = col[0] - L0[0] * u0;
+        if constexpr (K >= 2) v0 -= L1[0] * u1;
+        if constexpr (K >= 3) v0 -= L2[0] * u2;
+        col[0] = v0;
+        double best_val = std::fabs(v0);
+        int best_idx = 0;
+        for (int i = 1; i < len; ++i) {
+            double v = col[i] - L0[i] * u0;
+            if constexpr (K >= 2) v -= L1[i] * u1;
+            if constexpr (K >= 3) v -= L2[i] * u2;
+            col[i] = v;
+            const double av = std::fabs(v);
+            if (av > best_val) {
+                best_val = av;
+                best_idx = i;
+            }
+        }
+        return best_idx;
+    }
+
+    float64x2_t u01 = { u0, u1 };
+    float64x2_t u2v = vdupq_n_f64(u2);
 
     double global_max = -1.0;
+    double col0_abs   = 0.0;
     int best_block = -1;
     int best_idx   = 0;
+    float64x2_t best_a0 = vdupq_n_f64(0.0), best_a1 = vdupq_n_f64(0.0);
+    const int len4 = len & ~3;
     int i          = 0;
 
-    for (; i + 8 <= len; i += 8) {
-        float64x2_t a0 = vld1q_f64(col + i + 0);
-        float64x2_t a1 = vld1q_f64(col + i + 2);
-        float64x2_t a2 = vld1q_f64(col + i + 4);
-        float64x2_t a3 = vld1q_f64(col + i + 6);
+    // 4-wide (2-vector) NEON loop: halves live vector pressure vs 8-wide and
+    // leaves at most 3 scalar tail elements on ragged lengths.
+    for (; i < len4; i += 4) {
+        float64x2_t c0 = vld1q_f64(col + i + 0);
+        float64x2_t c1 = vld1q_f64(col + i + 2);
 
-        a0 = vfmsq_laneq_f64(a0, vld1q_f64(L0 + i + 0), u01, 0);
-        a1 = vfmsq_laneq_f64(a1, vld1q_f64(L0 + i + 2), u01, 0);
-        a2 = vfmsq_laneq_f64(a2, vld1q_f64(L0 + i + 4), u01, 0);
-        a3 = vfmsq_laneq_f64(a3, vld1q_f64(L0 + i + 6), u01, 0);
+        c0 = vfmsq_laneq_f64(c0, vld1q_f64(L0 + i + 0), u01, 0);
+        c1 = vfmsq_laneq_f64(c1, vld1q_f64(L0 + i + 2), u01, 0);
 
         if constexpr (K >= 2) {
-            a0 = vfmsq_laneq_f64(a0, vld1q_f64(L1 + i + 0), u01, 1);
-            a1 = vfmsq_laneq_f64(a1, vld1q_f64(L1 + i + 2), u01, 1);
-            a2 = vfmsq_laneq_f64(a2, vld1q_f64(L1 + i + 4), u01, 1);
-            a3 = vfmsq_laneq_f64(a3, vld1q_f64(L1 + i + 6), u01, 1);
+            c0 = vfmsq_laneq_f64(c0, vld1q_f64(L1 + i + 0), u01, 1);
+            c1 = vfmsq_laneq_f64(c1, vld1q_f64(L1 + i + 2), u01, 1);
         }
         if constexpr (K >= 3) {
-            a0 = vfmsq_f64(a0, vld1q_f64(L2 + i + 0), u2v);
-            a1 = vfmsq_f64(a1, vld1q_f64(L2 + i + 2), u2v);
-            a2 = vfmsq_f64(a2, vld1q_f64(L2 + i + 4), u2v);
-            a3 = vfmsq_f64(a3, vld1q_f64(L2 + i + 6), u2v);
+            c0 = vfmsq_f64(c0, vld1q_f64(L2 + i + 0), u2v);
+            c1 = vfmsq_f64(c1, vld1q_f64(L2 + i + 2), u2v);
         }
 
-        vst1q_f64(col + i + 0, a0);
-        vst1q_f64(col + i + 2, a1);
-        vst1q_f64(col + i + 4, a2);
-        vst1q_f64(col + i + 6, a3);
+        vst1q_f64(col + i + 0, c0);
+        vst1q_f64(col + i + 2, c1);
 
-        float64x2_t m01  = vmaxnmq_f64(vabsq_f64(a0), vabsq_f64(a1));
-        float64x2_t m23  = vmaxnmq_f64(vabsq_f64(a2), vabsq_f64(a3));
-        const double bmax = vmaxnmvq_f64(vmaxnmq_f64(m01, m23));
+        float64x2_t a0 = vabsq_f64(c0), a1 = vabsq_f64(c1);
+        if (i == 0) col0_abs = vgetq_lane_f64(a0, 0);
+        const double bmax = vmaxnmvq_f64(vmaxnmq_f64(a0, a1));
         if (RECLU_UNLIKELY(bmax > global_max)) {
             global_max = bmax;
             best_block = i;
+            best_a0 = a0; best_a1 = a1;
         }
     }
 
     for (; i < len; ++i) {
-        double v = col[i] - L0[i] * u[0];
-        if constexpr (K >= 2) v -= L1[i] * u[1];
-        if constexpr (K >= 3) v -= L2[i] * u[2];
+        double v = col[i] - L0[i] * u0;
+        if constexpr (K >= 2) v -= L1[i] * u1;
+        if constexpr (K >= 3) v -= L2[i] * u2;
         col[i] = v;
         const double av = std::fabs(v);
         if (av > global_max) {
@@ -546,10 +627,10 @@ inline int update_col_and_find_pivot_neon(int len,
         }
     }
 
+    if (!(global_max > col0_abs)) return 0;
     if (best_block >= 0) {
-        best_idx = best_block + find_max_in_blk_neon<8>(col + best_block, global_max);
+        best_idx = best_block + find_lane4_neon(best_a0, best_a1, global_max);
     }
-    if (!(std::fabs(col[best_idx]) > std::fabs(col[0]))) best_idx = 0;
 
     return best_idx;
 }
@@ -621,6 +702,7 @@ inline void ltri_diag4_neon(const double * RECLU_RESTRICT D, std::ptrdiff_t lda,
 }
 
 // Helper for panel_lu: solve jb x nrhs (jb <= 4) upper block in place.
+// Hoists the 4x4 L11 vectors once outside the column loop for jb == 4.
 inline void ltri_small_panel_neon(int jb, int nrhs,
     const double * RECLU_RESTRICT L, std::ptrdiff_t lda,
     double * RECLU_RESTRICT U, std::ptrdiff_t ldb)
@@ -628,10 +710,39 @@ inline void ltri_small_panel_neon(int jb, int nrhs,
     if (jb <= 1 || nrhs <= 0) return;
 
     if (jb == 4) {
-        for_each_strip_421(nrhs, [&](auto w, int j) {
-            ltri_diag4_neon<decltype(w)::value>(L, lda,
-                U + j * ldb, ldb);
-        });
+        const float64x2_t a00 = {0.0, L[1]};
+        const float64x2_t a10 = vld1q_f64(L + 2);
+        const float64x2_t a11 = vld1q_f64(L + lda + 2);
+        const float64x2_t a12 = {0.0, L[2 * lda + 3]};
+
+        auto solve_strip = [&](auto w, int j0) {
+            constexpr int NB = decltype(w)::value;
+            float64x2_t c0[NB], c1[NB];
+            RECLU_FULL_UNROLL
+            for (int j = 0; j < NB; ++j) {
+                double * RECLU_RESTRICT bj = U + (j0 + j) * ldb;
+                c0[j] = vld1q_f64(bj + 0);
+                c1[j] = vld1q_f64(bj + 2);
+            }
+            RECLU_FULL_UNROLL
+            for (int j = 0; j < NB; ++j) {
+                c0[j] = vfmsq_laneq_f64(c0[j], a00, c0[j], 0);
+                c1[j] = vfmsq_laneq_f64(c1[j], a10, c0[j], 0);
+            }
+            RECLU_FULL_UNROLL
+            for (int j = 0; j < NB; ++j)
+                c1[j] = vfmsq_laneq_f64(c1[j], a11, c0[j], 1);
+            RECLU_FULL_UNROLL
+            for (int j = 0; j < NB; ++j)
+                c1[j] = vfmsq_laneq_f64(c1[j], a12, c1[j], 0);
+            RECLU_FULL_UNROLL
+            for (int j = 0; j < NB; ++j) {
+                double * RECLU_RESTRICT bj = U + (j0 + j) * ldb;
+                vst1q_f64(bj + 0, c0[j]);
+                vst1q_f64(bj + 2, c1[j]);
+            }
+        };
+        for_each_strip_421(nrhs, solve_strip);
         return;
     }
 

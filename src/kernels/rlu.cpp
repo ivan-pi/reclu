@@ -273,48 +273,14 @@ extern "C" void reclu_rlu(int m, int n, double *A, int lda, int *ipiv, int *info
 // Cache-blocked row interchanges (DLASWP-equivalent, JB = 32 columns).
 // ============================================================================
 
-template <bool Reverse>
-static inline void laswp_impl(int np, const int * RECLU_RESTRICT ipiv,
-                              double * RECLU_RESTRICT A, std::ptrdiff_t lda, int ncol)
-{
-    if (np <= 0 || ncol <= 0) return;
-
-    constexpr int JB = 32;
-    auto apply_strip = [&](double *base, int width) {
-        auto swap_row = [&](int i) {
-            const int ip = ipiv[i] - 1;
-            if (ip == i) return;
-            for (int jj = 0; jj < width; ++jj) {
-                double *c = base + jj * lda;
-                const double tmp = c[i];
-                c[i]  = c[ip];
-                c[ip] = tmp;
-            }
-        };
-        if constexpr (!Reverse) {
-            for (int i = 0; i < np; ++i) swap_row(i);
-        } else {
-            for (int i = np - 1; i >= 0; --i) swap_row(i);
-        }
-    };
-
-    int j0 = 0;
-    for (; j0 + JB <= ncol; j0 += JB) {
-        apply_strip(A + j0 * lda, JB);
-    }
-    if (j0 < ncol) {
-        apply_strip(A + j0 * lda, ncol - j0);
-    }
-}
-
 extern "C" void reclu_laswp(int np, const int * RECLU_RESTRICT ipiv,
                             double * RECLU_RESTRICT A, int lda, int ncol)
 {
-    laswp_impl<false>(np, ipiv, A, lda, ncol);
+    laswp_inline<false>(np, ipiv, A, lda, ncol);
 }
 
 extern "C" void reclu_laswp_rev(int np, const int * RECLU_RESTRICT ipiv,
                                 double * RECLU_RESTRICT A, int lda, int ncol)
 {
-    laswp_impl<true>(np, ipiv, A, lda, ncol);
+    laswp_inline<true>(np, ipiv, A, lda, ncol);
 }

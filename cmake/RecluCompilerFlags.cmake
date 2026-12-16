@@ -49,6 +49,13 @@ function(reclu_apply_compiler_flags target)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
         list(APPEND _cxx_opt_flags -ffp-contract=fast)
     endif()
+    # AppleClang enables the machine outliner (-moutline) by default on arm64,
+    # which can splice function calls (bl _OUTLINED_FUNCTION_*) inside hot NEON
+    # loops. Disable it for Release builds of our compute kernels.
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang"
+       AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+        list(APPEND _cxx_opt_flags -mno-outline)
+    endif()
 
     set(_ftn_opt_flags "")
     if(CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")

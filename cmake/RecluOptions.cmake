@@ -38,9 +38,10 @@ option(RECLU_ENABLE_OPENMP "Enable OpenMP task parallelism in recursive LU" OFF)
 set(RECLU_LTRI_KERNEL "ltri_solve_c" CACHE STRING
     "Direct base-case kernel for ltri_solve (ltri_solve_c, ltri_solve_rank1, ltri_solve_dot)")
 
-# Triangle order at/above which ltri_solve delegates to vendor DTRSM (0 disables).
-set(RECLU_LTRI_XOVER "0" CACHE STRING
-    "Order at/above which ltri_solve calls vendor DTRSM (0 = never)")
+# Triangle order at/above which ltri_solve delegates multi-RHS solves
+# (r >= 16, t * r >= 768) to vendor Level-3 DTRSM (0 disables delegation).
+set(RECLU_LTRI_XOVER "32" CACHE STRING
+    "Order at/above which ltri_solve delegates multi-RHS solves to vendor DTRSM (0 = never)")
 
 # Block-row width for the iterative blocked solve ltri_solve_blk.
 set(RECLU_LTRI_BLK "16" CACHE STRING
