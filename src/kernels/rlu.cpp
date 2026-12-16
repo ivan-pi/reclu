@@ -19,6 +19,8 @@
 #include <cstddef>
 
 #ifdef _OPENMP
+#  include <cmath>
+#  include <cstdlib>
 #  include <omp.h>
 #  include <vector>
 #endif
@@ -115,16 +117,24 @@ constexpr int kOmpMinN = 256;
 //   - Left-swap j<k : depend(in: cs[k]) depend(inout: cs[j]) priority(1)
 // Overlaps NEON/AVX2 panel k+1 and background left-swaps with trailing DGEMM.
 void lookahead_omp(int m, int n, double *A, int lda, int *ipiv, int *info,
-                   int blocksize, int threshold,
+                   int blocksize,
                    int use_vendor_trsm, int use_vendor_laswp, int max_threads)
 {
     const int minmn = std::min(m, n);
-    // Choose slab width NB (multiple of 16) to expose >= ~3*max_threads slabs
-    // for lookahead: down to 32 for n ~ 256..320, scaling up to 384 for large
-    // out-of-L2 matrices (cuts DRAM traffic on trailing updates by up to 3x).
-    const int min_nb = (minmn >= 384) ? 64 : 32;
+    // Smooth, conservative slab width NB (multiple of 16):
+    //   - Expose >= ~3*max_threads slabs for lookahead concurrency.
+    //   - Smooth floor ~2.5*sqrt(minmn) clamped to [64, 192] keeps DGEMM k
+    //     healthy on high-core-count CPUs (e.g. 18-core Apple M5) while leaving
+    //     L2 cache headroom for resident application data.
+    //   - Conservative cap at 352 stays below the 384..512 L2 eviction cliff.
+    const int ai_floor = std::max(
+        64, std::min(192, ((static_cast<int>(2.5 * std::sqrt(static_cast<double>(minmn))) + 8) / 16) * 16));
     const int raw_nb = minmn / std::max(6, 3 * max_threads);
-    const int nb     = std::max(min_nb, std::min(384, ((raw_nb + 15) / 16) * 16));
+    int nb = std::max(ai_floor, std::min(352, ((raw_nb + 15) / 16) * 16));
+    if (const char *env_nb = std::getenv("RECLU_OMP_NB")) {
+        const int req = std::atoi(env_nb);
+        if (req > 0) nb = req;
+    }
 
     const int nblocks = (minmn + nb - 1) / nb;
     const int nslabs  = nblocks + (n > minmn ? 1 : 0);
@@ -143,18 +153,16 @@ void lookahead_omp(int m, int n, double *A, int lda, int *ipiv, int *info,
                 const int kb = std::min(nb, minmn - k0);
                 const int mk = m - k0;
 
-                // 1. Critical-path panel k (factored serially with reclu_rlu leaf)
-                #pragma omp task firstprivate(k, k0, kb, mk, A, lda, ld, ipiv, blocksize, threshold, use_vendor_trsm, use_vendor_laswp) \
+                // 1. Critical-path panel k (always use recursive reckernel so
+                //    tall mk x kb panels with kb <= threshold still get Level-3
+                //    DGEMM updates; reckernel falls through to panel_lu at blocksize).
+                #pragma omp task firstprivate(k, k0, kb, mk, A, lda, ld, ipiv, blocksize, use_vendor_trsm, use_vendor_laswp) \
                     depend(inout: cs[k]) priority(100)
                 {
                     int local_info = 0;
                     double *Ak = A + k0 + k0 * ld;
-                    if (kb <= threshold) {
-                        reclu_panel_lu_nocheck(mk, kb, Ak, lda, ipiv + k0, &local_info);
-                    } else {
-                        reckernel(mk, kb, Ak, lda, ipiv + k0, &local_info,
-                                  blocksize, use_vendor_trsm, use_vendor_laswp);
-                    }
+                    reckernel(mk, kb, Ak, lda, ipiv + k0, &local_info,
+                              blocksize, use_vendor_trsm, use_vendor_laswp);
                     if (local_info != 0) {
                         #pragma omp critical
                         {
@@ -239,7 +247,7 @@ extern "C" void reclu_rlu_dispatch(int m, int n, double *A, int lda,
 #ifdef _OPENMP
     const int max_t = omp_get_max_threads();
     if (mnmin >= kOmpMinN && max_t > 1 && !omp_in_parallel()) {
-        lookahead_omp(m, n, A, lda, ipiv, info, blocksize, threshold,
+        lookahead_omp(m, n, A, lda, ipiv, info, blocksize,
                       use_vendor_trsm, use_vendor_laswp, max_t);
         return;
     }
