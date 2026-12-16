@@ -2,17 +2,19 @@
 """Build reclu, run its benchmarks, and optionally plot & archive the results.
 
 One-shot cross-platform benchmark harness: configures and builds reclu with
-CMake, pins BLAS threading for fair single-core comparisons, runs the selected
-benchmarks, records machine/toolchain metadata, optionally renders PNG plots
-with gnuplot (`--plot`), and bundles everything into a tar.gz archive.
+CMake, pins BLAS threading for fair comparisons, runs the selected benchmarks
+on a consistent half-octave geometric size grid (~1 minute with default
+settings), records machine/toolchain metadata, optionally renders unified PNG
+plots with gnuplot (`--plot`), and bundles everything into a tar.gz archive.
 
 Prerequisites: Python 3, CMake (>= 3.15), a Fortran compiler, a C++17 compiler,
 and BLAS. gnuplot is optional (only needed with `--plot`).
 
 Examples:
+  python3 benchmarks/collect.py --plot
   python3 benchmarks/collect.py --quick --plot
-  python3 benchmarks/collect.py --only bench_lu,bench_dgetrs --plot
-  python3 benchmarks/collect.py --openmp --threads 4 --only bench_lu
+  python3 benchmarks/collect.py --openmp --threads 4 --max-n 4096 --plot
+  python3 benchmarks/collect.py --only bench_lu_large --openmp --threads 6 --max-n 8192 --plot
 """
 
 import argparse
@@ -24,6 +26,8 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
+import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -50,25 +54,11 @@ DEFAULT_BENCHMARKS = (
     "bench_microkernels",
 )
 EXTRA_BENCHMARKS = (
+    "bench_lu_large",
     "bench_crossover",
     "bench_register_tiles",
 )
 ALL_BENCHMARKS = DEFAULT_BENCHMARKS + EXTRA_BENCHMARKS
-
-# Positional START STOP STRIDE range per Fortran benchmark (empty -> built-in).
-QUICK_RANGES = {
-    "bench_lu": ("8", "384", "32"),
-    "bench_dgetrs": ("16", "128", "32"),
-    "bench_ltri_solve": ("8", "128", "16"),
-    "bench_dger": ("32", "512", "96"),
-    "bench_idamax": ("32", "512", "96"),
-    "bench_idamax_tri": ("32", "512", "96"),
-    "bench_crossover": ("64", "512", "128"),
-}
-FULL_RANGES = {
-    "bench_lu": ("8", "512", "16"),
-    "bench_ltri_solve": ("8", "256", "8"),
-}
 
 BLAS_THREAD_VARS = (
     "OPENBLAS_NUM_THREADS",
@@ -77,6 +67,96 @@ BLAS_THREAD_VARS = (
     "VECLIB_MAXIMUM_THREADS",
     "ARMPL_NUM_THREADS",
 )
+
+
+def geometric_sizes(min_n, max_n, half_octaves=True):
+    """Build a power-of-2 (or half-octave 2^k, 1.5*2^k) size list in [min_n, max_n]."""
+    sizes = []
+    p = 1
+    while p <= max_n:
+        if p >= min_n:
+            sizes.append(p)
+        if half_octaves and p >= 8:
+            mid = p + (p // 2)
+            if min_n <= mid <= max_n:
+                sizes.append(mid)
+        p *= 2
+    if not sizes or sizes[-1] < max_n:
+        sizes.append(max_n)
+    return sizes
+
+
+def is_tty():
+    """True when stderr is attached to an interactive terminal."""
+    try:
+        return sys.stderr.isatty()
+    except OSError:
+        return False
+
+
+def supports_unicode():
+    """True if stderr encoding can print Braille spinner frames and checkmarks."""
+    enc = getattr(sys.stderr, "encoding", None) or ""
+    return "utf" in enc.lower()
+
+
+class Spinner:
+    """Animated single-line progress spinner for interactive terminals.
+
+    Falls back to plain `==> ...` log lines when stderr is not a TTY (CI/logs).
+    """
+
+    def __init__(self, label):
+        self.label = label
+        self.tty = is_tty()
+        self.unicode = self.tty and supports_unicode()
+        self.frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" if self.unicode else "|/-\\"
+        self.ok_mark = "✓" if self.unicode else "OK"
+        self.fail_mark = "✗" if self.unicode else "FAIL"
+        self._stop = threading.Event()
+        self._thread = None
+        self._t0 = 0.0
+        self._failed = False
+        self._note = ""
+
+    def fail(self, note=""):
+        self._failed = True
+        self._note = note
+
+    def _render(self):
+        idx = 0
+        while not self._stop.is_set():
+            elapsed = time.monotonic() - self._t0
+            frame = self.frames[idx % len(self.frames)]
+            sys.stderr.write(f"\r\033[2K{frame} {self.label} ({elapsed:.1f}s)")
+            sys.stderr.flush()
+            idx += 1
+            self._stop.wait(0.1)
+
+    def __enter__(self):
+        self._t0 = time.monotonic()
+        if self.tty:
+            self._thread = threading.Thread(target=self._render, daemon=True)
+            self._thread.start()
+        else:
+            log(self.label)
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        elapsed = time.monotonic() - self._t0
+        if exc_type is not None:
+            self._failed = True
+        if self.tty:
+            self._stop.set()
+            if self._thread is not None:
+                self._thread.join()
+            mark = self.fail_mark if self._failed else self.ok_mark
+            suffix = f" -- {self._note}" if self._note else ""
+            sys.stderr.write(f"\r\033[2K{mark} {self.label} ({elapsed:.1f}s){suffix}\n")
+            sys.stderr.flush()
+        elif self._failed and self._note:
+            log(f"WARNING: {self.label}: {self._note}")
+        return False
 
 
 def log(message):
@@ -140,26 +220,27 @@ def cpu_model(system):
     return platform.processor() or "unknown"
 
 
-def run(command, log_path=None, env=None):
-    """Run a command, streaming output to the console and optionally a log."""
-    log("Running: " + subprocess.list2cmdline(command))
-    if log_path is None:
-        subprocess.run(command, check=True, env=env)
-        return
-    with log_path.open("w", encoding="utf-8") as handle:
-        process = subprocess.Popen(
-            command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-            env=env,
-        )
-        for line in process.stdout:
-            sys.stdout.write(line)
-            handle.write(line)
-        if process.wait() != 0:
-            raise subprocess.CalledProcessError(process.returncode, command)
+def run_logged(label, command, log_path, env=None):
+    """Run a command with a spinner, writing output to log_path.
+
+    On failure, prints the tail of the log to stderr and raises CalledProcessError.
+    """
+    with Spinner(label) as sp:
+        with log_path.open("w", encoding="utf-8") as handle:
+            res = subprocess.run(
+                command,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors="replace",
+                env=env,
+            )
+        if res.returncode != 0:
+            sp.fail(f"exit {res.returncode}; see {log_path}")
+    if res.returncode != 0:
+        tail = log_path.read_text(errors="replace").splitlines()[-40:]
+        print("\n".join(tail), file=sys.stderr)
+        raise subprocess.CalledProcessError(res.returncode, command)
 
 
 def detect_blas_lapack(configure_log, build_dir):
@@ -197,25 +278,57 @@ def find_benchmark(build_dir, name):
     return next((p for p in build_dir.rglob(exe) if p.is_file()), None)
 
 
-def build_benchmark_cmd(name, binary, args, ranges):
-    """Build the argv for a single benchmark executable."""
+def build_benchmark_cmd(name, binary, args):
+    """Build the argv for a single benchmark executable using consistent geometric grids."""
+    half = not args.quick
     if name == "bench_register_tiles":
         return [str(binary)]
     if name == "bench_microkernels":
-        mt = min(args.min_time, 0.04 if args.quick else 0.08)
+        mt = min(args.min_time, 0.015 if args.quick else 0.03)
         return [str(binary), "--min-time", str(mt)]
+    if name == "bench_crossover":
+        return [str(binary), "--min-time", str(args.min_time), "64", "512", "64"]
+    if name == "bench_lu_large":
+        sizes = geometric_sizes(128, args.max_n, half_octaves=half)
+        return [
+            str(binary),
+            "--large",
+            "--min-time",
+            str(args.min_time),
+            "--sizes",
+            ",".join(map(str, sizes)),
+        ]
+    if name == "bench_dgetrs":
+        # 2 trans x 6 nrhs = 12 sub-sweeps per size: cap per-point budget so
+        # bench_dgetrs stays balanced with the rest of the ~1-minute collection.
+        mt = min(args.min_time, 0.015 if args.quick else 0.025)
+        sizes = geometric_sizes(8, 256, half_octaves=half)
+        return [str(binary), "--min-time", str(mt), "--sizes", ",".join(map(str, sizes))]
+    if name == "bench_ltri_solve":
+        sizes = geometric_sizes(8, 256, half_octaves=half)
+        return [str(binary), "--min-time", str(args.min_time), "--sizes", ",".join(map(str, sizes))]
+    # bench_lu, bench_dger, bench_idamax, bench_idamax_tri share the canonical 8..512 grid
+    sizes = geometric_sizes(8, 512, half_octaves=half)
     extra = ["--tri"] if name == "bench_idamax_tri" else []
-    return [str(binary), *extra, "--min-time", str(args.min_time), *ranges.get(name, ())]
+    return [
+        str(binary),
+        *extra,
+        "--min-time",
+        str(args.min_time),
+        "--sizes",
+        ",".join(map(str, sizes)),
+    ]
 
 
-def render_plots(selected, data_dir, plot_dir):
-    """Render gnuplot PNGs for each collected .dat file."""
+def render_plots(selected, data_dir, plot_dir, openmp=False, threads=1):
+    """Render unified gnuplot PNGs for each collected .dat file."""
     if not have("gnuplot"):
         log("WARNING: --plot requested but gnuplot was not found on PATH; skipping plots")
         return
     plot_dir.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["GNUPLOT_LIB"] = str(BENCH_DIR)
+    warnings = []
 
     def invoke(script, dat, extra_expr=None, out_png=None):
         gp = BENCH_DIR / script
@@ -232,33 +345,44 @@ def render_plots(selected, data_dir, plot_dir):
         cmd += ["-c", str(gp), str(dat)]
         res = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace")
         if res.returncode != 0:
-            log(f"WARNING: gnuplot failed for {dat.name}: {res.stderr.strip()}")
+            warnings.append(f"{dat.name}: {res.stderr.strip()}")
         elif out_png is not None and not out_png.is_file():
             detail = (res.stderr or res.stdout).strip()
-            log(f"WARNING: gnuplot did not produce {out_png.name}: {detail}")
+            warnings.append(f"did not produce {out_png.name}: {detail}")
 
-    log(f"Rendering plots into {plot_dir}")
-    for name in selected:
-        dat = data_dir / f"{name}.dat"
-        if name == "bench_dgetrs":
-            invoke("plot_bench_dgetrs.gp", dat, "trans='N'", plot_dir / "bench_dgetrs_N.png")
-            invoke("plot_bench_dgetrs.gp", dat, "trans='T'", plot_dir / "bench_dgetrs_T.png")
-        elif name == "bench_microkernels":
-            invoke(
-                "plot_bench_microkernels.gp",
-                dat,
-                "section='ALL'",
-                plot_dir / "bench_microkernels_ALL.png",
-            )
-        elif name == "bench_crossover":
-            invoke(
-                "plot_bench_crossover.gp",
-                dat,
-                "cvals='8 12 16 20 24 32 48'; kindex=0",
-                plot_dir / "bench_crossover.png",
-            )
-        else:
-            invoke(f"plot_{name}.gp", dat, out_png=plot_dir / f"{name}.png")
+    with Spinner(f"Rendering plots into {plot_dir.name}/"):
+        for name in selected:
+            dat = data_dir / f"{name}.dat"
+            if name == "bench_dgetrs":
+                invoke("plot_bench_dgetrs.gp", dat, "trans='N'", plot_dir / "bench_dgetrs_N.png")
+                invoke("plot_bench_dgetrs.gp", dat, "trans='T'", plot_dir / "bench_dgetrs_T.png")
+            elif name == "bench_microkernels":
+                invoke(
+                    "plot_bench_microkernels.gp",
+                    dat,
+                    "section='ALL'",
+                    plot_dir / "bench_microkernels_ALL.png",
+                )
+            elif name == "bench_lu_large":
+                mode = f"OpenMP, {threads} threads" if openmp else "single-threaded"
+                title = f"Large-scale LU factorization throughput ({mode})"
+                invoke(
+                    "plot_bench_lu.gp",
+                    dat,
+                    f"large=1; ptitle='{title}'",
+                    plot_dir / "bench_lu_large.png",
+                )
+            elif name == "bench_crossover":
+                invoke(
+                    "plot_bench_crossover.gp",
+                    dat,
+                    "cvals='8 12 16 20 24 32 48'; kindex=0",
+                    plot_dir / "bench_crossover.png",
+                )
+            else:
+                invoke(f"plot_{name}.gp", dat, out_png=plot_dir / f"{name}.png")
+    for w in warnings:
+        log(f"WARNING: gnuplot: {w}")
 
 
 def parse_args(argv=None):
@@ -285,12 +409,12 @@ def parse_args(argv=None):
         "-j", "--jobs", type=int, help="parallel build jobs (default: all CPUs)"
     )
     parser.add_argument(
-        "--quick", action="store_true", help="smaller/faster sweeps for a smoke test"
+        "--quick", action="store_true", help="fast smoke test (~20s, coarser power-of-2 grid)"
     )
     parser.add_argument(
         "--min-time",
         type=float,
-        help="per-point timing budget in seconds (default: 0.5, or 0.15 with --quick)",
+        help="per-point timing budget in seconds (default: 0.05, or 0.02 with --quick)",
     )
     parser.add_argument(
         "--only",
@@ -300,7 +424,17 @@ def parse_args(argv=None):
     parser.add_argument(
         "--all",
         action="store_true",
-        help="run all benchmarks, including bench_crossover and bench_register_tiles",
+        help="run all benchmarks, including bench_lu_large, bench_crossover, bench_register_tiles",
+    )
+    parser.add_argument(
+        "--large",
+        action="store_true",
+        help="include large-scale Level-3 LU sweep (bench_lu_large, n = 128..--max-n)",
+    )
+    parser.add_argument(
+        "--max-n",
+        type=int,
+        help="maximum matrix size for bench_lu_large (default: 4096; implies --large)",
     )
     parser.add_argument(
         "--arch",
@@ -311,7 +445,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--openmp",
         action="store_true",
-        help="enable OpenMP task-DAG parallelism (-DRECLU_ENABLE_OPENMP=ON)",
+        help="enable OpenMP task-DAG parallelism (-DRECLU_ENABLE_OPENMP=ON) and include bench_lu_large",
     )
     parser.add_argument(
         "--threads",
@@ -321,7 +455,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--plot",
         action="store_true",
-        help="render PNG plots into <output>/plots/ via gnuplot",
+        help="render unified PNG plots into <output>/plots/ via gnuplot",
     )
     parser.add_argument(
         "--fflags",
@@ -361,7 +495,13 @@ def parse_args(argv=None):
     )
     args = parser.parse_args(argv)
     if args.min_time is None:
-        args.min_time = 0.15 if args.quick else 0.5
+        args.min_time = 0.02 if args.quick else 0.05
+    if args.max_n is not None:
+        if args.max_n < 128:
+            parser.error("--max-n must be >= 128")
+        args.large = True
+    else:
+        args.max_n = 2048 if args.quick else 4096
     if args.threads is not None:
         if args.threads < 1:
             parser.error("--threads must be a positive integer")
@@ -384,12 +524,16 @@ def parse_args(argv=None):
     elif args.all:
         args.selected = ALL_BENCHMARKS
     else:
-        args.selected = DEFAULT_BENCHMARKS
+        selected = list(DEFAULT_BENCHMARKS)
+        if args.large or args.openmp:
+            selected.append("bench_lu_large")
+        args.selected = tuple(selected)
     return args
 
 
 def main(argv=None):
     """Configure, build, benchmark, plot, and archive; return exit code."""
+    t_total = time.monotonic()
     args = parse_args(argv)
     output_dir = args.output.resolve()
     build_dir = args.build_dir.resolve()
@@ -430,6 +574,7 @@ def main(argv=None):
         system, system.lower()
     )
     tag = f"{arch}-{os_tag}-{now:%Y%m%d}"
+    omp_threads = args.threads or (os.cpu_count() if args.openmp else 1)
 
     meta = {
         "collected": f"{now:%Y%m%d-%H%M%S} UTC",
@@ -443,9 +588,10 @@ def main(argv=None):
         "cxx_version": version_line(cxx),
         "reclu_arch": args.arch,
         "openmp": "1" if args.openmp else "0",
-        "omp_threads": str(args.threads or (os.cpu_count() if args.openmp else 1)),
+        "omp_threads": str(omp_threads),
         "bench_min_time": str(args.min_time),
         "quick_mode": "1" if args.quick else "0",
+        "max_n": str(args.max_n) if "bench_lu_large" in args.selected else "512",
         "benchmarks": ",".join(args.selected),
     }
     if have("git") and git("rev-parse", "--git-dir") is not None:
@@ -496,16 +642,15 @@ def main(argv=None):
         configure.append("-DCMAKE_BUILD_TYPE=Release")
 
     configure_log = output_dir / "cmake-configure.log"
-    log(f"Configuring (build dir: {build_dir})")
-    run(configure, configure_log)
+    run_logged("Configuring CMake", configure, configure_log)
 
     blas, lapack = detect_blas_lapack(configure_log, build_dir)
     meta["blas_libraries"] = blas
     meta["lapack_libraries"] = lapack
 
     jobs = args.jobs or os.cpu_count() or 2
-    log(f"Building with {jobs} job(s)")
-    run(
+    run_logged(
+        f"Building targets ({jobs} jobs)",
         [
             "cmake",
             "--build",
@@ -519,18 +664,24 @@ def main(argv=None):
     )
 
     # Pin BLAS threading to 1 so vendor BLAS rows stay comparable to single-core
-    # reclu and OpenMP tasks never oversubscribe nested BLAS calls.
+    # reclu and OpenMP tasks never oversubscribe nested BLAS calls. In OpenMP
+    # mode on Apple Accelerate, leave VECLIB_MAXIMUM_THREADS unset and use
+    # `auto` so bench_lu pins Accelerate to 1T inside reclu_rlu and switches it
+    # to multi-threaded for vendor dgetrf/dgemm reference rows.
     bench_env = os.environ.copy()
     for var in BLAS_THREAD_VARS:
+        if args.openmp and var == "VECLIB_MAXIMUM_THREADS":
+            continue
         bench_env.setdefault(var, "1")
-    if args.threads is not None:
-        bench_env["OMP_NUM_THREADS"] = str(args.threads)
-    elif not args.openmp:
+    if args.openmp:
+        bench_env["OMP_NUM_THREADS"] = str(omp_threads)
+        bench_env.setdefault("RECLU_BENCH_ACCELERATE_THREADING", "auto")
+    else:
         bench_env.setdefault("OMP_NUM_THREADS", "1")
 
     if args.run_tests:
-        log("Running ctest")
-        run(
+        run_logged(
+            "Running ctest",
             [
                 "ctest",
                 "--test-dir",
@@ -543,34 +694,44 @@ def main(argv=None):
             env=bench_env,
         )
 
-    ranges = QUICK_RANGES if args.quick else FULL_RANGES
-    for name in args.selected:
-        exe_name = "bench_idamax" if name == "bench_idamax_tri" else name
+    total_benches = len(args.selected)
+    for idx, name in enumerate(args.selected, 1):
+        exe_name = {
+            "bench_idamax_tri": "bench_idamax",
+            "bench_lu_large": "bench_lu",
+        }.get(name, name)
         binary = find_benchmark(build_dir, exe_name)
         if binary is None:
             log(f"skip {name} (binary not built)")
             continue
-        log(f"Running {name}")
-        command = build_benchmark_cmd(name, binary, args, ranges)
-        with (data_dir / f"{name}.dat").open("w", encoding="utf-8") as out:
-            result = subprocess.run(
-                command,
-                stdout=out,
-                stderr=subprocess.PIPE,
-                text=True,
-                errors="replace",
-                env=bench_env,
-            )
-        if result.returncode != 0:
-            (data_dir / f"{name}.err").write_text(result.stderr, encoding="utf-8")
-            log(f"WARNING: {name} exited non-zero (see data/{name}.err)")
+        command = build_benchmark_cmd(name, binary, args)
+        with Spinner(f"[{idx}/{total_benches}] {name}") as sp:
+            with (data_dir / f"{name}.dat").open("w", encoding="utf-8") as out:
+                result = subprocess.run(
+                    command,
+                    stdout=out,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    errors="replace",
+                    env=bench_env,
+                )
+            if result.returncode != 0:
+                (data_dir / f"{name}.err").write_text(result.stderr, encoding="utf-8")
+                sp.fail(f"exited {result.returncode}; see data/{name}.err")
 
     if args.plot:
-        render_plots(args.selected, data_dir, output_dir / "plots")
+        render_plots(
+            args.selected,
+            data_dir,
+            output_dir / "plots",
+            openmp=args.openmp,
+            threads=omp_threads,
+        )
 
+    meta["wall_time_s"] = f"{time.monotonic() - t_total:.1f}"
     meta_text = "".join(f"{key + ':':<22} {value}\n" for key, value in meta.items())
     (output_dir / "metadata.txt").write_text(meta_text, encoding="utf-8")
-    log("Metadata:")
+    log(f"Metadata (total {meta['wall_time_s']}s):")
     print(meta_text, file=sys.stderr, end="")
 
     if args.no_archive:

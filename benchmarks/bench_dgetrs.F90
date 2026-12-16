@@ -52,7 +52,7 @@ program bench_dgetrs
         end subroutine solve_proc
     end interface
 
-    default_sizes = [8, 16, 24, 32, 48, 64, 96, 128, 256]
+    default_sizes = [8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256]
     call parse_args(default_sizes, sizes, min_time)
     call configure_accelerate_threading()
 

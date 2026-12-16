@@ -22,15 +22,21 @@ program lu_bench
     use reclu_recursive, only: reclu_rlu
     use reclu_fortran, only: reclu_lu_f, reclu_lu_f4, reclu_rlu_f
     use reclu_blas, only: dtrsm, dgemm, ltri_solve
-    use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps, &
-        fill_tiled, configure_accelerate_threading
+    use reclu_benchmark_utils, only: parse_args, next_reps, fill_tiled, &
+        configure_accelerate_threading, set_accelerate_threading, &
+        accelerate_auto_threading
     implicit none
 
-    integer, allocatable :: sizes(:), default_sizes(:)
+    integer, parameter :: default_sizes(*) = [8, 12, 16, 24, 32, 48, 64, 96, &
+                                              128, 192, 256, 384, 512]
+    integer, parameter :: large_sizes(*)   = [128, 192, 256, 384, 512, 768, &
+                                              1024, 1536, 2048, 3072, 4096]
+    integer, allocatable :: sizes(:)
     real(dp) :: min_time
+    logical  :: large_mode, auto_thr
 
     integer :: n, lda, k, pad
-    integer :: last_reps
+    integer(int64) :: last_reps
     real(dp) :: last_time
     real(dp) :: lu_flops, gemm_flops, trsm_flops
 
@@ -77,12 +83,11 @@ program lu_bench
         end subroutine
     end interface
 
-    ! Default sweep when no size range is given: do n = 8, 500, 16, i.e.
-    ! 8, 24, 40, ..., 488 (standard Fortran do-loop semantics, inclusive STOP).
-    default_sizes = inclusive_range(8, 500, 16)
-    call parse_args(default_sizes, sizes, min_time)
+    call parse_args(default_sizes, sizes, min_time, &
+        large=large_mode, large_sizes=large_sizes)
     pad = read_pad()
     call configure_accelerate_threading()   ! no-op off the vendor with a switch
+    auto_thr = accelerate_auto_threading()
 
     if (pad > 0) write(*, '(A,I0,A)') &
         "# BENCH_LU_PAD = ", pad, "  (lda rounded up to a multiple of pad)"
@@ -100,35 +105,33 @@ program lu_bench
             lda = n
         end if
 
-        ! Flop counts shared by the run: the LU count is the same for every LU
-        ! factorization of this n-by-n matrix, so compute it once. The GEMM and
-        ! TRSM counts are the exact operation counts of the square shapes timed
-        ! below (TRSM is unit-diagonal, hence n^2*(n-1), not n^3).
         lu_flops   = reclu_lu_flops(n, n)
         gemm_flops = 2.0_dp * real(n, dp)**3
         trsm_flops = real(n, dp)**2 * real(n - 1, dp)
 
-        call report(n, lda, "naive_cxx",   bench(reclu_lu_naive_wrap, n, n, lda, lu_flops))
-        call report(n, lda, "reclu_f",     bench(reclu_lu_f,        n, n, lda, lu_flops))
-        call report(n, lda, "reclu_f4",    bench(reclu_lu_f4,       n, n, lda, lu_flops))
+        if (auto_thr) call set_accelerate_threading(.false.)
+        if (.not. large_mode) then
+            call report(n, lda, "naive_cxx",   bench(reclu_lu_naive_wrap, n, n, lda, lu_flops))
+            call report(n, lda, "reclu_f",     bench(reclu_lu_f,        n, n, lda, lu_flops))
+            call report(n, lda, "reclu_f4",    bench(reclu_lu_f4,       n, n, lda, lu_flops))
+            call report(n, lda, "reclu",       bench(reclu_lu,          n, n, lda, lu_flops))
+        end if
         call report(n, lda, "reclu_rlu_f", bench(reclu_rlu_f_wrap,  n, n, lda, lu_flops))
-        call report(n, lda, "reclu",       bench(reclu_lu,          n, n, lda, lu_flops))
         call report(n, lda, "reclu_rlu",   bench(reclu_rlu_default, n, n, lda, lu_flops))
+
+        if (auto_thr) call set_accelerate_threading(.true.)
 #ifdef RECLU_BENCH_HAS_LAPACK
-        call report(n, lda, "dgetrf", bench(dgetrf, n, n, lda, lu_flops, initial_reps=3))
+        call report(n, lda, "dgetrf", bench(dgetrf, n, n, lda, lu_flops))
 #endif
         ! Level-3 BLAS upper bounds (square shapes the size of the problem).
         call setup_gemm(n, lda)
-        call report(n, lda, "dgemm", &
-            bench(gemm_wrap, n, n, lda, gemm_flops, initial_reps=3))
-        call setup_trsm(n, lda)
-        call report(n, lda, "dtrsm", &
-            bench(trsm_wrap, n, n, lda, trsm_flops, initial_reps=3))
-        ! Same solve through reclu's ltri_solve (direct small-triangle kernel +
-        ! recursion into DGEMM), on the same operand as the dtrsm row so the
-        ! two are directly comparable.
-        call report(n, lda, "ltri_solve", &
-            bench(ltri_solve_wrap, n, n, lda, trsm_flops, initial_reps=3))
+        call report(n, lda, "dgemm", bench(gemm_wrap, n, n, lda, gemm_flops))
+        if (.not. large_mode) then
+            call setup_trsm(n, lda)
+            call report(n, lda, "dtrsm", bench(trsm_wrap, n, n, lda, trsm_flops))
+            if (auto_thr) call set_accelerate_threading(.false.)
+            call report(n, lda, "ltri_solve", bench(ltri_solve_wrap, n, n, lda, trsm_flops))
+        end if
         print '()'
     end do
 
@@ -250,40 +253,52 @@ contains
             n, lda, name, gflops, last_reps, last_time
     end subroutine
 
-    real(dp) function bench(routine, m, n, lda, flops, initial_reps)
+    real(dp) function bench(routine, m, n, lda, flops)
         procedure(lu_factor_proc) :: routine
         integer,  intent(in) :: m, n, lda
         real(dp), intent(in) :: flops
-        integer,  intent(in), optional :: initial_reps
-        integer,  parameter :: ntiles = 16
+        integer(int64), parameter :: pool_bytes = 32_int64 * 1024 * 1024
+        integer(int64) :: bytes_per_mat, total_reps, t0, t1, rate
+        integer :: ntiles, batch_cap, batch, i, info
         real(dp), allocatable :: work(:,:,:), tiles(:,:,:)
         integer,  allocatable :: ipiv(:)
-        integer(int64) :: t0, t1, rate
-        integer :: reps, i, info
-        real(dp) :: elapsed
+        real(dp) :: elapsed, total_elapsed
 
-        allocate(ipiv(min(m,n)))
-        if (present(initial_reps)) then
-            reps = initial_reps
-        else
-            reps = 1
-        end if
+        allocate(ipiv(min(m, n)))
 
-        ! A small set of distinct random matrices, drawn once and tiled across
-        ! the rep slices by fill_tiled (see reclu_benchmark_utils) so the
-        ! per-rep fill is a cheap copy rather than a full random_number pass.
+        ! Cap both the random tile pool and per-batch work array to ~32 MiB so
+        ! large matrices (n = 2048..8192) use only a single slice instead of GiB.
+        bytes_per_mat = max(1_int64, int(lda, int64) * int(n, int64) * 8_int64)
+        ntiles    = int(max(1_int64, min(16_int64, pool_bytes / bytes_per_mat)))
+        batch_cap = int(max(1_int64, min(65536_int64, pool_bytes / bytes_per_mat)))
+
         allocate(tiles(lda, n, ntiles))
         call random_number(tiles)
         tiles = 2.0_dp * tiles - 1.0_dp
 
+        ! One unmeasured warmup pass so thread pools / caches are initialized.
+        allocate(work(lda, n, 1))
+        work(:,:,1) = tiles(:,:,1)
+        info = 0
+        call routine(m, n, work(:,:,1), lda, ipiv, info)
+        if (info /= 0) then
+            write(*, '(A,1X,A,1X,I0)') "FAIL:", "factorization returned info =", info
+            error stop 1
+        end if
+
+        batch = 1
+        total_reps = 0_int64
+        total_elapsed = 0.0_dp
         do
-            if (allocated(work)) deallocate(work)
-            allocate(work(lda, n, reps))
-            call fill_tiled(work, tiles)
+            if (size(work, 3) /= batch) then
+                deallocate(work)
+                allocate(work(lda, n, batch))
+            end if
+            call fill_tiled(work, tiles)   ! refill outside the timed section
 
             info = 0
             call system_clock(t0, rate)
-            do i = 1, reps
+            do i = 1, batch
                 call routine(m, n, work(:,:,i), lda, ipiv, info)
                 if (info /= 0) exit
             end do
@@ -295,13 +310,18 @@ contains
             end if
 
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= min_time .or. reps >= huge(reps)) exit
-            reps = next_reps(reps, elapsed, min_time)
+            total_reps = total_reps + int(batch, int64)
+            total_elapsed = total_elapsed + elapsed
+            if (total_elapsed >= min_time) exit
+
+            if (batch < batch_cap) then
+                batch = min(batch_cap, next_reps(batch, elapsed, min_time - total_elapsed))
+            end if
         end do
 
-        last_reps = reps
-        last_time = elapsed
-        bench = flops * real(reps, dp) / (elapsed * 1.0e9_dp)
+        last_reps = total_reps
+        last_time = total_elapsed
+        bench = flops * real(total_reps, dp) / (total_elapsed * 1.0e9_dp)
     end function
 
 end program
