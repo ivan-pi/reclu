@@ -9,7 +9,7 @@
 !! the same plot.
 !!
 !! Leading-dimension alignment can be requested through the BENCH_LU_PAD
-!! environment variable: undefined (or empty) means no rounding (lda = n), a
+!! environment variable:  undefined (or empty) means no rounding (lda = n), a
 !! positive integer p rounds lda up to the next multiple of p (so that
 !! mod(lda, p) == 0) for every size. Alignment of the columns is a known source
 !! of measurement bias for SIMD kernels, so exposing it as a deliberate,
@@ -17,9 +17,13 @@
 !! reported instead of hiding in the result.
 program lu_bench
     use iso_fortran_env, only: dp => real64, int64
-    use reclu, only: reclu_lu, reclu_lu_cxx, reclu_lu_flops
-    use reclu_recursive, only: reclu_rlu, dtrsm, dgemm
-    use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps, fill_tiled
+    use iso_c_binding,   only: c_int, c_double
+    use reclu, only: reclu_lu, reclu_lu_flops
+    use reclu_recursive, only: reclu_rlu
+    use reclu_fortran, only: reclu_lu_f, reclu_lu_f4, reclu_rlu_f
+    use reclu_blas, only: dtrsm, dgemm, ltri_solve
+    use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps, &
+        fill_tiled, configure_accelerate_threading
     implicit none
 
     integer, allocatable :: sizes(:), default_sizes(:)
@@ -36,6 +40,16 @@ program lu_bench
     ! supplied by bench() as the usual work slice.
     real(dp), allocatable :: gemm_a(:,:), gemm_b(:,:), trsm_a(:,:)
 
+    interface
+        subroutine c_reclu_lu_naive(m, n, a, lda, ipiv, info) bind(c, name="reclu_lu_naive_c")
+            import :: c_int, c_double
+            integer(c_int), value         :: m, n, lda
+            real(c_double), intent(inout) :: a(*)
+            integer(c_int), intent(inout) :: ipiv(*)
+            integer(c_int), intent(out)   :: info
+        end subroutine
+    end interface
+
 #ifdef RECLU_BENCH_HAS_LAPACK
     interface
         subroutine dgetrf(m, n, a, lda, ipiv, info)
@@ -48,9 +62,6 @@ program lu_bench
     end interface
 #endif
 
-#ifdef RECLU_BENCH_HAS_ACCELERATE
-#include "accelerate_thread_api.inc"
-#endif
 
     ! Common LU signature timed by bench(). Declared with an assumed-size
     ! a(lda,*) to match LAPACK's DGETRF exactly, so any conforming routine --
@@ -71,10 +82,7 @@ program lu_bench
     default_sizes = inclusive_range(8, 500, 16)
     call parse_args(default_sizes, sizes, min_time)
     pad = read_pad()
-
-#ifdef RECLU_BENCH_HAS_ACCELERATE
-    call configure_accelerate_threading()
-#endif
+    call configure_accelerate_threading()   ! no-op off the vendor with a switch
 
     if (pad > 0) write(*, '(A,I0,A)') &
         "# BENCH_LU_PAD = ", pad, "  (lda rounded up to a multiple of pad)"
@@ -100,9 +108,12 @@ program lu_bench
         gemm_flops = 2.0_dp * real(n, dp)**3
         trsm_flops = real(n, dp)**2 * real(n - 1, dp)
 
-        call report(n, lda, "reclu", bench(reclu_lu, n, n, lda, lu_flops))
-        call report(n, lda, "reclu_cxx", bench(reclu_lu_cxx, n, n, lda, lu_flops))
-        call report(n, lda, "reclu_rlu", bench(reclu_rlu_default, n, n, lda, lu_flops))
+        call report(n, lda, "naive_cxx",   bench(reclu_lu_naive_wrap, n, n, lda, lu_flops))
+        call report(n, lda, "reclu_f",     bench(reclu_lu_f,        n, n, lda, lu_flops))
+        call report(n, lda, "reclu_f4",    bench(reclu_lu_f4,       n, n, lda, lu_flops))
+        call report(n, lda, "reclu_rlu_f", bench(reclu_rlu_f_wrap,  n, n, lda, lu_flops))
+        call report(n, lda, "reclu",       bench(reclu_lu,          n, n, lda, lu_flops))
+        call report(n, lda, "reclu_rlu",   bench(reclu_rlu_default, n, n, lda, lu_flops))
 #ifdef RECLU_BENCH_HAS_LAPACK
         call report(n, lda, "dgetrf", bench(dgetrf, n, n, lda, lu_flops, initial_reps=3))
 #endif
@@ -113,6 +124,11 @@ program lu_bench
         call setup_trsm(n, lda)
         call report(n, lda, "dtrsm", &
             bench(trsm_wrap, n, n, lda, trsm_flops, initial_reps=3))
+        ! Same solve through reclu's ltri_solve (direct small-triangle kernel +
+        ! recursion into DGEMM), on the same operand as the dtrsm row so the
+        ! two are directly comparable.
+        call report(n, lda, "ltri_solve", &
+            bench(ltri_solve_wrap, n, n, lda, trsm_flops, initial_reps=3))
         print '()'
     end do
 
@@ -121,12 +137,29 @@ contains
     ! Adapter so reclu_rlu (which carries optional blocksize/threshold knobs)
     ! matches the no-optionals lu_factor_proc interface used by bench(). The
     ! default tuning is used.
+    subroutine reclu_lu_naive_wrap(m, n, a, lda, ipiv, info)
+        integer,  intent(in)    :: m, n, lda
+        real(dp), intent(inout) :: a(lda,*)
+        integer,  intent(inout) :: ipiv(*)
+        integer,  intent(out)   :: info
+        call c_reclu_lu_naive(int(m, c_int), int(n, c_int), a, int(lda, c_int), &
+            ipiv, info)
+    end subroutine
+
     subroutine reclu_rlu_default(m, n, a, lda, ipiv, info)
         integer,  intent(in)    :: m, n, lda
         real(dp), intent(inout) :: a(lda,*)
         integer,  intent(inout) :: ipiv(*)
         integer,  intent(out)   :: info
         call reclu_rlu(m, n, a, lda, ipiv, info)
+    end subroutine
+
+    subroutine reclu_rlu_f_wrap(m, n, a, lda, ipiv, info)
+        integer,  intent(in)    :: m, n, lda
+        real(dp), intent(inout) :: a(lda,*)
+        integer,  intent(inout) :: ipiv(*)
+        integer,  intent(out)   :: info
+        call reclu_rlu_f(m, n, a, lda, ipiv, info)
     end subroutine
 
     ! Adapter presenting a square DGEMM (C := C - A*B, all n-by-n) through the
@@ -151,6 +184,17 @@ contains
         integer,  intent(inout) :: ipiv(*)
         integer,  intent(out)   :: info
         call dtrsm('L', 'L', 'N', 'U', m, n, 1.0_dp, trsm_a, lda, a, lda)
+        info = 0
+    end subroutine
+
+    ! Adapter presenting reclu's ltri_solve on the same fixed trsm_a operand (the
+    ! exact DTRSM case above, computed by the specialized routine).
+    subroutine ltri_solve_wrap(m, n, a, lda, ipiv, info)
+        integer,  intent(in)    :: m, n, lda
+        real(dp), intent(inout) :: a(lda,*)
+        integer,  intent(inout) :: ipiv(*)
+        integer,  intent(out)   :: info
+        call ltri_solve(m, n, trsm_a, lda, a, lda)
         info = 0
     end subroutine
 
@@ -197,48 +241,6 @@ contains
             error stop 1
         end if
     end function
-
-#ifdef RECLU_BENCH_HAS_ACCELERATE
-    ! Pin Apple Accelerate's BLAS/LAPACK threading mode so the timings are
-    ! reproducible rather than at the mercy of Accelerate's runtime default.
-    ! Accelerate exposes only a binary choice, so this fixes *whether* it threads
-    ! (single- vs multi-threaded), not how many threads multi-threaded mode uses.
-    ! Controlled by BENCH_LU_ACCELERATE_THREADING = single (default) | multi; the
-    ! mode actually set is echoed as a "#" comment line above the table.
-    subroutine configure_accelerate_threading()
-        character(len=*), parameter :: var = "BENCH_LU_ACCELERATE_THREADING"
-        character(len=64) :: val
-        character(len=16) :: label
-        integer :: length, status, rc
-        ! Default integer; the enum values and BLASSetThreading's c_int dummy are
-        ! the same kind on the platforms Accelerate ships on, so no explicit cast.
-        integer :: mode
-
-        mode  = BLAS_THREADING_SINGLE_THREADED
-        label = "single-threaded"
-        call get_environment_variable(var, val, length, status)
-        if (status == 0 .and. length > 0) then
-            select case (trim(adjustl(val)))
-            case ("single", "single-threaded")
-                mode  = BLAS_THREADING_SINGLE_THREADED
-                label = "single-threaded"
-            case ("multi", "multi-threaded")
-                mode  = BLAS_THREADING_MULTI_THREADED
-                label = "multi-threaded"
-            case default
-                write(*, '(A)') "ERROR: "//var//" must be 'single' or 'multi'"
-                error stop 1
-            end select
-        end if
-
-        rc = BLASSetThreading(mode)
-        if (rc /= 0) then
-            write(*, '(A,I0)') "ERROR: BLASSetThreading failed with status ", rc
-            error stop 1
-        end if
-        write(*, '(A)') "# Accelerate threading = "//trim(label)
-    end subroutine
-#endif
 
     subroutine report(n, lda, name, gflops)
         integer,          intent(in) :: n, lda

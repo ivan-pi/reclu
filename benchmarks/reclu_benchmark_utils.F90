@@ -1,15 +1,63 @@
 module reclu_benchmark_utils
-    !! Shared command-line helpers for the standalone micro-benchmark drivers
-    !! (bench_lu, bench_crossover, bench_dger, bench_idamax, bench_idamax_tri):
-    !! an optional `--min-time SECONDS` flag and an optional positional
-    !! `START STOP STRIDE` size range, falling back to the caller's default list.
+    !! Shared helpers for the standalone micro-benchmark drivers (bench_lu,
+    !! bench_crossover, bench_dger, bench_ltri_solve, bench_idamax,
+    !! bench_idamax_tri): command-line parsing (`--min-time SECONDS` and an
+    !! optional positional `START STOP STRIDE` size range), timing helpers, and
+    !! the vendor-BLAS threading pin used by the drivers that compare against a
+    !! vendor kernel (configure_accelerate_threading).
     use iso_fortran_env, only: dp => real64
     implicit none
     private
 
     public :: parse_args, inclusive_range, next_reps, fill_tiled
+    public :: configure_accelerate_threading
+
+#ifdef RECLU_BENCH_HAS_ACCELERATE
+    ! Apple Accelerate's threading-control API (BLASSetThreading), the vendor
+    ! this helper targets because it lacks a thread-count environment variable.
+    ! The self-contained interface lives in src/ so other code can reuse it.
+#include "accelerate_thread_api.inc"
+#endif
 
 contains
+
+    !! Pin the vendor BLAS threading mode so a vendor kernel is timed on one
+    !! core, matching reclu's single-threaded kernels (else it is one-core-vs-
+    !! many). Only the backend with a threading switch is affected; on every
+    !! other backend this is a no-op. When it acts, the mode is echoed as a "#"
+    !! comment above the table. Controlled by
+    !! RECLU_BENCH_ACCELERATE_THREADING = single (default) | multi.
+    subroutine configure_accelerate_threading()
+#ifdef RECLU_BENCH_HAS_ACCELERATE
+        character(len=*), parameter :: var = "RECLU_BENCH_ACCELERATE_THREADING"
+        character(len=64) :: val
+        character(len=16) :: label
+        integer :: length, status, rc, mode
+
+        mode  = BLAS_THREADING_SINGLE_THREADED
+        label = "single-threaded"
+        call get_environment_variable(var, val, length, status)
+        if (status == 0 .and. length > 0) then
+            select case (trim(adjustl(val)))
+            case ("single", "single-threaded")
+                mode = BLAS_THREADING_SINGLE_THREADED
+            case ("multi", "multi-threaded")
+                mode  = BLAS_THREADING_MULTI_THREADED
+                label = "multi-threaded"
+            case default
+                write(*, '(A)') "ERROR: "//var//" must be 'single' or 'multi'"
+                error stop 1
+            end select
+        end if
+
+        rc = BLASSetThreading(mode)
+        if (rc /= 0) then
+            write(*, '(A,I0)') "ERROR: BLASSetThreading failed with status ", rc
+            error stop 1
+        end if
+        write(*, '(A)') "# vendor BLAS threading = "//trim(label)
+#endif
+    end subroutine
 
     !! Fill each rep-slice work(:,:,i) by cycling through the pre-drawn `tiles`.
     !! The destructive LU drivers need a fresh matrix per rep; tiling a few

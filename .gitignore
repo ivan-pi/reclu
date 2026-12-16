@@ -71,7 +71,12 @@ Testing/
 # benchmark collection output (benchmarks/collect.sh)
 reclu-results/
 reclu-results-*.tar.gz
+bench_results/
 
-# generated plots
+# generated plots, traces, assembly dumps
 *.png
+*.trace/
+*.asm
+*.ll
+*.s
 __pycache__/

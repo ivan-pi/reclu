@@ -14,7 +14,7 @@ program test_permutation
     use reclu_recursive, only: apply_perm
     implicit none
 
-    integer, parameter :: szs(*) = [1, 2, 4, 8, 16, 32]
+    integer, parameter :: szs(*) = [1, 2, 4, 8, 16, 31, 32, 33, 64, 65, 97]
     integer :: k, n
 
     ! --- Test 1: identity pivots leave the block untouched -------------------

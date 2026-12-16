@@ -1,55 +1,53 @@
 name = "reclu"
-version = "0.1.0"
+version = "0.2.0"
 license = "see LICENSE"
 author = "Ivan Pribec"
 maintainer = "ivan.pribec@gmail.com"
 copyright = "Copyright 2024, Ivan Pribec"
-description = "Recursive LU factorization with partial pivoting"
+description = "High-performance recursive LU factorization with partial pivoting"
 categories = ["numerical", "linear-algebra"]
-keywords = ["lu", "factorization", "lapack", "blas", "linear-algebra"]
+keywords = ["lu", "factorization", "lapack", "blas", "linear-algebra", "simd"]
 
 [build]
 auto-executables = false
 auto-tests = false
 auto-examples = false
+# The fpm build does not define RECLU_HAS_LAPACK, so reclu uses its own
+# cache-blocked laswp rather than vendor DLASWP -- only BLAS is needed.
 link = ["blas"]
 
 [preprocess]
 [preprocess.cpp]
-macros = ["RECLU_USE_DGER_C=1"]
+macros = ["RECLU_USE_DGER_C=1", "RECLU_PANEL_CPP=1"]
 
 [library]
 source-dir = "src"
-include-dir = "include"
+include-dir = ["include", "src/kernels", "src/fortran"]
 
 [install]
 library = true
 
-# Self-contained tests that link only against the reclu library (no external
-# LAPACK link required). The CMake build additionally exercises recursive
-# variants and LAPACK drop-ins via per-target macros, which fpm's package-wide
-# preprocessing cannot express; those remain CMake/ctest only.
 [[test]]
-name = "test_reclu_fortran"
-source-dir = "test"
-main = "test_reclu_fortran.F90"
-
-[[test]]
-name = "test_reclu_sweep"
-source-dir = "test"
-main = "test_reclu_sweep.f90"
-
-[[test]]
-name = "test_find_pivot"
+name = "test_pivot"
 source-dir = "test"
 main = "test_find_pivot.F90"
 
 [[test]]
-name = "test_rank1_update"
+name = "test_dger"
 source-dir = "test"
 main = "test_rank1_update.F90"
 
 [[test]]
-name = "test_permutation"
+name = "test_ltri"
+source-dir = "test"
+main = "test_ltri_solve.f90"
+
+[[test]]
+name = "test_laswp"
 source-dir = "test"
 main = "test_permutation.f90"
+
+[[test]]
+name = "test_lu_invariants"
+source-dir = "test"
+main = "test_lu_invariants.F90"

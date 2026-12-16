@@ -1,0 +1,99 @@
+{
+  "version": 4,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "dev",
+      "displayName": "Debug + Tests",
+      "binaryDir": "${sourceDir}/build-dev",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "RECLU_BUILD_TESTS": "ON",
+        "RECLU_BUILD_EXAMPLES": "ON"
+      }
+    },
+    {
+      "name": "release-native",
+      "displayName": "Release + Native SIMD + Tests",
+      "binaryDir": "${sourceDir}/build-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "RECLU_ARCH": "native",
+        "RECLU_BUILD_TESTS": "ON",
+        "RECLU_BUILD_EXAMPLES": "ON"
+      }
+    },
+    {
+      "name": "bench",
+      "displayName": "Release + Native SIMD + Benchmarks",
+      "inherits": "release-native",
+      "binaryDir": "${sourceDir}/build-bench",
+      "cacheVariables": {
+        "RECLU_BUILD_BENCHMARKS": "ON"
+      }
+    },
+    {
+      "name": "bench-omp",
+      "displayName": "Release + Native SIMD + OpenMP + Benchmarks",
+      "inherits": "bench",
+      "binaryDir": "${sourceDir}/build-bench-omp",
+      "cacheVariables": {
+        "RECLU_ENABLE_OPENMP": "ON"
+      }
+    },
+    {
+      "name": "asan",
+      "displayName": "Debug + ASan/UBSan (C++ kernels)",
+      "inherits": "dev",
+      "binaryDir": "${sourceDir}/build-asan",
+      "cacheVariables": {
+        "RECLU_ENABLE_ASAN": "ON"
+      }
+    },
+    {
+      "name": "ci-avx2",
+      "displayName": "CI x86-64 AVX2/FMA Release",
+      "binaryDir": "${sourceDir}/build-ci-avx2",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "RECLU_ARCH": "avx2",
+        "RECLU_BUILD_TESTS": "ON",
+        "RECLU_BUILD_BENCHMARKS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "dev", "configurePreset": "dev" },
+    { "name": "release-native", "configurePreset": "release-native" },
+    { "name": "bench", "configurePreset": "bench" },
+    { "name": "bench-omp", "configurePreset": "bench-omp" },
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "ci-avx2", "configurePreset": "ci-avx2" }
+  ],
+  "testPresets": [
+    {
+      "name": "dev",
+      "configurePreset": "dev",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "release-native",
+      "configurePreset": "release-native",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "ci-avx2",
+      "configurePreset": "ci-avx2",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

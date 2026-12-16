@@ -2,31 +2,23 @@
 
 ## Collecting results across machines
 
-`collect.sh` is a one-shot data-collection harness meant to be handed to anyone
-willing to test the library: it builds reclu, runs the `bench_lu`, `bench_dger`,
-and `bench_idamax`/`bench_idamax_tri` benchmarks, records machine and toolchain
-metadata, and bundles the numeric tables into a single `tar.gz` to send back.
-It needs only the build prerequisites (a Fortran compiler, a C++ compiler,
-CMake, and BLAS) — **gnuplot is not required**, since the plots are produced
-later from the collected `.dat` tables.
+`collect.py` is a cross-platform one-shot data-collection harness: it builds
+reclu, runs the standalone benchmarks, records machine and toolchain metadata,
+and bundles the numeric tables into a single `tar.gz` to send back. It needs
+only Python 3 and the build prerequisites (a Fortran compiler, a C++ compiler,
+CMake, and BLAS) — **gnuplot is not required**, since plots are produced later
+from the collected `.dat` tables.
 
 ```sh
 # full sweep (a few minutes)
-./benchmarks/collect.sh
+python3 benchmarks/collect.py
 
 # quick smoke test first
-./benchmarks/collect.sh --quick
-```
-
-`collect.py` is an equivalent harness that also runs on Windows (the shell
-script is POSIX-only). It takes the same options — run
-`python3 benchmarks/collect.py --help` — and additionally supports
-`--run-tests` (build with tests and run ctest) and `--generator` (e.g.
-`--generator Ninja`, the default on Windows):
-
-```sh
 python3 benchmarks/collect.py --quick
 ```
+
+It also supports `--run-tests` (build with tests and run ctest) and
+`--generator` (e.g. `--generator Ninja`, the default on Windows).
 
 It prints the path of an archive named after the architecture and date, e.g.
 `reclu-results-x86_64-linux-20260619.tar.gz`. Inside:
@@ -63,7 +55,7 @@ flags:
   ispc's autodetection — the most capable one for the host. Add
   `--ispc-jbs N` to set the blocked kernel's column block width (JBS).
 
-**Run `./benchmarks/collect.sh --help` to see all available options.**
+**Run `python3 benchmarks/collect.py --help` to see all available options.**
 
 Once results come back, the collected `.dat` files feed straight into the
 gnuplot scripts described below.
@@ -153,6 +145,44 @@ time, swapping the BLAS backend (`--bla-vendor`, `--blas-libraries`) shifts the
 ceiling visibly on the same plot. `plot_bench_lu.gp` plots them alongside the LU
 curves by default.
 
+## Triangular solve (`bench_ltri_solve`) and picking a strategy
+
+`bench_ltri_solve` times the one triangular-solve case the recursive LU issues
+— `DTRSM('L','L','N','U')`, unit-lower, in place — five ways: vendor `dtrsm`,
+reclu's recursive `ltri_solve`, the iterative blocked `ltri_solve_blk`, and the
+two level-2 kernels `ltri_solve_rank1` and `ltri_solve_dot` (see
+`docs/ltri_solve.md`). A solve consumes its right-hand sides, so each batch runs
+over a pool of pre-filled B slices, each solved once (see the source header);
+the rate is the exact `(t-1)·t·r` unit-diagonal flop count. Plot with
+`plot_bench_ltri_solve.gp` (same conventions as `plot_bench_dger.gp`).
+
+```sh
+cmake -B build -DRECLU_BUILD_BENCHMARKS=ON
+cmake --build build
+./build/benchmarks/bench_ltri_solve 8 256 8 > ltri.dat
+gnuplot -c benchmarks/plot_bench_ltri_solve.gp ltri.dat   # -> ltri.png
+```
+
+Whether the vendor `dtrsm` beats `ltri_solve`, and from what order on (if at
+all), depends entirely on the linked BLAS — use the benchmark to find out on the
+target machine. If there is a crossover, read it off (the order where the
+`dtrsm` row overtakes `ltri_solve`) and either point the LU at the vendor-reliant
+`reclu_relapack` driver, or keep `reclu_recursive` and set `RECLU_LTRI_XOVER` to
+that order so larger triangles delegate to `dtrsm`. Run single-threaded so the
+vendor row is comparable (see **Single-threaded comparison** below).
+
+Compile-time knobs (CMake cache variables), no source edits:
+
+| Variable            | Effect                                                         |
+| ------------------- | -------------------------------------------------------------- |
+| `RECLU_LTRI_KERNEL` | level-2 kernel: `ltri_solve_rank1` (default) or `ltri_solve_dot` |
+| `RECLU_LTRI_XOVER`  | triangle order at/above which `ltri_solve` calls vendor DTRSM (`0` = never) |
+| `RECLU_LTRI_BLK`    | block-row width for the iterative `ltri_solve_blk` (default 16) |
+
+```sh
+cmake -B build -DRECLU_LTRI_XOVER=64 -DRECLU_LTRI_KERNEL=ltri_solve_rank1
+```
+
 ## Leading-dimension alignment (`BENCH_LU_PAD`)
 
 Column alignment is a known source of measurement bias for the SIMD kernels, so
@@ -167,56 +197,41 @@ the table, and the `lda` column always records the value actually used.
 BENCH_LU_PAD=8 ./build/benchmarks/bench_lu --min-time 0.2 128 1024 128 > lu.dat
 ```
 
-## Apple Accelerate threading (`BENCH_LU_ACCELERATE_THREADING`)
+## Single-threaded comparison
 
-When CMake finds **Apple Accelerate** as the BLAS backend, `bench_lu` is built
-with its threading-control API (`BLASSetThreading`, from Accelerate's
-`thread_api.h`) and pins the threading mode at startup so the `dgemm`/`dtrsm`
-ceilings and `dgetrf` row are timed reproducibly rather than at the mercy of
-Accelerate's runtime default. Accelerate exposes only a binary choice — it does
-**not** let you set an explicit thread count — so this fixes *whether* it
-threads, not how many threads multi-threaded mode uses.
+`bench_lu` and `bench_ltri_solve` time reclu's single-threaded kernels next to
+vendor BLAS rows (`dgemm`, `dtrsm`, `dgetrf`). If the vendor BLAS runs
+multi-threaded those rows are one-core-vs-many and not comparable, so run the
+whole benchmark single-threaded. Most BLAS honour an environment variable
+(`OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, …).
 
-The default is single-threaded. Override with the
-`BENCH_LU_ACCELERATE_THREADING` environment variable (`single` or `multi`); the
-mode actually set is echoed as a `#` comment line at the top of the table.
+One backend has no thread-count variable but a runtime switch instead; when CMake
+detects it, the benchmarks call `configure_accelerate_threading` at startup to
+pin the mode (single-threaded by default; the mode set is echoed as a `#` comment
+above the table). Override with `RECLU_BENCH_ACCELERATE_THREADING=multi`. On every
+other backend that call is a compiled-out no-op.
 
-```sh
-# multi-threaded Accelerate (macOS, Accelerate-linked build)
-BENCH_LU_ACCELERATE_THREADING=multi ./build/benchmarks/bench_lu > lu.dat
-```
+## C++ kernel micro-benchmarks
 
-On any non-Accelerate backend the API does not exist, so this support is
-compiled out entirely and the variable is ignored.
-
-## C++ kernel micro-benchmarks (Google Benchmark)
-
-Two C++ drivers use [Google Benchmark](https://github.com/google/benchmark) for
-finer-grained kernel tuning than the Fortran sweeps. They are off by default and
-gated behind `RECLU_BUILD_CXX_BENCH=ON`, which fetches Google Benchmark via
-CMake `FetchContent` (needs internet at configure time):
+Two zero-dependency C++ drivers are built automatically whenever
+`RECLU_BUILD_BENCHMARKS=ON` (e.g. `cmake --preset bench`):
 
 ```sh
-cmake -B build -DRECLU_BUILD_CXX_BENCH=ON -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_CXX_FLAGS="-O3 -march=native"   # -mcpu=native on arm64
-cmake --build build --target bench_kernels bench_pivot
-./build/benchmarks/bench_kernels
-./build/benchmarks/bench_pivot
+cmake --preset bench
+cmake --build --preset bench --target bench_microkernels bench_register_tiles
+./build-bench/benchmarks/bench_microkernels --mode all > microkernels.dat
+./build-bench/benchmarks/bench_register_tiles > register_tiles.dat
+GNUPLOT_LIB=benchmarks gnuplot -c benchmarks/plot_bench_microkernels.gp microkernels.dat
+GNUPLOT_LIB=benchmarks gnuplot -c benchmarks/plot_bench_register_tiles.gp register_tiles.dat
 ```
 
-- `bench_kernels` — the rank-1 update (DGER) register tile, replayed over the LU
-  trailing-update walk; sweeps `(MR, JBS)` tiles against a naive loop and
-  reference BLAS DGER.
-- `bench_pivot` — the partial-pivot search (IDAMAX). Two workloads per kernel: a
-  small-weighted fixed-length **scan** (n = 10…200, the regime the LU recursion
-  actually hits) and an **LU pivot walk** that sums the search over columns of
-  length N…1. Columns compared: the shipped `find_pivot_c`, reference BLAS
-  `idamax`, a scalar reference, and — **only on AArch64** — the NEON `algo_a` /
-  `algo_b` variants at unroll 1…5 (compiled out elsewhere, so on x86 only the
-  scalar / AVX2 / BLAS columns appear). Both report `Gelem/s`.
-
-Standard Google Benchmark flags apply, e.g. `--benchmark_min_time=0.2s`,
-`--benchmark_filter=AlgoA`, or `--benchmark_format=csv` to capture a table.
+- `bench_microkernels` — benchmarks all 6 steps of production `dgetrf` /
+  `reclu_rlu` (`PIVOT_TRI`, `LASWP`, `UPDATE_WALK`, `LTRI`, `PANEL`,
+  `SCHUR_GEMM`) against BLAS/LAPACK.
+- `bench_register_tiles` — sweeps `(RB x NB)` register tiles over the LU
+  trailing-update walk for rank-1 `DGER` and rank-4 `DGER4`.
+- `bench_dgetrs` (Fortran) — benchmarks `reclu_dgetrs` vs LAPACK `DGETRS`
+  across `TRANS = 'N'/'T'` and `nrhs = 1, 2, 4, 8, 16, 32` (`plot_bench_dgetrs.gp`).
 
 ## Julia packages
 
