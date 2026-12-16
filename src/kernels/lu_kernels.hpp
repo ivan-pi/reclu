@@ -26,8 +26,8 @@ inline int32_t find_pivot_inline(const double * RECLU_RESTRICT a, int32_t n) {
 template<int RB, int JBS>
 inline void dger_kernel(int m, int n,
     const double * RECLU_RESTRICT x,
-    const double * RECLU_RESTRICT y, int incy,
-    double * RECLU_RESTRICT A, int lda)
+    const double * RECLU_RESTRICT y, std::ptrdiff_t incy,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda)
 {
 #if defined(RECLU_ISA_NEON)
     dger_neon_kernel<RB, JBS>(m, n, x, y, incy, A, lda);
@@ -39,9 +39,9 @@ inline void dger_kernel(int m, int n,
 }
 
 inline void dger4_kernel(int m, int n,
-    const double * RECLU_RESTRICT L, int ldl,
-    const double * RECLU_RESTRICT U, int ldu,
-    double * RECLU_RESTRICT A, int lda)
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
+    const double * RECLU_RESTRICT U, std::ptrdiff_t ldu,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda)
 {
 #if defined(RECLU_ISA_NEON)
     dger4_neon_kernel(m, n, L, ldl, U, ldu, A, lda);
@@ -53,9 +53,9 @@ inline void dger4_kernel(int m, int n,
 }
 
 inline int dger4_first_strip_pivot_kernel(int m, int n,
-    const double * RECLU_RESTRICT L, int ldl,
-    const double * RECLU_RESTRICT U, int ldu,
-    double * RECLU_RESTRICT A, int lda,
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
+    const double * RECLU_RESTRICT U, std::ptrdiff_t ldu,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda,
     int * RECLU_RESTRICT kp_out)
 {
 #if defined(RECLU_ISA_NEON)
@@ -70,7 +70,7 @@ inline int dger4_first_strip_pivot_kernel(int m, int n,
 template<int K>
 inline int update_col_and_find_pivot(int len,
     double * RECLU_RESTRICT col,
-    const double * RECLU_RESTRICT L, int ldl,
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
     const double * RECLU_RESTRICT u)
 {
 #if defined(RECLU_ISA_NEON)
@@ -83,8 +83,8 @@ inline int update_col_and_find_pivot(int len,
 }
 
 inline void ltri_small_panel_inline(int jb, int nrhs,
-    const double * RECLU_RESTRICT L, int lda,
-    double * RECLU_RESTRICT U, int ldb)
+    const double * RECLU_RESTRICT L, std::ptrdiff_t lda,
+    double * RECLU_RESTRICT U, std::ptrdiff_t ldb)
 {
 #if defined(RECLU_ISA_NEON)
     ltri_small_panel_neon(jb, nrhs, L, lda, U, ldb);
@@ -96,8 +96,8 @@ inline void ltri_small_panel_inline(int jb, int nrhs,
 }
 
 inline void ltri_base_inline(int t, int r,
-    const double * RECLU_RESTRICT A, int lda,
-    double * RECLU_RESTRICT B, int ldb)
+    const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
+    double * RECLU_RESTRICT B, std::ptrdiff_t ldb)
 {
 #if defined(RECLU_ISA_NEON)
     ltri_base_neon(t, r, A, lda, B, ldb);

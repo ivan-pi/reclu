@@ -15,11 +15,11 @@
 //   * TRANS='N': 4-pivot blocked solve_1 + RHS-in-SIMD-lanes (W = 8, 4)
 //   * TRANS='T'/'C': contiguous-column AVX2 dot products jammed across W = 4, 2, 1 RHS.
 
-inline bool dgetrs_diag_recip_avx2(int n, const double * RECLU_RESTRICT A, int lda,
+inline bool dgetrs_diag_recip_avx2(int n, const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
                                    double * RECLU_RESTRICT inv)
 {
     constexpr double sfmin = std::numeric_limits<double>::min();
-    const std::ptrdiff_t step = static_cast<std::ptrdiff_t>(lda) + 1;
+    const std::ptrdiff_t step = lda + 1;
     const __m256d one = _mm256_set1_pd(1.0);
     const __m256d vsf = _mm256_set1_pd(sfmin);
     const __m256d sign_bit = _mm256_set1_pd(-0.0);
@@ -28,10 +28,10 @@ inline bool dgetrs_diag_recip_avx2(int n, const double * RECLU_RESTRICT A, int l
     int k = 0;
     for (; k + 4 <= n; k += 4) {
         __m256d v = _mm256_set_pd(
-            A[static_cast<std::ptrdiff_t>(k + 3) * step],
-            A[static_cast<std::ptrdiff_t>(k + 2) * step],
-            A[static_cast<std::ptrdiff_t>(k + 1) * step],
-            A[static_cast<std::ptrdiff_t>(k + 0) * step]);
+            A[(k + 3) * step],
+            A[(k + 2) * step],
+            A[(k + 1) * step],
+            A[(k + 0) * step]);
         __m256d r = _mm256_div_pd(one, v);
         __m256d av = _mm256_andnot_pd(sign_bit, v);
         __m256d ar = _mm256_andnot_pd(sign_bit, r);
@@ -43,7 +43,7 @@ inline bool dgetrs_diag_recip_avx2(int n, const double * RECLU_RESTRICT A, int l
         _mm256_storeu_pd(inv + k, r);
     }
     for (; k < n; ++k) {
-        const double d = A[static_cast<std::ptrdiff_t>(k) * step];
+        const double d = A[k * step];
         const double r = 1.0 / d;
         if (RECLU_UNLIKELY(!(std::fabs(d) >= sfmin && std::fabs(r) >= sfmin))) all_ok = 0;
         inv[k] = r;
@@ -91,13 +91,13 @@ inline void dgetrs_stream4_1rhs_avx2(double * RECLU_RESTRICT x,
     }
 }
 
-inline void dgetrs_solve_1_avx2(int n, const double * RECLU_RESTRICT A, int lda,
+inline void dgetrs_solve_1_avx2(int n, const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
                                 const int * RECLU_RESTRICT ipiv,
                                 const double * RECLU_RESTRICT inv,
                                 double * RECLU_RESTRICT x)
 {
-    const std::ptrdiff_t ld = static_cast<std::ptrdiff_t>(lda);
-    auto col = [&](int k) -> const double * { return A + static_cast<std::ptrdiff_t>(k) * ld; };
+    const std::ptrdiff_t ld = lda;
+    auto col = [&](int k) -> const double * { return A + k * ld; };
 
     for (int i = 0; i < n; ++i) {
         const int ip = ipiv[i] - 1;
@@ -159,13 +159,13 @@ inline void dgetrs_stream4_lanes_avx2(double * RECLU_RESTRICT X,
                                       const __m256d xk[4][G],
                                       int r0, int r1)
 {
-    constexpr int W = 4 * G;
+    constexpr std::ptrdiff_t W = 4 * G;
     for (int i = r0; i < r1; ++i) {
         const __m256d f0 = _mm256_broadcast_sd(c0 + i);
         const __m256d f1 = _mm256_broadcast_sd(c1 + i);
         const __m256d f2 = _mm256_broadcast_sd(c2 + i);
         const __m256d f3 = _mm256_broadcast_sd(c3 + i);
-        double * RECLU_RESTRICT xi = X + static_cast<std::ptrdiff_t>(i) * W;
+        double * RECLU_RESTRICT xi = X + i * W;
         RECLU_FULL_UNROLL
         for (int g = 0; g < G; ++g) {
             __m256d v = _mm256_loadu_pd(xi + 4 * g);
@@ -179,21 +179,21 @@ inline void dgetrs_stream4_lanes_avx2(double * RECLU_RESTRICT X,
 }
 
 template<int G>
-inline void dgetrs_solve_lanes_avx2(int n, const double * RECLU_RESTRICT A, int lda,
+inline void dgetrs_solve_lanes_avx2(int n, const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
                                     const int * RECLU_RESTRICT ipiv,
                                     const double * RECLU_RESTRICT inv,
-                                    double * RECLU_RESTRICT B, int ldb,
+                                    double * RECLU_RESTRICT B, std::ptrdiff_t ldb,
                                     double * RECLU_RESTRICT X)
 {
-    constexpr int W = 4 * G;
-    const std::ptrdiff_t ld = static_cast<std::ptrdiff_t>(lda);
-    auto col = [&](int k) -> const double * { return A + static_cast<std::ptrdiff_t>(k) * ld; };
-    auto row = [&](int i) -> double * { return X + static_cast<std::ptrdiff_t>(i) * W; };
+    constexpr std::ptrdiff_t W = 4 * G;
+    const std::ptrdiff_t ld = lda;
+    auto col = [&](int k) -> const double * { return A + k * ld; };
+    auto row = [&](int i) -> double * { return X + i * W; };
 
     for (int i = 0; i < n; ++i) {
         double *dst = row(i);
         RECLU_FULL_UNROLL
-        for (int r = 0; r < W; ++r) dst[r] = B[i + static_cast<std::ptrdiff_t>(r) * ldb];
+        for (int r = 0; r < W; ++r) dst[r] = B[i + r * ldb];
     }
 
     for (int i = 0; i < n; ++i) {
@@ -327,16 +327,16 @@ inline void dgetrs_solve_lanes_avx2(int n, const double * RECLU_RESTRICT A, int 
     for (int i = 0; i < n; ++i) {
         const double *src = row(i);
         RECLU_FULL_UNROLL
-        for (int r = 0; r < W; ++r) B[i + static_cast<std::ptrdiff_t>(r) * ldb] = src[r];
+        for (int r = 0; r < W; ++r) B[i + r * ldb] = src[r];
     }
 }
 
 __attribute__((noinline))
 inline void dgetrs_avx2_n_multi(int n, int nrhs,
-                                const double * RECLU_RESTRICT A, int lda,
+                                const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
                                 const int * RECLU_RESTRICT ipiv,
                                 const double * RECLU_RESTRICT inv,
-                                double * RECLU_RESTRICT B, int ldb)
+                                double * RECLU_RESTRICT B, std::ptrdiff_t ldb)
 {
     constexpr int kStackMax = 256;
     alignas(32) double x_stack[kStackMax * 8];
@@ -349,11 +349,11 @@ inline void dgetrs_avx2_n_multi(int n, int nrhs,
 
     int r = 0;
     for (; r + 8 <= nrhs; r += 8)
-        dgetrs_solve_lanes_avx2<2>(n, A, lda, ipiv, inv, B + static_cast<std::ptrdiff_t>(r) * ldb, ldb, X);
+        dgetrs_solve_lanes_avx2<2>(n, A, lda, ipiv, inv, B + r * ldb, ldb, X);
     for (; r + 4 <= nrhs; r += 4)
-        dgetrs_solve_lanes_avx2<1>(n, A, lda, ipiv, inv, B + static_cast<std::ptrdiff_t>(r) * ldb, ldb, X);
+        dgetrs_solve_lanes_avx2<1>(n, A, lda, ipiv, inv, B + r * ldb, ldb, X);
     for (; r < nrhs; ++r)
-        dgetrs_solve_1_avx2(n, A, lda, ipiv, inv, B + static_cast<std::ptrdiff_t>(r) * ldb);
+        dgetrs_solve_1_avx2(n, A, lda, ipiv, inv, B + r * ldb);
 }
 
 inline void dgetrs_avx2_n(int n, int nrhs,
@@ -373,22 +373,23 @@ inline void dgetrs_avx2_n(int n, int nrhs,
     }
 
     if (nrhs < 4) {
+        const std::ptrdiff_t ldb_s = ldb;
         for (int r = 0; r < nrhs; ++r)
-            dgetrs_solve_1_avx2(n, A, lda, ipiv, inv, B + static_cast<std::ptrdiff_t>(r) * ldb);
+            dgetrs_solve_1_avx2(n, A, lda, ipiv, inv, B + r * ldb_s);
     } else {
         dgetrs_avx2_n_multi(n, nrhs, A, lda, ipiv, inv, B, ldb);
     }
 }
 
 template<int W>
-inline void dgetrs_avx2_t_strip(int n, const double * RECLU_RESTRICT A, int lda,
+inline void dgetrs_avx2_t_strip(int n, const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
                                 const double * RECLU_RESTRICT inv,
-                                double * RECLU_RESTRICT B, int ldb)
+                                double * RECLU_RESTRICT B, std::ptrdiff_t ldb)
 {
-    const std::ptrdiff_t ld = static_cast<std::ptrdiff_t>(lda);
+    const std::ptrdiff_t ld = lda;
     double *x[W];
     RECLU_FULL_UNROLL
-    for (int r = 0; r < W; ++r) x[r] = B + static_cast<std::ptrdiff_t>(r) * ldb;
+    for (int r = 0; r < W; ++r) x[r] = B + r * ldb;
 
     auto dot_sub = [&](const double * RECLU_RESTRICT col, int r0, int r1, double out[W]) {
         __m256d s0[W];
@@ -414,7 +415,7 @@ inline void dgetrs_avx2_t_strip(int n, const double * RECLU_RESTRICT A, int lda,
     };
 
     for (int k = 0; k < n; ++k) {
-        const double *col = A + static_cast<std::ptrdiff_t>(k) * ld;
+        const double *col = A + k * ld;
         double d[W];
         dot_sub(col, 0, k, d);
         const double ik = inv[k];
@@ -423,7 +424,7 @@ inline void dgetrs_avx2_t_strip(int n, const double * RECLU_RESTRICT A, int lda,
     }
 
     for (int k = n - 1; k >= 0; --k) {
-        const double *col = A + static_cast<std::ptrdiff_t>(k) * ld;
+        const double *col = A + k * ld;
         double d[W];
         dot_sub(col, k + 1, n, d);
         RECLU_FULL_UNROLL
@@ -447,13 +448,14 @@ inline void dgetrs_avx2_t(int n, int nrhs,
         return;
     }
 
+    const std::ptrdiff_t ldb_s = ldb;
     int r = 0;
     for (; r + 4 <= nrhs; r += 4)
-        dgetrs_avx2_t_strip<4>(n, A, lda, inv, B + static_cast<std::ptrdiff_t>(r) * ldb, ldb);
+        dgetrs_avx2_t_strip<4>(n, A, lda, inv, B + r * ldb_s, ldb_s);
     for (; r + 2 <= nrhs; r += 2)
-        dgetrs_avx2_t_strip<2>(n, A, lda, inv, B + static_cast<std::ptrdiff_t>(r) * ldb, ldb);
+        dgetrs_avx2_t_strip<2>(n, A, lda, inv, B + r * ldb_s, ldb_s);
     if (r < nrhs)
-        dgetrs_avx2_t_strip<1>(n, A, lda, inv, B + static_cast<std::ptrdiff_t>(r) * ldb, ldb);
+        dgetrs_avx2_t_strip<1>(n, A, lda, inv, B + r * ldb_s, ldb_s);
 
     reclu_laswp_rev(n, ipiv, B, ldb, nrhs);
 }

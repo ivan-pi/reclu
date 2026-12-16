@@ -71,9 +71,9 @@ void reckernel(int m, int n, double *A, int lda, int *ipiv, int *info,
     const int n1 = nsplit(n);
     const int n2 = n - n1;
     const int m2 = m - n1;
-    const std::ptrdiff_t ld = static_cast<std::ptrdiff_t>(lda);
+    const std::ptrdiff_t ld = lda;
 
-    double *A_R  = A + static_cast<std::ptrdiff_t>(n1) * ld;
+    double *A_R  = A + n1 * ld;
     double *A_BL = A + n1;
     double *A_BR = A_R + n1;
 
@@ -105,7 +105,9 @@ void reckernel(int m, int n, double *A, int lda, int *ipiv, int *info,
 
 #ifdef _OPENMP
 // Minimum matrix dimension to enter the OpenMP lookahead task-DAG.
-constexpr int kOmpMinN = 192;
+// Below 256, 1T serial recursive LU finishes in < 90 us and outperforms
+// OpenMP task-graph setup overhead on Apple Silicon.
+constexpr int kOmpMinN = 256;
 
 // OpenMP 5.1 barrier-free Lookahead Task-DAG for min(m,n) >= kOmpMinN:
 //   - Panel k       : depend(inout: cs[k]) priority(100)
@@ -118,7 +120,7 @@ void lookahead_omp(int m, int n, double *A, int lda, int *ipiv, int *info,
 {
     const int minmn = std::min(m, n);
     // Choose slab width NB (multiple of 16) to expose >= ~3*max_threads slabs
-    // for lookahead: down to 32 for n ~ 192..320, scaling up to 384 for large
+    // for lookahead: down to 32 for n ~ 256..320, scaling up to 384 for large
     // out-of-L2 matrices (cuts DRAM traffic on trailing updates by up to 3x).
     const int min_nb = (minmn >= 384) ? 64 : 32;
     const int raw_nb = minmn / std::max(6, 3 * max_threads);
@@ -126,7 +128,7 @@ void lookahead_omp(int m, int n, double *A, int lda, int *ipiv, int *info,
 
     const int nblocks = (minmn + nb - 1) / nb;
     const int nslabs  = nblocks + (n > minmn ? 1 : 0);
-    const std::ptrdiff_t ld = static_cast<std::ptrdiff_t>(lda);
+    const std::ptrdiff_t ld = lda;
 
     std::vector<char> col_state(static_cast<std::size_t>(nslabs) + 1, 0);
     char *cs = col_state.data();
@@ -146,7 +148,7 @@ void lookahead_omp(int m, int n, double *A, int lda, int *ipiv, int *info,
                     depend(inout: cs[k]) priority(100)
                 {
                     int local_info = 0;
-                    double *Ak = A + k0 + static_cast<std::ptrdiff_t>(k0) * ld;
+                    double *Ak = A + k0 + k0 * ld;
                     if (kb <= threshold) {
                         reclu_panel_lu_nocheck(mk, kb, Ak, lda, ipiv + k0, &local_info);
                     } else {
@@ -172,8 +174,8 @@ void lookahead_omp(int m, int n, double *A, int lda, int *ipiv, int *info,
                     #pragma omp task firstprivate(k, j, k0, kb, mk, j0, jb, A, lda, ld, ipiv, use_vendor_trsm, use_vendor_laswp) \
                         depend(in: cs[k]) depend(inout: cs[j]) priority(prio)
                     {
-                        double *A_R        = A + k0 + static_cast<std::ptrdiff_t>(j0) * ld;
-                        const double *A_TL = A + k0 + static_cast<std::ptrdiff_t>(k0) * ld;
+                        double *A_R        = A + k0 + j0 * ld;
+                        const double *A_TL = A + k0 + k0 * ld;
                         const int m2 = mk - kb;
                         apply_swaps(kb, ipiv + k0, A_R, lda, jb, use_vendor_laswp);
                         solve_upper(kb, jb, A_TL, lda, A_R, lda, use_vendor_trsm);
@@ -190,7 +192,7 @@ void lookahead_omp(int m, int n, double *A, int lda, int *ipiv, int *info,
                     #pragma omp task firstprivate(k, j, k0, kb, j0, nb, A, lda, ld, ipiv, use_vendor_laswp) \
                         depend(in: cs[k]) depend(inout: cs[j]) priority(1)
                     {
-                        double *A_L = A + k0 + static_cast<std::ptrdiff_t>(j0) * ld;
+                        double *A_L = A + k0 + j0 * ld;
                         apply_swaps(kb, ipiv + k0, A_L, lda, nb, use_vendor_laswp);
                     }
                 }
@@ -247,7 +249,8 @@ extern "C" void reclu_rlu_dispatch(int m, int n, double *A, int lda,
 
     if (m < n) {
         const int rn = n - mnmin;
-        double *A_R = A + static_cast<std::ptrdiff_t>(mnmin) * static_cast<std::ptrdiff_t>(lda);
+        const std::ptrdiff_t ld = lda;
+        double *A_R = A + mnmin * ld;
         apply_swaps(mnmin, ipiv, A_R, lda, rn, use_vendor_laswp);
         solve_upper(mnmin, rn, A, lda, A_R, lda, use_vendor_trsm);
     }
@@ -272,7 +275,7 @@ extern "C" void reclu_rlu(int m, int n, double *A, int lda, int *ipiv, int *info
 
 template <bool Reverse>
 static inline void laswp_impl(int np, const int * RECLU_RESTRICT ipiv,
-                              double * RECLU_RESTRICT A, int lda, int ncol)
+                              double * RECLU_RESTRICT A, std::ptrdiff_t lda, int ncol)
 {
     if (np <= 0 || ncol <= 0) return;
 
@@ -282,7 +285,7 @@ static inline void laswp_impl(int np, const int * RECLU_RESTRICT ipiv,
             const int ip = ipiv[i] - 1;
             if (ip == i) return;
             for (int jj = 0; jj < width; ++jj) {
-                double *c = base + static_cast<std::ptrdiff_t>(jj) * lda;
+                double *c = base + jj * lda;
                 const double tmp = c[i];
                 c[i]  = c[ip];
                 c[ip] = tmp;
@@ -297,10 +300,10 @@ static inline void laswp_impl(int np, const int * RECLU_RESTRICT ipiv,
 
     int j0 = 0;
     for (; j0 + JB <= ncol; j0 += JB) {
-        apply_strip(A + static_cast<std::ptrdiff_t>(j0) * lda, JB);
+        apply_strip(A + j0 * lda, JB);
     }
     if (j0 < ncol) {
-        apply_strip(A + static_cast<std::ptrdiff_t>(j0) * lda, ncol - j0);
+        apply_strip(A + j0 * lda, ncol - j0);
     }
 }
 

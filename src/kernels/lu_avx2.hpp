@@ -100,15 +100,15 @@ inline int32_t find_pivot_avx2(const double* RECLU_RESTRICT a, int32_t n) {
 template<int RB, int NB>
 inline void dger_strip_avx2(int m,
     const double * RECLU_RESTRICT x,
-    const double * RECLU_RESTRICT ys, int incy,
-    double * RECLU_RESTRICT As, int lda)
+    const double * RECLU_RESTRICT ys, std::ptrdiff_t incy,
+    double * RECLU_RESTRICT As, std::ptrdiff_t lda)
 {
     constexpr int MR = RB / 4;
 
     __m256d yb[NB];
     RECLU_FULL_UNROLL
     for (int jj = 0; jj < NB; ++jj)
-        yb[jj] = _mm256_set1_pd(ys[static_cast<std::ptrdiff_t>(jj) * incy]);
+        yb[jj] = _mm256_set1_pd(ys[jj * incy]);
 
     int i = 0;
     for (; i + RB <= m; i += RB) {
@@ -119,7 +119,7 @@ inline void dger_strip_avx2(int m,
 
         RECLU_FULL_UNROLL
         for (int jj = 0; jj < NB; ++jj) {
-            double * RECLU_RESTRICT c = As + static_cast<std::ptrdiff_t>(jj) * lda + i;
+            double * RECLU_RESTRICT c = As + jj * lda + i;
             RECLU_FULL_UNROLL
             for (int ii = 0; ii < MR; ++ii) {
                 __m256d va = _mm256_loadu_pd(c + 4 * ii);
@@ -133,7 +133,7 @@ inline void dger_strip_avx2(int m,
         __m256d vx = _mm256_loadu_pd(x + i);
         RECLU_FULL_UNROLL
         for (int jj = 0; jj < NB; ++jj) {
-            double * RECLU_RESTRICT c = As + static_cast<std::ptrdiff_t>(jj) * lda + i;
+            double * RECLU_RESTRICT c = As + jj * lda + i;
             __m256d va = _mm256_loadu_pd(c);
             va = _mm256_fnmadd_pd(yb[jj], vx, va);
             _mm256_storeu_pd(c, va);
@@ -145,7 +145,7 @@ inline void dger_strip_avx2(int m,
         __m128d vx = _mm_loadu_pd(x + i);
         RECLU_FULL_UNROLL
         for (int jj = 0; jj < NB; ++jj) {
-            double * RECLU_RESTRICT c = As + static_cast<std::ptrdiff_t>(jj) * lda + i;
+            double * RECLU_RESTRICT c = As + jj * lda + i;
             __m128d va = _mm_loadu_pd(c);
             va = _mm_fnmadd_pd(_mm256_castpd256_pd128(yb[jj]), vx, va);
             _mm_storeu_pd(c, va);
@@ -156,21 +156,21 @@ inline void dger_strip_avx2(int m,
         const double xi = x[i];
         RECLU_FULL_UNROLL
         for (int jj = 0; jj < NB; ++jj)
-            As[i + static_cast<std::ptrdiff_t>(jj) * lda] -=
-                ys[static_cast<std::ptrdiff_t>(jj) * incy] * xi;
+            As[i + jj * lda] -=
+                ys[jj * incy] * xi;
     }
 }
 
 template<int RB, int W>
 inline void dger_cols_cascade_avx2(int &j, int m, int n,
     const double * RECLU_RESTRICT x,
-    const double * RECLU_RESTRICT y, int incy,
-    double * RECLU_RESTRICT A, int lda)
+    const double * RECLU_RESTRICT y, std::ptrdiff_t incy,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda)
 {
     for (; j + W <= n; j += W) {
         dger_strip_avx2<RB, W>(m, x,
-            y + static_cast<std::ptrdiff_t>(j) * incy, incy,
-            A + static_cast<std::ptrdiff_t>(j) * lda, lda);
+            y + j * incy, incy,
+            A + j * lda, lda);
     }
     if constexpr (W > 1)
         dger_cols_cascade_avx2<RB, W / 2>(j, m, n, x, y, incy, A, lda);
@@ -179,8 +179,8 @@ inline void dger_cols_cascade_avx2(int &j, int m, int n,
 template<int RB, int JBS>
 inline void dger_avx2_kernel(int m, int n,
     const double * RECLU_RESTRICT x,
-    const double * RECLU_RESTRICT y, int incy,
-    double * RECLU_RESTRICT A, int lda)
+    const double * RECLU_RESTRICT y, std::ptrdiff_t incy,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda)
 {
     static_assert(RB >= 4 && RB % 4 == 0,
         "AVX2 tile row count must be a positive multiple of 4");
@@ -205,21 +205,21 @@ inline void dger_avx2_kernel(int m, int n,
 
 template<int NB, bool TRACK_PIVOT = false>
 inline int dger4_strip_avx2(int m,
-    const double * RECLU_RESTRICT L, int ldl,
-    const double * RECLU_RESTRICT U, int ldu,
-    double * RECLU_RESTRICT As, int lda)
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
+    const double * RECLU_RESTRICT U, std::ptrdiff_t ldu,
+    double * RECLU_RESTRICT As, std::ptrdiff_t lda)
 {
     const double * RECLU_RESTRICT Lcol[4];
     RECLU_FULL_UNROLL
     for (int kk = 0; kk < 4; ++kk)
-        Lcol[kk] = L + static_cast<std::ptrdiff_t>(kk) * ldl;
+        Lcol[kk] = L + kk * ldl;
 
     double u[4][NB];
     RECLU_FULL_UNROLL
     for (int kk = 0; kk < 4; ++kk) {
         RECLU_FULL_UNROLL
         for (int jj = 0; jj < NB; ++jj) {
-            u[kk][jj] = U[kk + static_cast<std::ptrdiff_t>(jj) * ldu];
+            u[kk][jj] = U[kk + jj * ldu];
         }
     }
 
@@ -233,7 +233,7 @@ inline int dger4_strip_avx2(int m,
         __m256d c0[NB], c1[NB];
         RECLU_FULL_UNROLL
         for (int jj = 0; jj < NB; ++jj) {
-            double * RECLU_RESTRICT cj = As + static_cast<std::ptrdiff_t>(jj) * lda + i;
+            double * RECLU_RESTRICT cj = As + jj * lda + i;
             c0[jj] = _mm256_loadu_pd(cj + 0);
             c1[jj] = _mm256_loadu_pd(cj + 4);
         }
@@ -252,7 +252,7 @@ inline int dger4_strip_avx2(int m,
 
         RECLU_FULL_UNROLL
         for (int jj = 0; jj < NB; ++jj) {
-            double * RECLU_RESTRICT cj = As + static_cast<std::ptrdiff_t>(jj) * lda + i;
+            double * RECLU_RESTRICT cj = As + jj * lda + i;
             _mm256_storeu_pd(cj + 0, c0[jj]);
             _mm256_storeu_pd(cj + 4, c1[jj]);
         }
@@ -273,7 +273,7 @@ inline int dger4_strip_avx2(int m,
         __m256d c0[NB];
         RECLU_FULL_UNROLL
         for (int jj = 0; jj < NB; ++jj)
-            c0[jj] = _mm256_loadu_pd(As + static_cast<std::ptrdiff_t>(jj) * lda + i);
+            c0[jj] = _mm256_loadu_pd(As + jj * lda + i);
 
         RECLU_FULL_UNROLL
         for (int kk = 0; kk < 4; ++kk) {
@@ -285,7 +285,7 @@ inline int dger4_strip_avx2(int m,
 
         RECLU_FULL_UNROLL
         for (int jj = 0; jj < NB; ++jj)
-            _mm256_storeu_pd(As + static_cast<std::ptrdiff_t>(jj) * lda + i, c0[jj]);
+            _mm256_storeu_pd(As + jj * lda + i, c0[jj]);
 
         if constexpr (TRACK_PIVOT) {
             for (int r = 0; r < 4; ++r) {
@@ -305,7 +305,7 @@ inline int dger4_strip_avx2(int m,
             double s = 0.0;
             RECLU_FULL_UNROLL
             for (int kk = 0; kk < 4; ++kk) s += Lcol[kk][i] * u[kk][jj];
-            As[i + static_cast<std::ptrdiff_t>(jj) * lda] -= s;
+            As[i + jj * lda] -= s;
         }
         if constexpr (TRACK_PIVOT) {
             const double av = std::fabs(As[i]);
@@ -328,9 +328,9 @@ inline int dger4_strip_avx2(int m,
 }
 
 inline int dger4_first_strip_pivot_avx2(int m, int n,
-    const double * RECLU_RESTRICT L, int ldl,
-    const double * RECLU_RESTRICT U, int ldu,
-    double * RECLU_RESTRICT A, int lda,
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
+    const double * RECLU_RESTRICT U, std::ptrdiff_t ldu,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda,
     int * RECLU_RESTRICT kp_out)
 {
     if (n >= 4) {
@@ -346,21 +346,21 @@ inline int dger4_first_strip_pivot_avx2(int m, int n,
 }
 
 inline void dger4_block_avx2(int mb, int n,
-    const double * RECLU_RESTRICT L, int ldl,
-    const double * RECLU_RESTRICT U, int ldu,
-    double * RECLU_RESTRICT A, int lda)
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
+    const double * RECLU_RESTRICT U, std::ptrdiff_t ldu,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda)
 {
     for_each_strip_421(n, [&](auto w, int j) {
         dger4_strip_avx2<decltype(w)::value>(mb, L, ldl,
-            U + static_cast<std::ptrdiff_t>(j) * ldu, ldu,
-            A + static_cast<std::ptrdiff_t>(j) * lda, lda);
+            U + j * ldu, ldu,
+            A + j * lda, lda);
     });
 }
 
 inline void dger4_avx2_kernel(int m, int n,
-    const double * RECLU_RESTRICT L, int ldl,
-    const double * RECLU_RESTRICT U, int ldu,
-    double * RECLU_RESTRICT A, int lda)
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
+    const double * RECLU_RESTRICT U, std::ptrdiff_t ldu,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda)
 {
     if (m <= 0 || n <= 0) return;
     constexpr int MC = 256;
@@ -375,7 +375,7 @@ inline void dger4_avx2_kernel(int m, int n,
 template<int K>
 inline int update_col_and_find_pivot_avx2(int len,
     double * RECLU_RESTRICT col,
-    const double * RECLU_RESTRICT L, int ldl,
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
     const double * RECLU_RESTRICT u)
 {
     static_assert(K >= 1 && K <= 3, "K must be 1, 2, or 3");
@@ -383,7 +383,7 @@ inline int update_col_and_find_pivot_avx2(int len,
 
     const double * RECLU_RESTRICT L0 = L;
     const double * RECLU_RESTRICT L1 = (K >= 2) ? (L + ldl) : nullptr;
-    const double * RECLU_RESTRICT L2 = (K >= 3) ? (L + static_cast<std::ptrdiff_t>(2) * ldl) : nullptr;
+    const double * RECLU_RESTRICT L2 = (K >= 3) ? (L + 2 * ldl) : nullptr;
 
     const __m256d sign_bit = _mm256_set1_pd(-0.0);
     const __m256d u0 = _mm256_set1_pd(u[0]);
@@ -457,7 +457,7 @@ inline int update_col_and_find_pivot_avx2(int len,
 // In-register 4x4 unit-lower solve on c[NB], shared by ltri_diag4_avx2,
 // ltri_strip_avx2's 8x8 bottom half (kk=4..6), and its 4-row drain.
 template <int NB>
-inline void ltri_diag4_inreg_avx2(const double * RECLU_RESTRICT D, int lda,
+inline void ltri_diag4_inreg_avx2(const double * RECLU_RESTRICT D, std::ptrdiff_t lda,
                                   __m256d c[NB])
 {
     {
@@ -474,7 +474,7 @@ inline void ltri_diag4_inreg_avx2(const double * RECLU_RESTRICT D, int lda,
             c[j] = _mm256_fnmadd_pd(a, _mm256_permute4x64_pd(c[j], _MM_SHUFFLE(1, 1, 1, 1)), c[j]);
     }
     {
-        const double *D2 = D + static_cast<std::ptrdiff_t>(2) * lda;
+        const double *D2 = D + 2 * lda;
         __m256d a = _mm256_setr_pd(0.0, 0.0, 0.0, D2[3]);
         RECLU_FULL_UNROLL
         for (int j = 0; j < NB; ++j)
@@ -483,31 +483,31 @@ inline void ltri_diag4_inreg_avx2(const double * RECLU_RESTRICT D, int lda,
 }
 
 template <int NB>
-inline void ltri_diag4_avx2(const double * RECLU_RESTRICT D, int lda,
-                            double * RECLU_RESTRICT Bs, int ldb)
+inline void ltri_diag4_avx2(const double * RECLU_RESTRICT D, std::ptrdiff_t lda,
+                            double * RECLU_RESTRICT Bs, std::ptrdiff_t ldb)
 {
     __m256d c[NB];
     RECLU_FULL_UNROLL
     for (int j = 0; j < NB; ++j)
-        c[j] = _mm256_loadu_pd(Bs + static_cast<std::ptrdiff_t>(j) * ldb);
+        c[j] = _mm256_loadu_pd(Bs + j * ldb);
 
     ltri_diag4_inreg_avx2<NB>(D, lda, c);
 
     RECLU_FULL_UNROLL
     for (int j = 0; j < NB; ++j)
-        _mm256_storeu_pd(Bs + static_cast<std::ptrdiff_t>(j) * ldb, c[j]);
+        _mm256_storeu_pd(Bs + j * ldb, c[j]);
 }
 
 inline void ltri_small_panel_avx2(int jb, int nrhs,
-    const double * RECLU_RESTRICT L, int lda,
-    double * RECLU_RESTRICT U, int ldb)
+    const double * RECLU_RESTRICT L, std::ptrdiff_t lda,
+    double * RECLU_RESTRICT U, std::ptrdiff_t ldb)
 {
     if (jb <= 1 || nrhs <= 0) return;
 
     if (jb == 4) {
         for_each_strip_421(nrhs, [&](auto w, int j) {
             ltri_diag4_avx2<decltype(w)::value>(L, lda,
-                U + static_cast<std::ptrdiff_t>(j) * ldb, ldb);
+                U + j * ldb, ldb);
         });
         return;
     }
@@ -517,8 +517,8 @@ inline void ltri_small_panel_avx2(int jb, int nrhs,
 
 template<int NB>
 inline void ltri_strip_avx2(int t,
-    const double * RECLU_RESTRICT A, int lda,
-    double * RECLU_RESTRICT Bs, int ldb)
+    const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
+    double * RECLU_RESTRICT Bs, std::ptrdiff_t ldb)
 {
     int i0 = 0;
 
@@ -526,26 +526,26 @@ inline void ltri_strip_avx2(int t,
         __m256d c0[NB], c1[NB];
         RECLU_FULL_UNROLL
         for (int j = 0; j < NB; ++j) {
-            double * RECLU_RESTRICT bj = Bs + i0 + static_cast<std::ptrdiff_t>(j) * ldb;
+            double * RECLU_RESTRICT bj = Bs + i0 + j * ldb;
             c0[j] = _mm256_loadu_pd(bj + 0);
             c1[j] = _mm256_loadu_pd(bj + 4);
         }
 
         // 1. Lazy left-looking dot phase: k = 0 .. i0-1
         for (int k = 0; k < i0; ++k) {
-            const double * RECLU_RESTRICT lk = A + i0 + static_cast<std::ptrdiff_t>(k) * lda;
+            const double * RECLU_RESTRICT lk = A + i0 + k * lda;
             __m256d l0 = _mm256_loadu_pd(lk + 0);
             __m256d l1 = _mm256_loadu_pd(lk + 4);
             RECLU_FULL_UNROLL
             for (int j = 0; j < NB; ++j) {
-                __m256d u = _mm256_set1_pd(Bs[k + static_cast<std::ptrdiff_t>(j) * ldb]);
+                __m256d u = _mm256_set1_pd(Bs[k + j * ldb]);
                 c0[j] = _mm256_fnmadd_pd(l0, u, c0[j]);
                 c1[j] = _mm256_fnmadd_pd(l1, u, c1[j]);
             }
         }
 
         // 2. In-register 8x8 strictly-lower diagonal solve
-        const double * RECLU_RESTRICT D = A + i0 + static_cast<std::ptrdiff_t>(i0) * lda;
+        const double * RECLU_RESTRICT D = A + i0 + i0 * lda;
 
         // kk = 0..3 (pivot in c0)
         {
@@ -570,7 +570,7 @@ inline void ltri_strip_avx2(int t,
             }
         }
         {
-            const double *D2 = D + static_cast<std::ptrdiff_t>(2) * lda;
+            const double *D2 = D + 2 * lda;
             __m256d a0 = _mm256_setr_pd(0.0, 0.0, 0.0, D2[3]);
             __m256d a1 = _mm256_loadu_pd(D2 + 4);
             RECLU_FULL_UNROLL
@@ -581,7 +581,7 @@ inline void ltri_strip_avx2(int t,
             }
         }
         {
-            const double *D3 = D + static_cast<std::ptrdiff_t>(3) * lda;
+            const double *D3 = D + 3 * lda;
             __m256d a1 = _mm256_loadu_pd(D3 + 4);
             RECLU_FULL_UNROLL
             for (int j = 0; j < NB; ++j) {
@@ -590,12 +590,12 @@ inline void ltri_strip_avx2(int t,
             }
         }
         // kk = 4..6 (bottom 4x4 unit-lower block in c1)
-        ltri_diag4_inreg_avx2<NB>(D + 4 + static_cast<std::ptrdiff_t>(4) * lda, lda, c1);
+        ltri_diag4_inreg_avx2<NB>(D + 4 + 4 * lda, lda, c1);
 
         // 3. Store solved 8xNB block ONCE.
         RECLU_FULL_UNROLL
         for (int j = 0; j < NB; ++j) {
-            double * RECLU_RESTRICT bj = Bs + i0 + static_cast<std::ptrdiff_t>(j) * ldb;
+            double * RECLU_RESTRICT bj = Bs + i0 + j * ldb;
             _mm256_storeu_pd(bj + 0, c0[j]);
             _mm256_storeu_pd(bj + 4, c1[j]);
         }
@@ -606,22 +606,22 @@ inline void ltri_strip_avx2(int t,
         __m256d c0[NB];
         RECLU_FULL_UNROLL
         for (int j = 0; j < NB; ++j)
-            c0[j] = _mm256_loadu_pd(Bs + i0 + static_cast<std::ptrdiff_t>(j) * ldb);
+            c0[j] = _mm256_loadu_pd(Bs + i0 + j * ldb);
 
         for (int k = 0; k < i0; ++k) {
-            __m256d l0 = _mm256_loadu_pd(A + i0 + static_cast<std::ptrdiff_t>(k) * lda);
+            __m256d l0 = _mm256_loadu_pd(A + i0 + k * lda);
             RECLU_FULL_UNROLL
             for (int j = 0; j < NB; ++j) {
-                __m256d u = _mm256_set1_pd(Bs[k + static_cast<std::ptrdiff_t>(j) * ldb]);
+                __m256d u = _mm256_set1_pd(Bs[k + j * ldb]);
                 c0[j] = _mm256_fnmadd_pd(l0, u, c0[j]);
             }
         }
 
-        ltri_diag4_inreg_avx2<NB>(A + i0 + static_cast<std::ptrdiff_t>(i0) * lda, lda, c0);
+        ltri_diag4_inreg_avx2<NB>(A + i0 + i0 * lda, lda, c0);
 
         RECLU_FULL_UNROLL
         for (int j = 0; j < NB; ++j)
-            _mm256_storeu_pd(Bs + i0 + static_cast<std::ptrdiff_t>(j) * ldb, c0[j]);
+            _mm256_storeu_pd(Bs + i0 + j * ldb, c0[j]);
         i0 += 4;
     }
 
@@ -630,8 +630,8 @@ inline void ltri_strip_avx2(int t,
 }
 
 inline void ltri_base_avx2(int t, int r,
-    const double * RECLU_RESTRICT A, int lda,
-    double * RECLU_RESTRICT B, int ldb)
+    const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
+    double * RECLU_RESTRICT B, std::ptrdiff_t ldb)
 {
     if (t <= 1 || r <= 0) return;
 
@@ -640,7 +640,7 @@ inline void ltri_base_avx2(int t, int r,
         const int cb = std::min(CBS, r - jb);
         for_each_strip_421(cb, [&](auto w, int j) {
             ltri_strip_avx2<decltype(w)::value>(t, A, lda,
-                B + static_cast<std::ptrdiff_t>(jb + j) * ldb, ldb);
+                B + (jb + j) * ldb, ldb);
         });
     }
 }

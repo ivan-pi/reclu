@@ -87,9 +87,10 @@ void panel_lu_rank1(int m, int n, double * RECLU_RESTRICT A, int lda,
     *info = 0;
     const int minmn = std::min(m, n);
     if (minmn <= 0) return;
+    const std::ptrdiff_t ld = lda;
 
     for (int k = 0; k < minmn; ++k) {
-        double *colk = A + static_cast<std::ptrdiff_t>(k) * lda;
+        double *colk = A + k * ld;
         const int kp = k + (find_pivot_inline(colk + k, m - k) - 1);
         ipiv[k] = kp + 1;
 
@@ -97,7 +98,7 @@ void panel_lu_rank1(int m, int n, double * RECLU_RESTRICT A, int lda,
         if (akk != 0.0) {
             if (kp != k) {
                 for (int j = 0; j < n; ++j) {
-                    double *cj = A + static_cast<std::ptrdiff_t>(j) * lda;
+                    double *cj = A + j * ld;
                     const double tmp = cj[k];
                     cj[k]  = cj[kp];
                     cj[kp] = tmp;
@@ -114,15 +115,15 @@ void panel_lu_rank1(int m, int n, double * RECLU_RESTRICT A, int lda,
 #if defined(RECLU_USE_ISPC)
             dger_ispc(mr, nr,
                 colk + k + 1,
-                A + k + static_cast<std::ptrdiff_t>(k + 1) * lda, lda,
-                A + (k + 1) + static_cast<std::ptrdiff_t>(k + 1) * lda, lda);
+                A + k + (k + 1) * ld, lda,
+                A + (k + 1) + (k + 1) * ld, lda);
 #elif defined(RECLU_USE_VECTORCLASS)
             update_vc(m, n, A, lda, k);
 #else
             dger_fallback_kernel(mr, nr,
                 colk + k + 1,
-                A + k + static_cast<std::ptrdiff_t>(k + 1) * lda, lda,
-                A + (k + 1) + static_cast<std::ptrdiff_t>(k + 1) * lda, lda);
+                A + k + (k + 1) * ld, ld,
+                A + (k + 1) + (k + 1) * ld, ld);
 #endif
         }
     }
@@ -140,7 +141,7 @@ void panel_lu_blocked4(int m, int n, double * RECLU_RESTRICT A, int lda,
     if (minmn <= 0) return;
 
     constexpr double sfmin = std::numeric_limits<double>::min();
-    const std::ptrdiff_t ld = static_cast<std::ptrdiff_t>(lda);
+    const std::ptrdiff_t ld = lda;
 
     int kp_next = find_pivot_inline(A, m) - 1;
     double akk_next = A[kp_next];
@@ -149,13 +150,13 @@ void panel_lu_blocked4(int m, int n, double * RECLU_RESTRICT A, int lda,
     for (int k0 = 0; k0 < minmn; k0 += 4) {
         const int jb    = std::min(4, minmn - k0);
         const int m_sub = m - k0;
-        double *panel   = A + k0 + static_cast<std::ptrdiff_t>(k0) * ld;
+        double *panel   = A + k0 + k0 * ld;
 
         int local_ipiv[4];
 
         // 1. Factor the jb-column micro-panel locally (fused update + pivot).
         for (int j = 0; j < jb; ++j) {
-            double *col = panel + static_cast<std::ptrdiff_t>(j) * ld;
+            double *col = panel + j * ld;
 
             // Update the j upper entries col[0..j-1] from previous micro-panel cols.
             if (j >= 2) {
@@ -194,7 +195,7 @@ void panel_lu_blocked4(int m, int n, double * RECLU_RESTRICT A, int lda,
                 if (kp != j) {
                     RECLU_FULL_UNROLL
                     for (int c = 0; c < jb; ++c) {
-                        double *pc = panel + static_cast<std::ptrdiff_t>(c) * ld;
+                        double *pc = panel + c * ld;
                         const double tmp = pc[j];
                         pc[j]  = pc[kp];
                         pc[kp] = tmp;
@@ -216,11 +217,11 @@ void panel_lu_blocked4(int m, int n, double * RECLU_RESTRICT A, int lda,
         }
         const int nr = n - (k0 + jb);
         if (nr > 0) {
-            double *A12 = A + k0 + static_cast<std::ptrdiff_t>(k0 + jb) * ld;
+            double *A12 = A + k0 + (k0 + jb) * ld;
             reclu_laswp(jb, local_ipiv, A12, lda, nr);
 
             // 3. Solve jb x nr upper block U12 = L11 \ A12 in registers.
-            ltri_small_panel_inline(jb, nr, panel, lda, A12, lda);
+            ltri_small_panel_inline(jb, nr, panel, ld, A12, ld);
 
             // 4. Rank-4 trailing Schur-complement update (jb == 4 whenever mr > 0).
             //    First strip fuses the next micro-panel's col-0 pivot scan and
@@ -228,15 +229,15 @@ void panel_lu_blocked4(int m, int n, double * RECLU_RESTRICT A, int lda,
             const int mr = m - (k0 + jb);
             if (mr > 0) {
                 const int w = dger4_first_strip_pivot_kernel(
-                    mr, nr, panel + 4, lda, A12, lda, A12 + 4, lda, &kp_next);
+                    mr, nr, panel + 4, ld, A12, ld, A12 + 4, ld, &kp_next);
                 akk_next = (A12 + 4)[kp_next];
                 inv_next = 1.0 / ((std::fabs(akk_next) >= sfmin) ? akk_next : 1.0);
 
                 if (nr > w) {
                     dger4_kernel(mr, nr - w,
-                        panel + 4, lda,
-                        A12 + static_cast<std::ptrdiff_t>(w) * ld, lda,
-                        A12 + 4 + static_cast<std::ptrdiff_t>(w) * ld, lda);
+                        panel + 4, ld,
+                        A12 + w * ld, ld,
+                        A12 + 4 + w * ld, ld);
                 }
             }
         }

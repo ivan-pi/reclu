@@ -35,31 +35,31 @@ inline int32_t find_pivot_scalar(const double* RECLU_RESTRICT a, int32_t n) {
 
 inline void dger_fallback_kernel(int m, int n,
     const double * RECLU_RESTRICT x,
-    const double * RECLU_RESTRICT y, int incy,
-    double * RECLU_RESTRICT A, int lda)
+    const double * RECLU_RESTRICT y, std::ptrdiff_t incy,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda)
 {
     for (int j = 0; j < n; ++j) {
-        const double yj = y[static_cast<std::ptrdiff_t>(j) * incy];
-        double * RECLU_RESTRICT c = A + static_cast<std::ptrdiff_t>(j) * lda;
+        const double yj = y[j * incy];
+        double * RECLU_RESTRICT c = A + j * lda;
         for (int i = 0; i < m; ++i)
             c[i] -= x[i] * yj;
     }
 }
 
 inline void dger4_scalar_kernel(int m, int n,
-    const double * RECLU_RESTRICT L, int ldl,
-    const double * RECLU_RESTRICT U, int ldu,
-    double * RECLU_RESTRICT A, int lda)
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
+    const double * RECLU_RESTRICT U, std::ptrdiff_t ldu,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda)
 {
     const double * RECLU_RESTRICT L0 = L;
     const double * RECLU_RESTRICT L1 = L + ldl;
-    const double * RECLU_RESTRICT L2 = L + static_cast<std::ptrdiff_t>(2) * ldl;
-    const double * RECLU_RESTRICT L3 = L + static_cast<std::ptrdiff_t>(3) * ldl;
+    const double * RECLU_RESTRICT L2 = L + 2 * ldl;
+    const double * RECLU_RESTRICT L3 = L + 3 * ldl;
 
     for (int j = 0; j < n; ++j) {
-        const double * RECLU_RESTRICT uj = U + static_cast<std::ptrdiff_t>(j) * ldu;
+        const double * RECLU_RESTRICT uj = U + j * ldu;
         const double u0 = uj[0], u1 = uj[1], u2 = uj[2], u3 = uj[3];
-        double * RECLU_RESTRICT c = A + static_cast<std::ptrdiff_t>(j) * lda;
+        double * RECLU_RESTRICT c = A + j * lda;
         for (int i = 0; i < m; ++i) {
             c[i] -= L0[i]*u0 + L1[i]*u1 + L2[i]*u2 + L3[i]*u3;
         }
@@ -69,7 +69,7 @@ inline void dger4_scalar_kernel(int m, int n,
 template<int K>
 inline int update_col_and_find_pivot_scalar(int len,
     double * RECLU_RESTRICT col,
-    const double * RECLU_RESTRICT L, int ldl,
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
     const double * RECLU_RESTRICT u)
 {
     static_assert(K >= 1 && K <= 3, "K must be 1, 2, or 3");
@@ -77,7 +77,7 @@ inline int update_col_and_find_pivot_scalar(int len,
 
     const double * RECLU_RESTRICT L0 = L;
     const double * RECLU_RESTRICT L1 = (K >= 2) ? (L + ldl) : nullptr;
-    const double * RECLU_RESTRICT L2 = (K >= 3) ? (L + static_cast<std::ptrdiff_t>(2) * ldl) : nullptr;
+    const double * RECLU_RESTRICT L2 = (K >= 3) ? (L + 2 * ldl) : nullptr;
 
     double best_val = -1.0;
     int best_idx = 0;
@@ -97,9 +97,9 @@ inline int update_col_and_find_pivot_scalar(int len,
 }
 
 inline int dger4_first_strip_pivot_scalar(int m, int n,
-    const double * RECLU_RESTRICT L, int ldl,
-    const double * RECLU_RESTRICT U, int ldu,
-    double * RECLU_RESTRICT A, int lda,
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
+    const double * RECLU_RESTRICT U, std::ptrdiff_t ldu,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda,
     int * RECLU_RESTRICT kp_out)
 {
     (void)n;
@@ -107,8 +107,8 @@ inline int dger4_first_strip_pivot_scalar(int m, int n,
     (void)lda;
     const double * RECLU_RESTRICT L0 = L;
     const double * RECLU_RESTRICT L1 = L + ldl;
-    const double * RECLU_RESTRICT L2 = L + static_cast<std::ptrdiff_t>(2) * ldl;
-    const double * RECLU_RESTRICT L3 = L + static_cast<std::ptrdiff_t>(3) * ldl;
+    const double * RECLU_RESTRICT L2 = L + 2 * ldl;
+    const double * RECLU_RESTRICT L3 = L + 3 * ldl;
     const double u0 = U[0], u1 = U[1], u2 = U[2], u3 = U[3];
 
     double best_val = -1.0;
@@ -130,24 +130,24 @@ inline int dger4_first_strip_pivot_scalar(int m, int n,
 // --- Unit-lower triangular solve (LTRI) -------------------------------------
 
 inline void ltri_base_scalar(int t, int r,
-    const double * RECLU_RESTRICT A, int lda,
-    double * RECLU_RESTRICT B, int ldb)
+    const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
+    double * RECLU_RESTRICT B, std::ptrdiff_t ldb)
 {
     if (t <= 1 || r <= 0) return;
     for (int j = 0; j < r; ++j) {
-        double * RECLU_RESTRICT bj = B + static_cast<std::ptrdiff_t>(j) * ldb;
+        double * RECLU_RESTRICT bj = B + j * ldb;
         for (int i = 1; i < t; ++i) {
             double s = bj[i];
             for (int k = 0; k < i; ++k)
-                s -= A[i + static_cast<std::ptrdiff_t>(k) * lda] * bj[k];
+                s -= A[i + k * lda] * bj[k];
             bj[i] = s;
         }
     }
 }
 
 inline void ltri_small_panel_scalar(int jb, int nrhs,
-    const double * RECLU_RESTRICT L, int lda,
-    double * RECLU_RESTRICT U, int ldb)
+    const double * RECLU_RESTRICT L, std::ptrdiff_t lda,
+    double * RECLU_RESTRICT U, std::ptrdiff_t ldb)
 {
     ltri_base_scalar(jb, nrhs, L, lda, U, ldb);
 }
@@ -155,23 +155,23 @@ inline void ltri_small_panel_scalar(int jb, int nrhs,
 // Exact ragged tail (1..3 remaining rows) shared by NEON & AVX2 ltri_strip.
 template <int NB>
 inline void ltri_tail_scalar(int t, int i0,
-    const double * RECLU_RESTRICT A, int lda,
-    double * RECLU_RESTRICT Bs, int ldb)
+    const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
+    double * RECLU_RESTRICT Bs, std::ptrdiff_t ldb)
 {
     for (int row = i0; row < t; ++row) {
         double s[NB];
         RECLU_FULL_UNROLL
         for (int j = 0; j < NB; ++j)
-            s[j] = Bs[row + static_cast<std::ptrdiff_t>(j) * ldb];
+            s[j] = Bs[row + j * ldb];
         for (int k = 0; k < row; ++k) {
-            const double lrk = A[row + static_cast<std::ptrdiff_t>(k) * lda];
+            const double lrk = A[row + k * lda];
             RECLU_FULL_UNROLL
             for (int j = 0; j < NB; ++j)
-                s[j] -= lrk * Bs[k + static_cast<std::ptrdiff_t>(j) * ldb];
+                s[j] -= lrk * Bs[k + j * ldb];
         }
         RECLU_FULL_UNROLL
         for (int j = 0; j < NB; ++j)
-            Bs[row + static_cast<std::ptrdiff_t>(j) * ldb] = s[j];
+            Bs[row + j * ldb] = s[j];
     }
 }
 
@@ -185,24 +185,24 @@ inline void dgetrs_scalar_n(int n, int nrhs,
                             const int * RECLU_RESTRICT ipiv,
                             double * RECLU_RESTRICT B, int ldb)
 {
-    const std::ptrdiff_t ld = static_cast<std::ptrdiff_t>(lda);
+    const std::ptrdiff_t ld = lda, ldb_s = ldb;
     reclu_laswp(n, ipiv, B, ldb, nrhs);
 
     for (int r = 0; r < nrhs; ++r) {
-        double * RECLU_RESTRICT x = B + static_cast<std::ptrdiff_t>(r) * ldb;
+        double * RECLU_RESTRICT x = B + r * ldb_s;
 
         // Forward substitution: L * y = P^T * b (unit diagonal)
         for (int k = 0; k < n; ++k) {
             const double xk = x[k];
             if (xk != 0.0) {
-                const double * RECLU_RESTRICT col = A + static_cast<std::ptrdiff_t>(k) * ld;
+                const double * RECLU_RESTRICT col = A + k * ld;
                 for (int i = k + 1; i < n; ++i) x[i] -= col[i] * xk;
             }
         }
 
         // Back substitution: U * x = y (non-unit diagonal)
         for (int k = n - 1; k >= 0; --k) {
-            const double * RECLU_RESTRICT col = A + static_cast<std::ptrdiff_t>(k) * ld;
+            const double * RECLU_RESTRICT col = A + k * ld;
             const double xk = x[k] / col[k];
             x[k] = xk;
             if (xk != 0.0) {
@@ -217,14 +217,14 @@ inline void dgetrs_scalar_t(int n, int nrhs,
                             const int * RECLU_RESTRICT ipiv,
                             double * RECLU_RESTRICT B, int ldb)
 {
-    const std::ptrdiff_t ld = static_cast<std::ptrdiff_t>(lda);
+    const std::ptrdiff_t ld = lda, ldb_s = ldb;
 
     for (int r = 0; r < nrhs; ++r) {
-        double * RECLU_RESTRICT x = B + static_cast<std::ptrdiff_t>(r) * ldb;
+        double * RECLU_RESTRICT x = B + r * ldb_s;
 
         // Forward substitution: U^T * y = b (non-unit diagonal)
         for (int k = 0; k < n; ++k) {
-            const double * RECLU_RESTRICT col = A + static_cast<std::ptrdiff_t>(k) * ld;
+            const double * RECLU_RESTRICT col = A + k * ld;
             double sum = x[k];
             for (int i = 0; i < k; ++i) sum -= col[i] * x[i];
             x[k] = sum / col[k];
@@ -232,7 +232,7 @@ inline void dgetrs_scalar_t(int n, int nrhs,
 
         // Back substitution: L^T * z = y (unit diagonal)
         for (int k = n - 1; k >= 0; --k) {
-            const double * RECLU_RESTRICT col = A + static_cast<std::ptrdiff_t>(k) * ld;
+            const double * RECLU_RESTRICT col = A + k * ld;
             double sum = x[k];
             for (int i = k + 1; i < n; ++i) sum -= col[i] * x[i];
             x[k] = sum;
