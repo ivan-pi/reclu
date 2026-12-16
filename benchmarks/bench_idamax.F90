@@ -1,8 +1,12 @@
 program bench_idamax
     !! Micro-benchmark for the pivot search maxloc(abs(a)) used by an LU
-    !! factorization. In BLAS this is the IDAMAX function. The kernels live in
-    !! the find_pivot module; here we time several spellings against each other
-    !! (and against the reference BLAS idamax, when linked).
+    !! factorization (BLAS IDAMAX).
+    !!
+    !! Modes:
+    !!   - Default: times a single scan over a flat vector of length n.
+    !!   - `--tri`: times a full lower-triangle sweep of an n x n matrix
+    !!     (columns k = 1..n searching a(k:n, k), total n(n+1)/2 elements),
+    !!     matching the shrinking-column pivot pass of right-looking LU.
     !!
     !! Compiler notes gathered while writing this benchmark:
     !!   - ifort 2021.9 and gfortran 14.2 vectorize maxloc(abs(a)) well.
@@ -11,63 +15,54 @@ program bench_idamax
     use iso_fortran_env, only: dp => real64, int64
     use reclu_pivot_kernels, only: find_pivot_proc, find_pivot_maxloc, &
         find_pivot_runmax, find_pivot_reclu, find_pivot_cmp, &
-        find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32
-    use reclu_pivot_kernels, only: find_pivot_idamax
-    use reclu_pivot_kernels, only: find_pivot_c
-    use reclu_benchmark_utils, only: parse_args, next_reps
+        find_pivot_chunk8, find_pivot_chunk16, find_pivot_chunk32, &
+        find_pivot_idamax, find_pivot_c
+    use reclu_benchmark_utils, only: parse_args, next_reps, &
+        print_bench_header, report_bench_row
     implicit none
 
-    ! The pivot search is dominated by the small sizes: an LU factorization
-    ! recurses by splitting into blocks, so the panel handed to the search stays
-    ! small (roughly 1..1000) and large N never reach this kernel. The unblocked
-    ! path is triggered most for N < 100, so the default list concentrates there
-    ! with one larger point for reference. (Used when no size range is given on
-    ! the command line; see reclu_benchmark_utils for the START STOP STRIDE
-    ! option.)
     integer, parameter :: default_sizes(*) = [10, 20, 40, 60, 80, 100, 200]
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
+    logical  :: tri_mode
 
-    real(dp), allocatable :: a(:)
+    real(dp), allocatable :: a(:), mat(:,:)
     integer  :: n, k
     integer(int64) :: sink  ! consumes results so the search is not elided
 
-    ! Set by `bench`, read by `report` (host association) so the iteration count
-    ! and wall time behind each rate can be printed alongside it.
-    integer  :: last_reps
-    real(dp) :: last_time
-
     sink = 0_int64
 
-    call parse_args(default_sizes, sizes, min_time)
-
-    ! --- Benchmark sweep ---
-    ! One result per line: n, kernel name, Gelem/s (billion elements scanned per
-    ! second), the auto-scaled iteration count, and the total elapsed time. At
-    ! these sizes the panel fits in cache, so the rate is set by per-call
-    ! overhead and how well the scan vectorizes rather than by memory bandwidth.
-    write(*, '(A9, 2X, A, T30, A9, 2X, A12, 2X, A12)') &
-        "n", "kernel", "Gelem/s", "iters", "time(s)"
-    write(*, '(A)') repeat('-', 66)
+    call parse_args(default_sizes, sizes, min_time, tri=tri_mode)
+    call print_bench_header("Gelem/s", "iters")
 
     do k = 1, size(sizes)
         n = sizes(k)
-        allocate(a(n))
-        call random_number(a)
-        a = 2.0_dp * a - 1.0_dp   ! shift to [-1,1) so abs() actually matters
+        if (tri_mode) then
+            allocate(mat(n, n))
+            call random_number(mat)
+            mat = 2.0_dp * mat - 1.0_dp   ! shift to [-1,1) so abs() matters
+        else
+            allocate(a(n))
+            call random_number(a)
+            a = 2.0_dp * a - 1.0_dp
+        end if
 
-        call report(n, "idamax",      bench(find_pivot_idamax, n, a))
-        call report(n, "maxloc",      bench(find_pivot_maxloc, n, a))
-        call report(n, "loop_runmax", bench(find_pivot_runmax, n, a))
-        call report(n, "reclu",       bench(find_pivot_reclu,  n, a))
-        call report(n, "loop_cmp",    bench(find_pivot_cmp,     n, a))
-        call report(n, "chunk8",      bench(find_pivot_chunk8,  n, a))
-        call report(n, "chunk16",     bench(find_pivot_chunk16, n, a))
-        call report(n, "chunk32",     bench(find_pivot_chunk32, n, a))
-        call report(n, "find_pivot_c", bench(find_pivot_c,      n, a))
+        call run_one("idamax",       find_pivot_idamax)
+        call run_one("maxloc",       find_pivot_maxloc)
+        call run_one("loop_runmax",  find_pivot_runmax)
+        call run_one("reclu",        find_pivot_reclu)
+        call run_one("loop_cmp",     find_pivot_cmp)
+        call run_one("chunk8",       find_pivot_chunk8)
+        call run_one("chunk16",      find_pivot_chunk16)
+        call run_one("chunk32",      find_pivot_chunk32)
+        call run_one("find_pivot_c", find_pivot_c)
         print '()'
 
-        deallocate(a)
+        if (tri_mode) then
+            deallocate(mat)
+        else
+            deallocate(a)
+        end if
     end do
 
     ! Touch the accumulator so the optimizer cannot discard the whole sweep.
@@ -75,50 +70,83 @@ program bench_idamax
 
 contains
 
-    subroutine report(n, name, gelems)
-        integer,          intent(in) :: n
+    subroutine run_one(name, routine)
         character(len=*), intent(in) :: name
-        real(dp),         intent(in) :: gelems
-        write(*, '(I9, 2X, A, T30, F9.3, 2X, I12, 2X, ES12.3)') &
-            n, name, gelems, last_reps, last_time
+        procedure(find_pivot_proc)   :: routine
+        integer  :: reps
+        real(dp) :: gelems, elapsed
+
+        if (tri_mode) then
+            call bench_tri(routine, n, mat, gelems, reps, elapsed)
+        else
+            call bench_flat(routine, n, a, gelems, reps, elapsed)
+        end if
+        call report_bench_row(n, name, gelems, reps, elapsed)
     end subroutine
 
-    ! Auto-scales the repetition count until at least half a second of wall
-    ! time has elapsed, then reports throughput in Gelem/s.
-    !
-    ! The kernels are pure and the input is loop invariant, so an optimizing
-    ! compiler is free to hoist the call out of the timing loop and evaluate it
-    ! once -- which would report a meaningless near-infinite rate (and, since
-    ! `elapsed` then stays ~0, spin the rep-scaling loop until `reps`
-    ! overflows). To prevent that we work on a private copy and feed each
-    ! result back into a single element via the host-associated `sink`, giving a
-    ! genuine loop-carried dependency the optimizer must respect. The
-    ! perturbation is bounded and tiny, so it never changes the work done.
-    real(dp) function bench(routine, n, a)
+    ! Auto-scales the repetition count until at least min_time has elapsed.
+    ! Because the kernels are pure, each pass feeds `sink` back into one element
+    ! of a private copy `work`, creating a genuine loop-carried dependency so
+    ! the optimizer cannot hoist the call out of the timing loop.
+    subroutine bench_flat(routine, n, vec, gelems, reps, elapsed)
         procedure(find_pivot_proc) :: routine
         integer,  intent(in)       :: n
-        real(dp), intent(in)       :: a(n)
+        real(dp), intent(in)       :: vec(n)
+        real(dp), intent(out)      :: gelems, elapsed
+        integer,  intent(out)      :: reps
         real(dp), allocatable :: work(:)
         integer(int64) :: t0, t1, rate
-        integer        :: reps, i, j
-        real(dp)       :: elapsed
-        work = a
+        integer        :: i, j
+
+        work = vec
         reps = 1
         do
             call system_clock(t0, rate)
             do i = 1, reps
                 sink = sink + routine(work, n)
                 j = int(modulo(sink, int(n, int64)), kind(j)) + 1
-                work(j) = a(j) + real(modulo(sink, 8_int64), dp) * 1.0e-13_dp
+                work(j) = vec(j) + real(modulo(sink, 8_int64), dp) * 1.0e-13_dp
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
             if (elapsed >= min_time .or. reps >= huge(reps)) exit
             reps = next_reps(reps, elapsed, min_time)
         end do
-        last_reps = reps
-        last_time = elapsed
-        bench = real(n, dp) * reps / (elapsed * 1.0e9_dp)
-    end function
+        gelems = real(n, dp) * reps / (elapsed * 1.0e9_dp)
+    end subroutine
+
+    ! Full lower-triangle sweep: for each column col = 1..n, search
+    ! work(col:n, col) (n(n+1)/2 elements per pass).
+    subroutine bench_tri(routine, n, m, gelems, reps, elapsed)
+        procedure(find_pivot_proc) :: routine
+        integer,  intent(in)       :: n
+        real(dp), intent(in)       :: m(n, n)
+        real(dp), intent(out)      :: gelems, elapsed
+        integer,  intent(out)      :: reps
+        real(dp), allocatable :: work(:,:)
+        integer(int64) :: t0, t1, rate
+        integer        :: i, col, ip, j
+        real(dp)       :: elems
+
+        work = m
+        elems = real(n, dp) * real(n + 1, dp) / 2.0_dp
+        reps = 1
+        do
+            call system_clock(t0, rate)
+            do i = 1, reps
+                do col = 1, n
+                    ip = routine(work(col:n, col), n - col + 1)
+                    sink = sink + int(ip + col - 1, int64)
+                end do
+                j = int(modulo(sink, int(n, int64)), kind(j)) + 1
+                work(j, j) = m(j, j) + real(modulo(sink, 8_int64), dp) * 1.0e-13_dp
+            end do
+            call system_clock(t1)
+            elapsed = real(t1 - t0, dp) / real(rate, dp)
+            if (elapsed >= min_time .or. reps >= huge(reps)) exit
+            reps = next_reps(reps, elapsed, min_time)
+        end do
+        gelems = elems * reps / (elapsed * 1.0e9_dp)
+    end subroutine
 
 end program

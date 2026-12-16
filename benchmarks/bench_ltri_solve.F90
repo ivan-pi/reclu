@@ -30,7 +30,7 @@ program bench_ltri_solve
         ltri_solve_rank1, ltri_solve_dot, ltri_solve_proc
     use reclu_fortran, only: reclu_ltri_solve_f
     use reclu_benchmark_utils, only: parse_args, fill_tiled, &
-        configure_accelerate_threading
+        configure_accelerate_threading, print_bench_header, report_bench_row
     implicit none
 
     ! Default size sweep: the solve runs on the recursion's small triangles
@@ -67,9 +67,7 @@ program bench_ltri_solve
     print '()'
 
     ! --- Benchmark sweep ---
-    write(*, '(A6, 2X, A, T28, A9, 2X, A12, 2X, A12)') &
-        "n", "kernel", "GFLOP/s", "solves", "time(s)"
-    write(*, '(A)') repeat('-', 64)
+    call print_bench_header("GFLOP/s", "solves")
 
     do k = 1, size(sizes)
         n = sizes(k)
@@ -108,8 +106,7 @@ contains
         integer,          intent(in) :: n
         character(len=*), intent(in) :: name
         real(dp),         intent(in) :: gflops
-        write(*, '(I6, 2X, A, T28, F9.2, 2X, I12, 2X, ES12.3)') &
-            n, name, gflops, last_solves, last_time
+        call report_bench_row(n, name, gflops, last_solves, last_time)
     end subroutine
 
     ! Times `solve` on the fixed n x n unit-lower operand L (host association)

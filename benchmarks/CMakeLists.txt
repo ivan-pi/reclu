@@ -19,7 +19,7 @@ target_link_libraries(bench_lu PRIVATE reclu reclu_benchmark_utils)
 target_compile_features(bench_lu PRIVATE cxx_std_17)
 reclu_apply_compiler_flags(bench_lu)
 
-foreach(_bench bench_dgetrs bench_crossover bench_dger bench_ltri_solve bench_idamax bench_idamax_tri)
+foreach(_bench bench_dgetrs bench_crossover bench_dger bench_ltri_solve bench_idamax)
     add_executable(${_bench} ${_bench}.F90)
     target_link_libraries(${_bench} PRIVATE reclu reclu_benchmark_utils)
 endforeach()

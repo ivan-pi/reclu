@@ -7,7 +7,8 @@ program bench_dger
     use iso_fortran_env, only: dp => real64, int64
     use reclu_rank1_update_kernels, only: rank1_update_kernel, &
         dger_nested, dger_dc, dger_col, dger_forall, dger_blas, dger_c
-    use reclu_benchmark_utils, only: parse_args, next_reps
+    use reclu_benchmark_utils, only: parse_args, next_reps, &
+        print_bench_header, report_bench_row
     implicit none
 
     ! Default size sweep: the rank-1 update is on the unblocked path most for
@@ -70,9 +71,7 @@ program bench_dger
     ! --- Benchmark sweep ---
     ! One result per line: n, kernel name, GFLOP/s, the auto-scaled iteration
     ! count, and the total elapsed time.
-    write(*, '(A6, 2X, A, T28, A9, 2X, A12, 2X, A12)') &
-        "n", "kernel", "GFLOP/s", "iters", "time(s)"
-    write(*, '(A)') repeat('-', 64)
+    call print_bench_header("GFLOP/s", "iters")
 
     ! Mirror the LU panel's memory layout: the n x n trailing block, the pivot
     ! column (x) and the pivot row (y) are all slices of one (n+1) x (n+1) matrix.
@@ -108,8 +107,7 @@ contains
         integer,          intent(in) :: n
         character(len=*), intent(in) :: name
         real(dp),         intent(in) :: gflops
-        write(*, '(I6, 2X, A, T28, F9.2, 2X, I12, 2X, ES12.3)') &
-            n, name, gflops, last_reps, last_time
+        call report_bench_row(n, name, gflops, last_reps, last_time)
     end subroutine
 
     ! Times `routine` on the nb x nb trailing block A(2:lda,2:lda), with the

@@ -1,21 +1,27 @@
 module reclu_benchmark_utils
     !! Shared helpers for the standalone micro-benchmark drivers (bench_lu,
-    !! bench_crossover, bench_dger, bench_ltri_solve, bench_idamax,
-    !! bench_idamax_tri): command-line parsing (`--min-time SECONDS` and an
-    !! optional positional `START STOP STRIDE` size range), timing helpers, and
-    !! the vendor-BLAS threading pin used by the drivers that compare against a
-    !! vendor kernel (configure_accelerate_threading).
-    use iso_fortran_env, only: dp => real64
+    !! bench_crossover, bench_dger, bench_ltri_solve, bench_idamax):
+    !! command-line parsing (`--min-time SECONDS`, optional `--tri`, and an
+    !! optional positional `START STOP STRIDE` size range), timing and table
+    !! reporting helpers, and the vendor-BLAS threading pin used by the drivers
+    !! that compare against a vendor kernel (configure_accelerate_threading).
+    use iso_fortran_env, only: dp => real64, int64
     implicit none
     private
 
     public :: parse_args, inclusive_range, next_reps, fill_tiled
     public :: configure_accelerate_threading
+    public :: print_bench_header, report_bench_row
+
+    interface report_bench_row
+        module procedure report_bench_row_i32
+        module procedure report_bench_row_i64
+    end interface
 
 #ifdef RECLU_BENCH_HAS_ACCELERATE
     ! Apple Accelerate's threading-control API (BLASSetThreading), the vendor
     ! this helper targets because it lacks a thread-count environment variable.
-    ! The self-contained interface lives in src/ so other code can reuse it.
+    ! The self-contained interface lives in benchmarks/.
 #include "accelerate_thread_api.inc"
 #endif
 
@@ -110,17 +116,47 @@ contains
         end if
     end function
 
-    !! Parse the command line for `--min-time SECONDS` and an optional positional
+    !! Print the standard 5-column micro-benchmark table header:
+    !!   n | kernel | <rate_label> | <count_label> | time(s)
+    subroutine print_bench_header(rate_label, count_label)
+        character(len=*), intent(in) :: rate_label, count_label
+        write(*, '(A9, 2X, A, T30, A9, 2X, A12, 2X, A12)') &
+            "n", "kernel", trim(rate_label), trim(count_label), "time(s)"
+        write(*, '(A)') repeat('-', 66)
+    end subroutine
+
+    subroutine report_bench_row_i32(n, name, rate, count, elapsed)
+        integer,          intent(in) :: n, count
+        character(len=*), intent(in) :: name
+        real(dp),         intent(in) :: rate, elapsed
+        call report_bench_row_i64(n, name, rate, int(count, int64), elapsed)
+    end subroutine
+
+    subroutine report_bench_row_i64(n, name, rate, count, elapsed)
+        integer,          intent(in) :: n
+        character(len=*), intent(in) :: name
+        real(dp),         intent(in) :: rate, elapsed
+        integer(int64),   intent(in) :: count
+        write(*, '(I9, 2X, A, T30, F9.3, 2X, I12, 2X, ES12.3)') &
+            n, name, rate, count, elapsed
+    end subroutine
+
+    !! Parse the command line for `--min-time SECONDS`, optional `--tri` (when
+    !! the `tri` dummy argument is passed), and an optional positional
     !! `START STOP STRIDE` size range. With no range, `default_sizes` is copied
     !! into `sizes`; `--help`/`-h` prints usage and stops the program.
-    subroutine parse_args(default_sizes, sizes, min_time)
+    subroutine parse_args(default_sizes, sizes, min_time, tri)
         integer,              intent(in)  :: default_sizes(:)
         integer, allocatable, intent(out) :: sizes(:)
         real(dp),             intent(out) :: min_time
+        logical, optional,    intent(out) :: tri
         integer :: argc, i, npos, positional(3)
         character(len=128) :: arg
+        logical :: has_tri
 
         min_time = 0.5_dp
+        has_tri = present(tri)
+        if (has_tri) tri = .false.
         argc = command_argument_count()
         npos = 0
 
@@ -129,22 +165,28 @@ contains
             call get_command_argument(i, arg)
             select case (trim(arg))
             case ('-h', '--help')
-                call print_usage()
+                call print_usage(has_tri)
                 stop
+            case ('--tri')
+                if (has_tri) then
+                    tri = .true.
+                else
+                    call fail("unknown option: --tri", has_tri)
+                end if
             case ('--min-time')
                 i = i + 1
-                if (i > argc) call fail("missing value after --min-time")
+                if (i > argc) call fail("missing value after --min-time", has_tri)
                 call get_command_argument(i, arg)
-                call read_real(arg, min_time)
+                call read_real(arg, min_time, has_tri)
             case default
                 if (index(arg, '--min-time=') == 1) then
-                    call read_real(arg(len('--min-time=') + 1:), min_time)
+                    call read_real(arg(len('--min-time=') + 1:), min_time, has_tri)
                 else
                     npos = npos + 1
                     if (npos > size(positional)) then
-                        call fail("expected size range as START STOP STRIDE")
+                        call fail("expected size range as START STOP STRIDE", has_tri)
                     end if
-                    call read_int(arg, positional(npos))
+                    call read_int(arg, positional(npos), has_tri)
                 end if
             end select
             i = i + 1
@@ -155,7 +197,7 @@ contains
         else if (npos == 3) then
             sizes = inclusive_range(positional(1), positional(2), positional(3))
         else
-            call fail("expected size range as START STOP STRIDE")
+            call fail("expected size range as START STOP STRIDE", has_tri)
         end if
     end subroutine
 
@@ -172,36 +214,47 @@ contains
         if (size(values) == 0) call fail("range is empty")
     end function
 
-    subroutine read_int(text, n)
+    subroutine read_int(text, n, has_tri)
         character(len=*), intent(in)  :: text
         integer,          intent(out) :: n
+        logical, optional, intent(in) :: has_tri
         integer :: ios
         read(text, *, iostat=ios) n
-        if (ios /= 0) call fail("expected an integer value")
+        if (ios /= 0) call fail("expected an integer value", has_tri)
     end subroutine
 
-    subroutine read_real(text, x)
+    subroutine read_real(text, x, has_tri)
         character(len=*), intent(in)  :: text
         real(dp),         intent(out) :: x
+        logical, optional, intent(in) :: has_tri
         integer :: ios
         read(text, *, iostat=ios) x
         if (ios /= 0 .or. x <= 0.0_dp) then
-            call fail("expected a positive real value for --min-time")
+            call fail("expected a positive real value for --min-time", has_tri)
         end if
     end subroutine
 
-    subroutine print_usage()
+    subroutine print_usage(has_tri)
+        logical, optional, intent(in) :: has_tri
         character(len=256) :: prog
+        logical :: show_tri
+        show_tri = .false.
+        if (present(has_tri)) show_tri = has_tri
         call get_command_argument(0, prog)
-        write(*, '(A)') "Usage: " // trim(prog) // " [--min-time SECONDS] [START STOP STRIDE]"
+        if (show_tri) then
+            write(*, '(A)') "Usage: " // trim(prog) // " [--tri] [--min-time SECONDS] [START STOP STRIDE]"
+        else
+            write(*, '(A)') "Usage: " // trim(prog) // " [--min-time SECONDS] [START STOP STRIDE]"
+        end if
         write(*, '(A)') "Size range START STOP STRIDE is inclusive, like the slice START:STOP:STRIDE."
         write(*, '(A)') "With no range given, a built-in default size list is used."
     end subroutine
 
-    subroutine fail(message)
-        character(len=*), intent(in) :: message
+    subroutine fail(message, has_tri)
+        character(len=*),  intent(in) :: message
+        logical, optional, intent(in) :: has_tri
         write(*, '(A,1X,A)') "ERROR:", trim(message)
-        call print_usage()
+        call print_usage(has_tri)
         error stop 1
     end subroutine
 
