@@ -69,6 +69,7 @@ inline void scale_subcol_inv(int len, double * RECLU_RESTRICT col,
     }
 }
 
+#if defined(RECLU_USE_ISPC) || defined(RECLU_USE_VECTORCLASS) || !defined(RECLU_USE_DGER_C)
 inline void scale_subcol(int len, double * RECLU_RESTRICT col, double akk) {
     constexpr double sfmin = std::numeric_limits<double>::min();
     if (RECLU_LIKELY(std::fabs(akk) >= sfmin)) {
@@ -78,7 +79,6 @@ inline void scale_subcol(int len, double * RECLU_RESTRICT col, double akk) {
     }
 }
 
-#if defined(RECLU_USE_ISPC) || defined(RECLU_USE_VECTORCLASS) || !defined(RECLU_USE_DGER_C)
 // Classic rank-1 right-looking panel LU, used only when experimental ISPC/VCL
 // update kernels are enabled or RECLU_USE_DGER_C is explicitly turned OFF.
 void panel_lu_rank1(int m, int n, double * RECLU_RESTRICT A, int lda,
