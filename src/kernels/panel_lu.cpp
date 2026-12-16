@@ -34,36 +34,38 @@ extern "C" void update_vc(int m, int n, double *A, int lda, int k);
 
 namespace {
 
-// SIMD column scaling: col[0..len-1] /= akk, multiplying by a precomputed
-// reciprocal when |akk| >= sfmin and dividing directly for subnormal pivots
-// (matches LAPACK DGETF2).
-inline void scale_subcol_inv(int len, double * RECLU_RESTRICT col,
-                             double akk, double inv) {
-    constexpr double sfmin = std::numeric_limits<double>::min();
-    if (RECLU_LIKELY(std::fabs(akk) >= sfmin)) {
-        int i = 0;
+// SIMD column scaling: col[0..len-1] *= inv (safe path, |akk| >= sfmin) or
+// col[0..len-1] /= akk (cold subnormal path, matches LAPACK DGETF2).
+inline void scale_subcol_mul(int len, double * RECLU_RESTRICT col, double inv) {
+    int i = 0;
 #if defined(RECLU_ISA_NEON)
-        const float64x2_t vinv = vdupq_n_f64(inv);
-        for (; i + 8 <= len; i += 8) {
-            vst1q_f64(col + i + 0, vmulq_f64(vld1q_f64(col + i + 0), vinv));
-            vst1q_f64(col + i + 2, vmulq_f64(vld1q_f64(col + i + 2), vinv));
-            vst1q_f64(col + i + 4, vmulq_f64(vld1q_f64(col + i + 4), vinv));
-            vst1q_f64(col + i + 6, vmulq_f64(vld1q_f64(col + i + 6), vinv));
-        }
-        for (; i + 2 <= len; i += 2) {
-            vst1q_f64(col + i, vmulq_f64(vld1q_f64(col + i), vinv));
-        }
+    const float64x2_t vinv = vdupq_n_f64(inv);
+    for (; i + 8 <= len; i += 8) {
+        vst1q_f64(col + i + 0, vmulq_f64(vld1q_f64(col + i + 0), vinv));
+        vst1q_f64(col + i + 2, vmulq_f64(vld1q_f64(col + i + 2), vinv));
+        vst1q_f64(col + i + 4, vmulq_f64(vld1q_f64(col + i + 4), vinv));
+        vst1q_f64(col + i + 6, vmulq_f64(vld1q_f64(col + i + 6), vinv));
+    }
+    for (; i + 2 <= len; i += 2) {
+        vst1q_f64(col + i, vmulq_f64(vld1q_f64(col + i), vinv));
+    }
 #elif defined(RECLU_ISA_AVX2)
-        const __m256d vinv = _mm256_set1_pd(inv);
-        for (; i + 8 <= len; i += 8) {
-            _mm256_storeu_pd(col + i + 0, _mm256_mul_pd(_mm256_loadu_pd(col + i + 0), vinv));
-            _mm256_storeu_pd(col + i + 4, _mm256_mul_pd(_mm256_loadu_pd(col + i + 4), vinv));
-        }
-        for (; i + 4 <= len; i += 4) {
-            _mm256_storeu_pd(col + i, _mm256_mul_pd(_mm256_loadu_pd(col + i), vinv));
-        }
+    const __m256d vinv = _mm256_set1_pd(inv);
+    for (; i + 8 <= len; i += 8) {
+        _mm256_storeu_pd(col + i + 0, _mm256_mul_pd(_mm256_loadu_pd(col + i + 0), vinv));
+        _mm256_storeu_pd(col + i + 4, _mm256_mul_pd(_mm256_loadu_pd(col + i + 4), vinv));
+    }
+    for (; i + 4 <= len; i += 4) {
+        _mm256_storeu_pd(col + i, _mm256_mul_pd(_mm256_loadu_pd(col + i), vinv));
+    }
 #endif
-        for (; i < len; ++i) col[i] *= inv;
+    for (; i < len; ++i) col[i] *= inv;
+}
+
+inline void scale_subcol_inv(int len, double * RECLU_RESTRICT col,
+                             double akk, double inv, bool safe_inv) {
+    if (RECLU_LIKELY(safe_inv)) {
+        scale_subcol_mul(len, col, inv);
     } else {
         for (int i = 0; i < len; ++i) col[i] /= akk;
     }
@@ -73,7 +75,7 @@ inline void scale_subcol_inv(int len, double * RECLU_RESTRICT col,
 inline void scale_subcol(int len, double * RECLU_RESTRICT col, double akk) {
     constexpr double sfmin = std::numeric_limits<double>::min();
     if (RECLU_LIKELY(std::fabs(akk) >= sfmin)) {
-        scale_subcol_inv(len, col, akk, 1.0 / akk);
+        scale_subcol_mul(len, col, 1.0 / akk);
     } else {
         for (int i = 0; i < len; ++i) col[i] /= akk;
     }
@@ -130,9 +132,10 @@ void panel_lu_rank1(int m, int n, double * RECLU_RESTRICT A, int lda,
 }
 #else
 // Production 4-column register-blocked micro-panel LU factorization.
-// Fuses the next micro-panel's column-0 pivot scan into the first strip of the
-// trailing dger4 update and issues 1.0 / akk_next before the remaining columns
-// so the FP divide latency overlaps the trailing rank-4 FMAs.
+// Specializes the hot jb == 4 loop (compile-time 4-col unrolling, register-only
+// inline laswp with zero stack canary / cross-TU calls, fused update+pivot, and
+// early reciprocal divide overlapping trailing rank-4 FMAs) and keeps a compact
+// remainder path for the final 1..3 columns.
 void panel_lu_blocked4(int m, int n, double * RECLU_RESTRICT A, int lda,
                        int * RECLU_RESTRICT ipiv, int * RECLU_RESTRICT info)
 {
@@ -145,55 +148,171 @@ void panel_lu_blocked4(int m, int n, double * RECLU_RESTRICT A, int lda,
 
     int kp_next = find_pivot_inline(A, m) - 1;
     double akk_next = A[kp_next];
-    double inv_next = 1.0 / ((std::fabs(akk_next) >= sfmin) ? akk_next : 1.0);
+    bool safe_next = (std::fabs(akk_next) >= sfmin);
+    double inv_next = (m > 1 && safe_next) ? (1.0 / akk_next) : 1.0;
 
-    for (int k0 = 0; k0 < minmn; k0 += 4) {
-        const int jb    = std::min(4, minmn - k0);
+    int k0 = 0;
+    for (; k0 + 4 <= minmn; k0 += 4) {
+        const int m_sub = m - k0;
+        double * RECLU_RESTRICT p0c = A + k0 + k0 * ld;
+        double * RECLU_RESTRICT p1c = p0c + ld;
+        double * RECLU_RESTRICT p2c = p0c + 2 * ld;
+        double * RECLU_RESTRICT p3c = p0c + 3 * ld;
+
+        auto swap4 = [&](int r1, int r2) {
+            double t;
+            t = p0c[r1]; p0c[r1] = p0c[r2]; p0c[r2] = t;
+            t = p1c[r1]; p1c[r1] = p1c[r2]; p1c[r2] = t;
+            t = p2c[r1]; p2c[r1] = p2c[r2]; p2c[r2] = t;
+            t = p3c[r1]; p3c[r1] = p3c[r2]; p3c[r2] = t;
+        };
+
+        // --- j = 0 (pivot & reciprocal precomputed from previous strip) ---
+        int piv0 = 0;
+        if (RECLU_LIKELY(akk_next != 0.0)) {
+            piv0 = kp_next;
+            ipiv[k0] = k0 + kp_next + 1;
+            if (kp_next != 0) swap4(0, kp_next);
+            scale_subcol_inv(m_sub - 1, p0c + 1, akk_next, inv_next, safe_next);
+        } else {
+            ipiv[k0] = k0 + 1;
+            if (*info == 0) *info = k0 + 1;
+        }
+
+        // --- j = 1 ---
+        int piv1 = 1;
+        {
+            const int kp = 1 + update_col_and_find_pivot<1>(
+                m_sub - 1, p1c + 1, p0c + 1, ld, p1c);
+            const double akk = p1c[kp];
+            const bool safe = (std::fabs(akk) >= sfmin);
+            const double inv = safe ? (1.0 / akk) : 1.0;
+            if (RECLU_LIKELY(akk != 0.0)) {
+                piv1 = kp;
+                ipiv[k0 + 1] = k0 + kp + 1;
+                if (kp != 1) swap4(1, kp);
+                scale_subcol_inv(m_sub - 2, p1c + 2, akk, inv, safe);
+            } else {
+                ipiv[k0 + 1] = k0 + 2;
+                if (*info == 0) *info = k0 + 2;
+            }
+        }
+
+        // --- j = 2 ---
+        int piv2 = 2;
+        {
+            p2c[1] -= p0c[1] * p2c[0];
+            const int kp = 2 + update_col_and_find_pivot<2>(
+                m_sub - 2, p2c + 2, p0c + 2, ld, p2c);
+            const double akk = p2c[kp];
+            const bool safe = (std::fabs(akk) >= sfmin);
+            const double inv = safe ? (1.0 / akk) : 1.0;
+            if (RECLU_LIKELY(akk != 0.0)) {
+                piv2 = kp;
+                ipiv[k0 + 2] = k0 + kp + 1;
+                if (kp != 2) swap4(2, kp);
+                scale_subcol_inv(m_sub - 3, p2c + 3, akk, inv, safe);
+            } else {
+                ipiv[k0 + 2] = k0 + 3;
+                if (*info == 0) *info = k0 + 3;
+            }
+        }
+
+        // --- j = 3 ---
+        int piv3 = 3;
+        {
+            p3c[1] -= p0c[1] * p3c[0];
+            p3c[2] -= p0c[2] * p3c[0] + p1c[2] * p3c[1];
+            const int kp = 3 + update_col_and_find_pivot<3>(
+                m_sub - 3, p3c + 3, p0c + 3, ld, p3c);
+            const double akk = p3c[kp];
+            if (RECLU_LIKELY(akk != 0.0)) {
+                piv3 = kp;
+                ipiv[k0 + 3] = k0 + kp + 1;
+                const bool has_sub = (m_sub > 4);
+                const bool safe = (std::fabs(akk) >= sfmin);
+                const double inv = (has_sub && safe) ? (1.0 / akk) : 1.0;
+                if (kp != 3) swap4(3, kp);
+                if (has_sub) {
+                    scale_subcol_inv(m_sub - 4, p3c + 4, akk, inv, safe);
+                }
+            } else {
+                ipiv[k0 + 3] = k0 + 4;
+                if (*info == 0) *info = k0 + 4;
+            }
+        }
+
+        // 2. Apply the 4 micro-panel row swaps inline to left & right cols.
+        if (k0 > 0) {
+            laswp_panel4_inline(piv0, piv1, piv2, piv3, A + k0, ld, k0);
+        }
+        const int nr = n - (k0 + 4);
+        if (nr > 0) {
+            double *A12 = A + k0 + (k0 + 4) * ld;
+            laswp_panel4_inline(piv0, piv1, piv2, piv3, A12, ld, nr);
+
+            // 3. Solve 4 x nr upper block U12 = L11 \ A12 in registers.
+            ltri_small_panel_inline(4, nr, p0c, ld, A12, ld);
+
+            // 4. Rank-4 trailing Schur-complement update; first strip fuses
+            //    the next micro-panel's col-0 pivot scan + early reciprocal.
+            const int mr = m - (k0 + 4);
+            if (mr > 0) {
+                const int w = dger4_first_strip_pivot_kernel(
+                    mr, nr, p0c + 4, ld, A12, ld, A12 + 4, ld, &kp_next);
+                akk_next = (A12 + 4)[kp_next];
+                safe_next = (std::fabs(akk_next) >= sfmin);
+                inv_next = (mr > 1 && safe_next) ? (1.0 / akk_next) : 1.0;
+
+                if (nr > w) {
+                    dger4_kernel(mr, nr - w,
+                        p0c + 4, ld,
+                        A12 + w * ld, ld,
+                        A12 + 4 + w * ld, ld);
+                }
+            }
+        }
+    }
+
+    // Compact remainder for the final jb = 1..3 columns (odd/ragged sizes).
+    if (k0 < minmn) {
+        const int jb    = minmn - k0;
         const int m_sub = m - k0;
         double *panel   = A + k0 + k0 * ld;
+        int piv0 = 0, piv1 = 1, piv2 = 2;
 
-        int local_ipiv[4];
-
-        // 1. Factor the jb-column micro-panel locally (fused update + pivot).
         for (int j = 0; j < jb; ++j) {
             double *col = panel + j * ld;
+            if (j >= 2) col[1] -= panel[1] * col[0];
 
-            // Update the j upper entries col[0..j-1] from previous micro-panel cols.
-            if (j >= 2) {
-                col[1] -= panel[1] * col[0];
-            }
-            if (j >= 3) {
-                col[2] -= panel[2] * col[0] + panel[ld + 2] * col[1];
-            }
-
-            // Fused sub-diagonal update + pivot search over rows j..m_sub-1.
             int kp;
             double akk, inv;
+            bool safe;
             if (j == 0) {
-                kp  = kp_next;
-                akk = akk_next;
-                inv = inv_next;
+                kp   = kp_next;
+                akk  = akk_next;
+                safe = safe_next;
+                inv  = inv_next;
             } else {
                 if (j == 1) {
                     kp = 1 + update_col_and_find_pivot<1>(
-                        m_sub - 1, col + 1, panel + 1, lda, col);
-                } else if (j == 2) {
-                    kp = 2 + update_col_and_find_pivot<2>(
-                        m_sub - 2, col + 2, panel + 2, lda, col);
+                        m_sub - 1, col + 1, panel + 1, ld, col);
                 } else {
-                    kp = 3 + update_col_and_find_pivot<3>(
-                        m_sub - 3, col + 3, panel + 3, lda, col);
+                    kp = 2 + update_col_and_find_pivot<2>(
+                        m_sub - 2, col + 2, panel + 2, ld, col);
                 }
-                akk = col[kp];
-                inv = 1.0 / ((std::fabs(akk) >= sfmin) ? akk : 1.0);
+                akk  = col[kp];
+                safe = (std::fabs(akk) >= sfmin);
+                inv  = (j + 1 < m_sub && safe) ? (1.0 / akk) : 1.0;
             }
 
-            if (akk != 0.0) {
-                local_ipiv[j] = kp + 1;
-                ipiv[k0 + j]  = k0 + kp + 1;
+            if (RECLU_LIKELY(akk != 0.0)) {
+                if (j == 0) piv0 = kp;
+                else if (j == 1) piv1 = kp;
+                else piv2 = kp;
+                ipiv[k0 + j] = k0 + kp + 1;
 
                 if (kp != j) {
-                    RECLU_FULL_UNROLL
                     for (int c = 0; c < jb; ++c) {
                         double *pc = panel + c * ld;
                         const double tmp = pc[j];
@@ -202,44 +321,22 @@ void panel_lu_blocked4(int m, int n, double * RECLU_RESTRICT A, int lda,
                     }
                 }
                 if (j + 1 < m_sub) {
-                    scale_subcol_inv(m_sub - j - 1, col + j + 1, akk, inv);
+                    scale_subcol_inv(m_sub - j - 1, col + j + 1, akk, inv, safe);
                 }
             } else {
-                local_ipiv[j] = j + 1;
-                ipiv[k0 + j]  = k0 + j + 1;
+                ipiv[k0 + j] = k0 + j + 1;
                 if (*info == 0) *info = k0 + j + 1;
             }
         }
 
-        // 2. Apply the jb micro-panel row swaps as a batch to left & right cols.
         if (k0 > 0) {
-            reclu_laswp(jb, local_ipiv, A + k0, lda, k0);
+            laswp_panel_rem_inline(jb, piv0, piv1, piv2, A + k0, ld, k0);
         }
         const int nr = n - (k0 + jb);
         if (nr > 0) {
             double *A12 = A + k0 + (k0 + jb) * ld;
-            reclu_laswp(jb, local_ipiv, A12, lda, nr);
-
-            // 3. Solve jb x nr upper block U12 = L11 \ A12 in registers.
+            laswp_panel_rem_inline(jb, piv0, piv1, piv2, A12, ld, nr);
             ltri_small_panel_inline(jb, nr, panel, ld, A12, ld);
-
-            // 4. Rank-4 trailing Schur-complement update (jb == 4 whenever mr > 0).
-            //    First strip fuses the next micro-panel's col-0 pivot scan and
-            //    issues 1.0 / akk_next before the remaining columns execute.
-            const int mr = m - (k0 + jb);
-            if (mr > 0) {
-                const int w = dger4_first_strip_pivot_kernel(
-                    mr, nr, panel + 4, ld, A12, ld, A12 + 4, ld, &kp_next);
-                akk_next = (A12 + 4)[kp_next];
-                inv_next = 1.0 / ((std::fabs(akk_next) >= sfmin) ? akk_next : 1.0);
-
-                if (nr > w) {
-                    dger4_kernel(mr, nr - w,
-                        panel + 4, ld,
-                        A12 + w * ld, ld,
-                        A12 + 4 + w * ld, ld);
-                }
-            }
         }
     }
 }
@@ -270,7 +367,11 @@ extern "C" void reclu_lu(int m, int n, double *A, int lda, int *ipiv, int *info)
     if (*info != 0) return;
     if (m == 0 || n == 0) return;
 
-    reclu_panel_lu_nocheck(m, n, A, lda, ipiv, info);
+#if defined(RECLU_USE_ISPC) || defined(RECLU_USE_VECTORCLASS) || !defined(RECLU_USE_DGER_C)
+    panel_lu_rank1(m, n, A, lda, ipiv, info);
+#else
+    panel_lu_blocked4(m, n, A, lda, ipiv, info);
+#endif
 }
 
 // Standalone C ABI exports for pivot search and rank-1 / rank-4 updates.

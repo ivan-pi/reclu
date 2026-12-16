@@ -86,10 +86,10 @@ Notes:
   `reclu_rlu` uses 1-thread inner BLAS and vendor `dgetrf`/`dgemm` run
   multi-threaded). On OpenBLAS/MKL/BLIS/ArmPL, pin `*_NUM_THREADS=1` (done
   automatically by `collect.py`).
-- **Triangular-solve tuning**: `RECLU_LTRI_XOVER` (default `0`),
-  `RECLU_LTRI_KERNEL` (default `ltri_solve_c`), and `RECLU_LTRI_BLK` (default
-  `16`) can be passed at CMake configure time to study `ltri_solve` strategies
-  (see `docs/ltri_solve.md`).
+- **Triangular-solve tuning**: `RECLU_LTRI_XOVER` (default `32`, set `0` to
+  disable BLAS `dtrsm` delegation), `RECLU_LTRI_KERNEL` (default
+  `ltri_solve_c`), and `RECLU_LTRI_BLK` (default `16`) can be passed at CMake
+  configure time to study `ltri_solve` strategies (see `docs/ltri_solve.md`).
 
 ## Julia comparison (`perf_lu.jl`, `perf_idamax.jl`)
 

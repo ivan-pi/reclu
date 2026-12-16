@@ -6,17 +6,20 @@
 #include "lu_kernels.hpp"
 
 #ifndef RECLU_LTRI_XOVER
-#  define RECLU_LTRI_XOVER 0
+#  define RECLU_LTRI_XOVER 32
 #endif
 
 namespace {
 
 // Triangle order at/below which the write-once register-blocked SIMD kernel
 // handles the solve directly without recursion/DGEMM call overhead.
-// Tuned on Apple M2 Pro (bench_ltri_solve): ltri_base_neon reaches 35-42 GF/s
-// across t = 24..44, outperforming early DGEMM recursion.
 constexpr int kLtriBaseNB = 44;
 constexpr int kLtriXover  = RECLU_LTRI_XOVER;
+// Minimum RHS count and (t * r) work product before delegating to vendor
+// Level-3 BLAS DTRSM: below these thresholds, zero-packing SIMD ltri_base
+// outperforms vendor DTRSM across both Apple Silicon and x86-64.
+constexpr int       kLtriDtrsmMinR    = 16;
+constexpr long long kLtriDtrsmMinWork = 768;
 
 inline int tsplit(int t) {
     constexpr int k  = 16;
@@ -30,16 +33,17 @@ void ltri_solve_rec(int t, int r,
 {
     if (t <= 1 || r <= 0) return;
 
-    if (t <= kLtriBaseNB) {
-        ltri_base_inline(t, r, A, lda, B, ldb);
-        return;
-    }
-
     if constexpr (kLtriXover > 0) {
-        if (t >= kLtriXover) {
+        if (t >= kLtriXover && r >= kLtriDtrsmMinR
+            && static_cast<long long>(t) * r >= kLtriDtrsmMinWork) {
             reclu_dtrsm_l_f(0, 0, 1, t, r, A, lda, B, ldb);
             return;
         }
+    }
+
+    if (t <= kLtriBaseNB) {
+        ltri_base_inline(t, r, A, lda, B, ldb);
+        return;
     }
 
     const int t1 = tsplit(t);
