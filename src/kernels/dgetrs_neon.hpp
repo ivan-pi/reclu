@@ -35,16 +35,21 @@ inline bool dgetrs_diag_recip_neon(int n, const double * RECLU_RESTRICT A, int l
                                  A[static_cast<std::ptrdiff_t>(k + 1) * step] };
         const float64x2_t v1 = { A[static_cast<std::ptrdiff_t>(k + 2) * step],
                                  A[static_cast<std::ptrdiff_t>(k + 3) * step] };
+        const float64x2_t r0 = vdivq_f64(one, v0);
+        const float64x2_t r1 = vdivq_f64(one, v1);
         ok_acc = vandq_u64(ok_acc, vcgeq_f64(vabsq_f64(v0), vsf));
         ok_acc = vandq_u64(ok_acc, vcgeq_f64(vabsq_f64(v1), vsf));
-        vst1q_f64(inv + k + 0, vdivq_f64(one, v0));
-        vst1q_f64(inv + k + 2, vdivq_f64(one, v1));
+        ok_acc = vandq_u64(ok_acc, vcgeq_f64(vabsq_f64(r0), vsf));
+        ok_acc = vandq_u64(ok_acc, vcgeq_f64(vabsq_f64(r1), vsf));
+        vst1q_f64(inv + k + 0, r0);
+        vst1q_f64(inv + k + 2, r1);
     }
     bool all_ok = (vgetq_lane_u64(ok_acc, 0) & vgetq_lane_u64(ok_acc, 1)) != 0;
     for (; k < n; ++k) {
         const double d = A[static_cast<std::ptrdiff_t>(k) * step];
-        if (RECLU_UNLIKELY(!(std::fabs(d) >= sfmin))) all_ok = false;
-        inv[k] = 1.0 / d;
+        const double r = 1.0 / d;
+        if (RECLU_UNLIKELY(!(std::fabs(d) >= sfmin && std::fabs(r) >= sfmin))) all_ok = false;
+        inv[k] = r;
     }
     return all_ok;
 }
