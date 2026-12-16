@@ -5,29 +5,15 @@ across revisions.
 
 ## Near-Term / API Hygiene
 
-- **XERBLA on invalid arguments.** The checked entry points (`reclu_lu`,
-  `reclu_rlu`, `reclu_dgetrs`, drop-ins) validate dimensions and return a
-  negative `info` (LAPACK's negated argument position), whereas reference
-  LAPACK also calls `XERBLA`. Routing invalid arguments through an opt-in
-  `XERBLA` hook (especially under `RECLU_EXPORT_LAPACK_SYMBOLS=ON`) would make
-  drop-in behavior 100% compatible without adding a mandatory external symbol.
 - **Internal kernel exposure.** `reclu_lu_nocheck` is currently `public` in
   `reclu.F90` for sibling drivers; consider moving it into a submodule or
   documenting it explicitly as an advanced unchecked entry point.
-- **Upstream LAPACK test suite.** Run the full LAPACK `xlintstd` double-precision
-  linear-equation test suite against `reclu_dgetrf` / `reclu_dgetrs` under
-  `RECLU_EXPORT_LAPACK_SYMBOLS=ON`.
 - **AVX2 `dgetrs` transpose parity.** Mirror the 4-pivot-blocked
   RHS-in-SIMD-lanes `TRANS='T'` kernel from `dgetrs_neon.hpp` into
   `dgetrs_avx2.hpp` once benchmarked on x86-64 hardware.
 
 ## Performance & Portability Roadmap
 
-- **Multithreading (OpenMP tasking).** Single-core peak throughput is the
-  current target. Scaling to large matrices (`n >= 512`) requires OpenMP tasking
-  across the recursive panel/Schur updates while pinning nested BLAS `DGEMM`
-  calls to single-threaded execution (via link-time sequential BLAS or local
-  thread-count APIs such as `mkl_set_num_threads_local` / OpenBLAS controls).
 - **Runtime ISA dispatch & wider SIMD.** SIMD paths (NEON, AVX2/FMA, scalar)
   are currently selected at compile time (`RECLU_ARCH`). Adding runtime dispatch
   (e.g. AVX2 vs. AVX-512 on x86-64, NEON vs. SVE2 on AArch64) would allow a

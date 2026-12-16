@@ -13,7 +13,10 @@
 !
 ! Preprocessor switches (define at build time):
 !   RECLU_EXPORT_LAPACK_SYMBOLS   export under the bare LAPACK name `dgetf2`
-!                                 (otherwise exported as `reclu_dgetf2`)
+!                                 (otherwise exported as `reclu_dgetf2`) and
+!                                 route negative `info` through LAPACK XERBLA
+!   RECLU_CALL_XERBLA             also call XERBLA on invalid arguments when
+!                                 exported as `reclu_dgetf2`
 #ifdef RECLU_EXPORT_LAPACK_SYMBOLS
 subroutine dgetf2(m, n, a, lda, ipiv, info)
 #else
@@ -24,15 +27,21 @@ subroutine reclu_dgetf2(m, n, a, lda, ipiv, info)
     use reclu, only: reclu_lu
     implicit none
 
-    integer, intent(in) :: m, n, lda
-    real(dp), intent(inout) :: a(lda,n)
-    integer, intent(out) :: ipiv(*)
-    integer, intent(out) :: info
+    integer,  intent(in)    :: m, n, lda
+    real(dp), intent(inout) :: a(lda, *)
+    integer,  intent(out)   :: ipiv(*)
+    integer,  intent(out)   :: info
 
-    integer :: minmn
+#if defined(RECLU_EXPORT_LAPACK_SYMBOLS) || defined(RECLU_CALL_XERBLA)
+    external :: xerbla
+#endif
 
-    minmn = min(m,n)
+    call reclu_lu(m, n, a, lda, ipiv, info)
 
-    call reclu_lu(m, n, a, lda, ipiv(1:minmn), info)
+#if defined(RECLU_EXPORT_LAPACK_SYMBOLS) || defined(RECLU_CALL_XERBLA)
+    if (info < 0) then
+        call xerbla('DGETF2', -info)
+    end if
+#endif
 
 end subroutine

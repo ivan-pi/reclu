@@ -71,7 +71,8 @@ Override the BLAS library with e.g. `fpm build --profile release --link-flag -lo
 | `RECLU_BUILD_TESTS` | `ON` | Build the unit and LU invariant test suites. |
 | `RECLU_BUILD_EXAMPLES` | `ON` | Build crossover example drivers (`crossover_demo`, `crossover_demo_fortran`). |
 | `RECLU_BUILD_BENCHMARKS` | `OFF` | Build standalone Fortran & C++ benchmarks (no external deps). |
-| `RECLU_EXPORT_LAPACK_SYMBOLS` | `OFF` | Export drop-ins as bare `dgetf2`/`dgetrf`/`dgetrs` instead of `reclu_*`. |
+| `RECLU_EXPORT_LAPACK_SYMBOLS` | `OFF` | Export drop-ins as bare `dgetf2`/`dgetrf`/`dgetrs` (also routes invalid args through `XERBLA`). |
+| `RECLU_CALL_XERBLA` | `OFF` | Call LAPACK `XERBLA` on invalid arguments in `reclu_dgetf2`/`reclu_dgetrf`/`reclu_dgetrs`. |
 | `RECLU_ENABLE_OPENMP` | `OFF` | Enable OpenMP 5.1 task-DAG parallelization in `reclu_rlu`. |
 | `RECLU_ENABLE_LTO` | `OFF` | Enable interprocedural / link-time optimization if supported. |
 | `RECLU_ENABLE_ASAN` | `OFF` | Enable ASan + UBSan on C++ kernels (GCC/Clang). |
@@ -126,7 +127,7 @@ On return, `info == 0` indicates success, `info < 0` flags an illegal argument (
 | `include/reclu.h` | Public C ABI (`reclu_lu`, `reclu_rlu`, `reclu_rlu_tuned`, `reclu_ltri_solve`, `reclu_laswp`, `reclu_dgetrs`). |
 | `src/kernels/` | Unified C++ SIMD compute engine (`panel_lu.cpp`, `ltri.cpp`, `rlu.cpp`, `dgetrs.cpp`, with ISA-separated `lu_{neon,avx2}.hpp`, `dgetrs_{neon,avx2}.hpp`, and `kernels_scalar.hpp`). |
 | `src/fortran/` | Fortran API (`reclu.F90`, `reclu_recursive.F90`, `reclu_dgetf2/rf/rs.F90`), portable BLAS bridge (`reclu_blas_bridge.F90`), and pure-Fortran comparison suite (`reclu_fortran.F90`, `reclu_pivot_kernels.F90`, `reclu_rank1_update_kernels.F90`, `reclu_blas.F90`). |
-| `test/` | Unit tests (`test_pivot`, `test_dger`, `test_ltri`, `test_laswp`) and exhaustive LU + solve invariant suites (`test_lu_invariants.F90`, `test/cxx/test_reclu_lu.cpp`). |
+| `test/` | Unit tests (`test_pivot`, `test_dger`, `test_ltri`, `test_laswp`), exhaustive LU + solve invariant suites (`test_lu_invariants.F90`, `test/cxx/test_reclu_lu.cpp`), and upstream LAPACK `xlintstd` runner (`run_lapack_xlintstd.sh`). |
 | `examples/` | Unblocked-vs-recursive crossover drivers (`crossover_demo.cpp`, `crossover_demo.F90`). |
 | `benchmarks/` | Fortran, C++, and Julia benchmarks + gnuplot scripts (see [benchmarks/README.md](benchmarks/README.md)). |
 | `cmake/` | Build options, compiler/ISA flags, and package config template. |

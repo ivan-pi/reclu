@@ -114,6 +114,9 @@ program test_lu_invariants
 #endif
 
     call test_dgetrs_suite()
+#if defined(RECLU_EXPORT_LAPACK_SYMBOLS) || defined(RECLU_CALL_XERBLA)
+    call test_xerbla_exits()
+#endif
 
     print '(A)', ''
     if (failures == 0) then
@@ -1031,4 +1034,97 @@ contains
         end do
     end subroutine
 
+#if defined(RECLU_EXPORT_LAPACK_SYMBOLS) || defined(RECLU_CALL_XERBLA)
+    subroutine test_xerbla_exits()
+        call check_one_lu_xerbla('DGETF2', -1, 0, 1, 1)
+        call check_one_lu_xerbla('DGETF2',  0,-1, 1, 2)
+        call check_one_lu_xerbla('DGETF2',  2, 1, 1, 4)
+
+        call check_one_lu_xerbla('DGETRF', -1, 0, 1, 1)
+        call check_one_lu_xerbla('DGETRF',  0,-1, 1, 2)
+        call check_one_lu_xerbla('DGETRF',  2, 1, 1, 4)
+
+        call check_one_trs_xerbla('/',  0,  0, 1, 1, 1)
+        call check_one_trs_xerbla('N', -1,  0, 1, 1, 2)
+        call check_one_trs_xerbla('N',  0, -1, 1, 1, 3)
+        call check_one_trs_xerbla('N',  2,  1, 1, 2, 5)
+        call check_one_trs_xerbla('N',  2,  1, 2, 1, 8)
+    end subroutine
+
+    subroutine check_one_lu_xerbla(expected_name, m, n, lda, expected_pos)
+        character(len=*), intent(in) :: expected_name
+        integer,          intent(in) :: m, n, lda, expected_pos
+        character(len=32) :: cap_name
+        integer           :: cap_info, cap_calls
+        common /reclu_xerbla_cap/ cap_info, cap_calls, cap_name
+        real(dp) :: A(2, 2)
+        integer  :: ipiv(2), info
+
+        A = 1.0_dp
+        ipiv = [1, 2]
+        cap_name  = ''
+        cap_info  = 0
+        cap_calls = 0
+        if (expected_name == 'DGETF2') then
+#ifdef RECLU_EXPORT_LAPACK_SYMBOLS
+            call dgetf2(m, n, A, lda, ipiv, info)
+#else
+            call reclu_dgetf2(m, n, A, lda, ipiv, info)
+#endif
+        else
+#ifdef RECLU_EXPORT_LAPACK_SYMBOLS
+            call dgetrf(m, n, A, lda, ipiv, info)
+#else
+            call reclu_dgetrf(m, n, A, lda, ipiv, info)
+#endif
+        end if
+        call assert_ok(info == -expected_pos .and. cap_calls == 1 .and. &
+                       trim(cap_name) == expected_name .and. &
+                       cap_info == expected_pos, &
+                       'xerbla '//expected_name)
+    end subroutine
+
+    subroutine check_one_trs_xerbla(tr, n, nrhs, lda, ldb, expected_pos)
+        character(len=1), intent(in) :: tr
+        integer,          intent(in) :: n, nrhs, lda, ldb, expected_pos
+        character(len=32) :: cap_name
+        integer           :: cap_info, cap_calls
+        common /reclu_xerbla_cap/ cap_info, cap_calls, cap_name
+        real(dp) :: A(2, 2), B(2, 2)
+        integer  :: ipiv(2), info
+
+        A = 1.0_dp
+        B = 1.0_dp
+        ipiv = [1, 2]
+        cap_name  = ''
+        cap_info  = 0
+        cap_calls = 0
+#ifdef RECLU_EXPORT_LAPACK_SYMBOLS
+        call dgetrs(tr, n, nrhs, A, lda, ipiv, B, ldb, info)
+#else
+        call reclu_dgetrs(tr, n, nrhs, A, lda, ipiv, B, ldb, info)
+#endif
+        call assert_ok(info == -expected_pos .and. cap_calls == 1 .and. &
+                       trim(cap_name) == 'DGETRS' .and. &
+                       cap_info == expected_pos, &
+                       'xerbla DGETRS')
+    end subroutine
+#endif
+
 end program test_lu_invariants
+
+#if defined(RECLU_EXPORT_LAPACK_SYMBOLS) || defined(RECLU_CALL_XERBLA)
+subroutine xerbla(srname, info)
+    implicit none
+    character(len=*), intent(in) :: srname
+    integer,          intent(in) :: info
+
+    character(len=32) :: cap_name
+    integer           :: cap_info, cap_calls
+    common /reclu_xerbla_cap/ cap_info, cap_calls, cap_name
+
+    cap_name  = srname
+    cap_info  = info
+    cap_calls = cap_calls + 1
+end subroutine xerbla
+#endif
