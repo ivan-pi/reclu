@@ -1,8 +1,8 @@
-#ifndef RECLU_ISA_HPP
-#define RECLU_ISA_HPP
+#ifndef RECLU_KERNELS_COMMON_HPP
+#define RECLU_KERNELS_COMMON_HPP
 
-// Centralized compile-time ISA detection and compiler hint macros for all
-// C++ SIMD micro-kernels in src/kernels/.
+// Common compile-time ISA detection, compiler hint macros, and shared
+// strip-dispatch utilities for all C++ micro-kernels in src/kernels/.
 
 #if defined(__ARM_NEON) && defined(__aarch64__)
 #  define RECLU_ISA_NEON 1
@@ -26,12 +26,23 @@
 #  define RECLU_LIKELY(x)   __builtin_expect(!!(x), 1)
 #  define RECLU_UNLIKELY(x) __builtin_expect(!!(x), 0)
 #  define RECLU_RESTRICT    __restrict__
-#  define RECLU_ALWAYS_INLINE __attribute__((always_inline)) inline
 #else
 #  define RECLU_LIKELY(x)   (x)
 #  define RECLU_UNLIKELY(x) (x)
 #  define RECLU_RESTRICT
-#  define RECLU_ALWAYS_INLINE inline
 #endif
 
-#endif // RECLU_ISA_HPP
+// Compile-time strip width tag and 4 -> 2 -> 1 column-strip dispatcher shared
+// across NEON and AVX2 rank-4 and LTRI micro-kernels.
+template <int W>
+struct RecluStripW { static constexpr int value = W; };
+
+template <typename Fn>
+inline void for_each_strip_421(int n, Fn &&fn) {
+    int j = 0;
+    for (; j + 4 <= n; j += 4) fn(RecluStripW<4>{}, j);
+    if (j + 2 <= n) { fn(RecluStripW<2>{}, j); j += 2; }
+    if (j < n)      { fn(RecluStripW<1>{}, j); }
+}
+
+#endif // RECLU_KERNELS_COMMON_HPP

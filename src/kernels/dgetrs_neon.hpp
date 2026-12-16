@@ -1,7 +1,7 @@
 #ifndef RECLU_DGETRS_NEON_HPP
 #define RECLU_DGETRS_NEON_HPP
 
-#include "isa.hpp"
+#include "kernels_common.hpp"
 #include "kernels_scalar.hpp"
 
 #include <arm_neon.h>
@@ -20,21 +20,21 @@
 //       - nrhs >= 2: 4-pivot blocked RHS-in-SIMD-lanes (row-major strips of
 //         W = 8, 4, 2 RHS advancing in lockstep; zero horizontal reductions).
 
-inline bool dgetrs_diag_recip_neon(int n, const double * RECLU_RESTRICT A, int lda,
+inline bool dgetrs_diag_recip_neon(int n, const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
                                    double * RECLU_RESTRICT inv)
 {
     constexpr double sfmin = std::numeric_limits<double>::min();
-    const std::ptrdiff_t step = static_cast<std::ptrdiff_t>(lda) + 1;
+    const std::ptrdiff_t step = lda + 1;
     const float64x2_t one = vdupq_n_f64(1.0);
     const float64x2_t vsf = vdupq_n_f64(sfmin);
     uint64x2_t ok_acc = vdupq_n_u64(~0ULL);
 
     int k = 0;
     for (; k + 4 <= n; k += 4) {
-        const float64x2_t v0 = { A[static_cast<std::ptrdiff_t>(k + 0) * step],
-                                 A[static_cast<std::ptrdiff_t>(k + 1) * step] };
-        const float64x2_t v1 = { A[static_cast<std::ptrdiff_t>(k + 2) * step],
-                                 A[static_cast<std::ptrdiff_t>(k + 3) * step] };
+        const float64x2_t v0 = { A[(k + 0) * step],
+                                 A[(k + 1) * step] };
+        const float64x2_t v1 = { A[(k + 2) * step],
+                                 A[(k + 3) * step] };
         const float64x2_t r0 = vdivq_f64(one, v0);
         const float64x2_t r1 = vdivq_f64(one, v1);
         ok_acc = vandq_u64(ok_acc, vcgeq_f64(vabsq_f64(v0), vsf));
@@ -46,7 +46,7 @@ inline bool dgetrs_diag_recip_neon(int n, const double * RECLU_RESTRICT A, int l
     }
     bool all_ok = (vgetq_lane_u64(ok_acc, 0) & vgetq_lane_u64(ok_acc, 1)) != 0;
     for (; k < n; ++k) {
-        const double d = A[static_cast<std::ptrdiff_t>(k) * step];
+        const double d = A[k * step];
         const double r = 1.0 / d;
         if (RECLU_UNLIKELY(!(std::fabs(d) >= sfmin && std::fabs(r) >= sfmin))) all_ok = false;
         inv[k] = r;
@@ -55,38 +55,38 @@ inline bool dgetrs_diag_recip_neon(int n, const double * RECLU_RESTRICT A, int l
 }
 
 template<int G>
-inline void dgetrs_pack_lanes(int n, const double * RECLU_RESTRICT B, int ldb,
+inline void dgetrs_pack_lanes(int n, const double * RECLU_RESTRICT B, std::ptrdiff_t ldb,
                               double * RECLU_RESTRICT X)
 {
-    constexpr int W = 2 * G;
+    constexpr std::ptrdiff_t W = 2 * G;
     for (int i = 0; i < n; ++i) {
-        double *dst = X + static_cast<std::ptrdiff_t>(i) * W;
+        double *dst = X + i * W;
         RECLU_FULL_UNROLL
-        for (int r = 0; r < W; ++r) dst[r] = B[i + static_cast<std::ptrdiff_t>(r) * ldb];
+        for (int r = 0; r < W; ++r) dst[r] = B[i + r * ldb];
     }
 }
 
 template<int G>
 inline void dgetrs_unpack_lanes(int n, const double * RECLU_RESTRICT X,
-                                double * RECLU_RESTRICT B, int ldb)
+                                double * RECLU_RESTRICT B, std::ptrdiff_t ldb)
 {
-    constexpr int W = 2 * G;
+    constexpr std::ptrdiff_t W = 2 * G;
     for (int i = 0; i < n; ++i) {
-        const double *src = X + static_cast<std::ptrdiff_t>(i) * W;
+        const double *src = X + i * W;
         RECLU_FULL_UNROLL
-        for (int r = 0; r < W; ++r) B[i + static_cast<std::ptrdiff_t>(r) * ldb] = src[r];
+        for (int r = 0; r < W; ++r) B[i + r * ldb] = src[r];
     }
 }
 
 template<int G, bool Reverse>
 inline void dgetrs_swap_lanes(int n, const int * RECLU_RESTRICT ipiv, double * RECLU_RESTRICT X)
 {
-    constexpr int W = 2 * G;
+    constexpr std::ptrdiff_t W = 2 * G;
     auto swap_row = [&](int i) {
         const int ip = ipiv[i] - 1;
         if (ip != i) {
-            double *r1 = X + static_cast<std::ptrdiff_t>(i) * W;
-            double *r2 = X + static_cast<std::ptrdiff_t>(ip) * W;
+            double *r1 = X + i * W;
+            double *r2 = X + ip * W;
             RECLU_FULL_UNROLL
             for (int g = 0; g < G; ++g) {
                 float64x2_t a = vld1q_f64(r1 + 2 * g);
@@ -145,13 +145,13 @@ inline void dgetrs_stream4_1rhs_neon(double * RECLU_RESTRICT x,
     if (i < r1) x[i] -= c0[i] * x0 + c1[i] * x1 + c2[i] * x2 + c3[i] * x3;
 }
 
-inline void dgetrs_solve_1_neon(int n, const double * RECLU_RESTRICT A, int lda,
+inline void dgetrs_solve_1_neon(int n, const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
                                 const int * RECLU_RESTRICT ipiv,
                                 const double * RECLU_RESTRICT inv,
                                 double * RECLU_RESTRICT x)
 {
-    const std::ptrdiff_t ld = static_cast<std::ptrdiff_t>(lda);
-    auto col = [&](int k) -> const double * { return A + static_cast<std::ptrdiff_t>(k) * ld; };
+    const std::ptrdiff_t ld = lda;
+    auto col = [&](int k) -> const double * { return A + k * ld; };
 
     for (int i = 0; i < n; ++i) {
         const int ip = ipiv[i] - 1;
@@ -216,12 +216,12 @@ inline void dgetrs_stream4_lanes_neon(double * RECLU_RESTRICT X,
                                       const float64x2_t xk[4][G],
                                       int r0, int r1)
 {
-    constexpr int W = 2 * G;
+    constexpr std::ptrdiff_t W = 2 * G;
     int i = r0;
     for (; i + 2 <= r1; i += 2) {
         const float64x2_t l0 = vld1q_f64(c0 + i), l1 = vld1q_f64(c1 + i);
         const float64x2_t l2 = vld1q_f64(c2 + i), l3 = vld1q_f64(c3 + i);
-        double * RECLU_RESTRICT xi0 = X + static_cast<std::ptrdiff_t>(i) * W;
+        double * RECLU_RESTRICT xi0 = X + i * W;
         double * RECLU_RESTRICT xi1 = xi0 + W;
 
         RECLU_FULL_UNROLL
@@ -239,7 +239,7 @@ inline void dgetrs_stream4_lanes_neon(double * RECLU_RESTRICT X,
     if (i < r1) {
         const float64x2_t f0 = vdupq_n_f64(c0[i]), f1 = vdupq_n_f64(c1[i]);
         const float64x2_t f2 = vdupq_n_f64(c2[i]), f3 = vdupq_n_f64(c3[i]);
-        double * RECLU_RESTRICT xi = X + static_cast<std::ptrdiff_t>(i) * W;
+        double * RECLU_RESTRICT xi = X + i * W;
         RECLU_FULL_UNROLL
         for (int g = 0; g < G; ++g) {
             float64x2_t v = vld1q_f64(xi + 2 * g);
@@ -251,16 +251,16 @@ inline void dgetrs_stream4_lanes_neon(double * RECLU_RESTRICT X,
 }
 
 template<int G>
-inline void dgetrs_solve_lanes_neon(int n, const double * RECLU_RESTRICT A, int lda,
+inline void dgetrs_solve_lanes_neon(int n, const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
                                     const int * RECLU_RESTRICT ipiv,
                                     const double * RECLU_RESTRICT inv,
-                                    double * RECLU_RESTRICT B, int ldb,
+                                    double * RECLU_RESTRICT B, std::ptrdiff_t ldb,
                                     double * RECLU_RESTRICT X)
 {
-    constexpr int W = 2 * G;
-    const std::ptrdiff_t ld = static_cast<std::ptrdiff_t>(lda);
-    auto col = [&](int k) -> const double * { return A + static_cast<std::ptrdiff_t>(k) * ld; };
-    auto row = [&](int i) -> double * { return X + static_cast<std::ptrdiff_t>(i) * W; };
+    constexpr std::ptrdiff_t W = 2 * G;
+    const std::ptrdiff_t ld = lda;
+    auto col = [&](int k) -> const double * { return A + k * ld; };
+    auto row = [&](int i) -> double * { return X + i * W; };
 
     dgetrs_pack_lanes<G>(n, B, ldb, X);
     dgetrs_swap_lanes<G, false>(n, ipiv, X);
@@ -291,12 +291,15 @@ inline void dgetrs_solve_lanes_neon(int n, const double * RECLU_RESTRICT A, int 
     }
     for (int k = kb; k < n; ++k) {
         const double *ck = col(k);
+        float64x2_t vk[G];
+        RECLU_FULL_UNROLL
+        for (int g = 0; g < G; ++g) vk[g] = vld1q_f64(row(k) + 2 * g);
         for (int i = k + 1; i < n; ++i) {
             const float64x2_t f = vdupq_n_f64(ck[i]);
             RECLU_FULL_UNROLL
             for (int g = 0; g < G; ++g) {
                 vst1q_f64(row(i) + 2 * g,
-                    vfmsq_f64(vld1q_f64(row(i) + 2 * g), f, vld1q_f64(row(k) + 2 * g)));
+                    vfmsq_f64(vld1q_f64(row(i) + 2 * g), f, vk[g]));
             }
         }
     }
@@ -396,13 +399,13 @@ inline void dgetrs_dot4_1rhs_neon(const double * RECLU_RESTRICT x,
     }
 }
 
-inline void dgetrs_solve_1_t_neon(int n, const double * RECLU_RESTRICT A, int lda,
+inline void dgetrs_solve_1_t_neon(int n, const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
                                   const int * RECLU_RESTRICT ipiv,
                                   const double * RECLU_RESTRICT inv,
                                   double * RECLU_RESTRICT x)
 {
-    const std::ptrdiff_t ld = static_cast<std::ptrdiff_t>(lda);
-    auto col = [&](int k) -> const double * { return A + static_cast<std::ptrdiff_t>(k) * ld; };
+    const std::ptrdiff_t ld = lda;
+    auto col = [&](int k) -> const double * { return A + k * ld; };
 
     // 1. Forward substitution: U^T * y = b (4-pivot blocked)
     int kb = 0;
@@ -465,7 +468,7 @@ inline void dgetrs_dot4_lanes_neon(const double * RECLU_RESTRICT X,
                                    int r0, int r1,
                                    float64x2_t acc[4][G])
 {
-    constexpr int W = 2 * G;
+    constexpr std::ptrdiff_t W = 2 * G;
     RECLU_FULL_UNROLL
     for (int q = 0; q < 4; ++q)
         RECLU_FULL_UNROLL
@@ -475,7 +478,7 @@ inline void dgetrs_dot4_lanes_neon(const double * RECLU_RESTRICT X,
     for (; i + 2 <= r1; i += 2) {
         const float64x2_t l0 = vld1q_f64(c0 + i), l1 = vld1q_f64(c1 + i);
         const float64x2_t l2 = vld1q_f64(c2 + i), l3 = vld1q_f64(c3 + i);
-        const double * RECLU_RESTRICT xi0 = X + static_cast<std::ptrdiff_t>(i) * W;
+        const double * RECLU_RESTRICT xi0 = X + i * W;
         const double * RECLU_RESTRICT xi1 = xi0 + W;
 
         RECLU_FULL_UNROLL
@@ -491,7 +494,7 @@ inline void dgetrs_dot4_lanes_neon(const double * RECLU_RESTRICT X,
     if (i < r1) {
         const float64x2_t f0 = vdupq_n_f64(c0[i]), f1 = vdupq_n_f64(c1[i]);
         const float64x2_t f2 = vdupq_n_f64(c2[i]), f3 = vdupq_n_f64(c3[i]);
-        const double * RECLU_RESTRICT xi = X + static_cast<std::ptrdiff_t>(i) * W;
+        const double * RECLU_RESTRICT xi = X + i * W;
         RECLU_FULL_UNROLL
         for (int g = 0; g < G; ++g) {
             const float64x2_t x0 = vld1q_f64(xi + 2 * g);
@@ -502,16 +505,16 @@ inline void dgetrs_dot4_lanes_neon(const double * RECLU_RESTRICT X,
 }
 
 template<int G>
-inline void dgetrs_solve_lanes_t_neon(int n, const double * RECLU_RESTRICT A, int lda,
+inline void dgetrs_solve_lanes_t_neon(int n, const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
                                       const int * RECLU_RESTRICT ipiv,
                                       const double * RECLU_RESTRICT inv,
-                                      double * RECLU_RESTRICT B, int ldb,
+                                      double * RECLU_RESTRICT B, std::ptrdiff_t ldb,
                                       double * RECLU_RESTRICT X)
 {
-    constexpr int W = 2 * G;
-    const std::ptrdiff_t ld = static_cast<std::ptrdiff_t>(lda);
-    auto col = [&](int k) -> const double * { return A + static_cast<std::ptrdiff_t>(k) * ld; };
-    auto row = [&](int i) -> double * { return X + static_cast<std::ptrdiff_t>(i) * W; };
+    constexpr std::ptrdiff_t W = 2 * G;
+    const std::ptrdiff_t ld = lda;
+    auto col = [&](int k) -> const double * { return A + k * ld; };
+    auto row = [&](int i) -> double * { return X + i * W; };
 
     dgetrs_pack_lanes<G>(n, B, ldb, X);
 
@@ -521,7 +524,9 @@ inline void dgetrs_solve_lanes_t_neon(int n, const double * RECLU_RESTRICT A, in
         const double *c0 = col(kb + 0), *c1 = col(kb + 1),
                      *c2 = col(kb + 2), *c3 = col(kb + 3);
         float64x2_t acc[4][G];
-        dgetrs_dot4_lanes_neon<G>(X, c0, c1, c2, c3, 0, kb, acc);
+        if (kb > 0) {
+            dgetrs_dot4_lanes_neon<G>(X, c0, c1, c2, c3, 0, kb, acc);
+        }
 
         const float64x2_t i0 = vdupq_n_f64(inv[kb + 0]), i1 = vdupq_n_f64(inv[kb + 1]),
                           i2 = vdupq_n_f64(inv[kb + 2]), i3 = vdupq_n_f64(inv[kb + 3]);
@@ -532,10 +537,20 @@ inline void dgetrs_solve_lanes_t_neon(int n, const double * RECLU_RESTRICT A, in
 
         RECLU_FULL_UNROLL
         for (int g = 0; g < G; ++g) {
-            float64x2_t y0 = vmulq_f64(vsubq_f64(vld1q_f64(row(kb + 0) + 2 * g), acc[0][g]), i0);
-            float64x2_t y1 = vmulq_f64(vfmsq_f64(vsubq_f64(vld1q_f64(row(kb + 1) + 2 * g), acc[1][g]), u01, y0), i1);
-            float64x2_t y2 = vmulq_f64(vfmsq_f64(vfmsq_f64(vsubq_f64(vld1q_f64(row(kb + 2) + 2 * g), acc[2][g]), u02, y0), u12, y1), i2);
-            float64x2_t y3 = vmulq_f64(vfmsq_f64(vfmsq_f64(vfmsq_f64(vsubq_f64(vld1q_f64(row(kb + 3) + 2 * g), acc[3][g]), u03, y0), u13, y1), u23, y2), i3);
+            float64x2_t b0 = vld1q_f64(row(kb + 0) + 2 * g);
+            float64x2_t b1 = vld1q_f64(row(kb + 1) + 2 * g);
+            float64x2_t b2 = vld1q_f64(row(kb + 2) + 2 * g);
+            float64x2_t b3 = vld1q_f64(row(kb + 3) + 2 * g);
+            if (kb > 0) {
+                b0 = vsubq_f64(b0, acc[0][g]);
+                b1 = vsubq_f64(b1, acc[1][g]);
+                b2 = vsubq_f64(b2, acc[2][g]);
+                b3 = vsubq_f64(b3, acc[3][g]);
+            }
+            float64x2_t y0 = vmulq_f64(b0, i0);
+            float64x2_t y1 = vmulq_f64(vfmsq_f64(b1, u01, y0), i1);
+            float64x2_t y2 = vmulq_f64(vfmsq_f64(vfmsq_f64(b2, u02, y0), u12, y1), i2);
+            float64x2_t y3 = vmulq_f64(vfmsq_f64(vfmsq_f64(vfmsq_f64(b3, u03, y0), u13, y1), u23, y2), i3);
             vst1q_f64(row(kb + 0) + 2 * g, y0);
             vst1q_f64(row(kb + 1) + 2 * g, y1);
             vst1q_f64(row(kb + 2) + 2 * g, y2);
@@ -581,7 +596,9 @@ inline void dgetrs_solve_lanes_t_neon(int n, const double * RECLU_RESTRICT A, in
         const double *c0 = col(k0 + 0), *c1 = col(k0 + 1),
                      *c2 = col(k0 + 2), *c3 = col(k0 + 3);
         float64x2_t acc[4][G];
-        dgetrs_dot4_lanes_neon<G>(X, c0, c1, c2, c3, k0 + 4, n, acc);
+        if (k0 + 4 < n) {
+            dgetrs_dot4_lanes_neon<G>(X, c0, c1, c2, c3, k0 + 4, n, acc);
+        }
 
         const float64x2_t l32 = vdupq_n_f64(c2[k0 + 3]);
         const float64x2_t l31 = vdupq_n_f64(c1[k0 + 3]), l21 = vdupq_n_f64(c1[k0 + 2]);
@@ -590,10 +607,20 @@ inline void dgetrs_solve_lanes_t_neon(int n, const double * RECLU_RESTRICT A, in
 
         RECLU_FULL_UNROLL
         for (int g = 0; g < G; ++g) {
-            float64x2_t z3 = vsubq_f64(vld1q_f64(row(k0 + 3) + 2 * g), acc[3][g]);
-            float64x2_t z2 = vfmsq_f64(vsubq_f64(vld1q_f64(row(k0 + 2) + 2 * g), acc[2][g]), l32, z3);
-            float64x2_t z1 = vfmsq_f64(vfmsq_f64(vsubq_f64(vld1q_f64(row(k0 + 1) + 2 * g), acc[1][g]), l31, z3), l21, z2);
-            float64x2_t z0 = vfmsq_f64(vfmsq_f64(vfmsq_f64(vsubq_f64(vld1q_f64(row(k0 + 0) + 2 * g), acc[0][g]), l30, z3), l20, z2), l10, z1);
+            float64x2_t b0 = vld1q_f64(row(k0 + 0) + 2 * g);
+            float64x2_t b1 = vld1q_f64(row(k0 + 1) + 2 * g);
+            float64x2_t b2 = vld1q_f64(row(k0 + 2) + 2 * g);
+            float64x2_t b3 = vld1q_f64(row(k0 + 3) + 2 * g);
+            if (k0 + 4 < n) {
+                b0 = vsubq_f64(b0, acc[0][g]);
+                b1 = vsubq_f64(b1, acc[1][g]);
+                b2 = vsubq_f64(b2, acc[2][g]);
+                b3 = vsubq_f64(b3, acc[3][g]);
+            }
+            float64x2_t z3 = b3;
+            float64x2_t z2 = vfmsq_f64(b2, l32, z3);
+            float64x2_t z1 = vfmsq_f64(vfmsq_f64(b1, l31, z3), l21, z2);
+            float64x2_t z0 = vfmsq_f64(vfmsq_f64(vfmsq_f64(b0, l30, z3), l20, z2), l10, z1);
             vst1q_f64(row(k0 + 0) + 2 * g, z0);
             vst1q_f64(row(k0 + 1) + 2 * g, z1);
             vst1q_f64(row(k0 + 2) + 2 * g, z2);
@@ -614,10 +641,10 @@ inline void dgetrs_solve_lanes_t_neon(int n, const double * RECLU_RESTRICT A, in
 template<bool Trans>
 __attribute__((noinline))
 inline void dgetrs_neon_multi(int n, int nrhs,
-                              const double * RECLU_RESTRICT A, int lda,
+                              const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
                               const int * RECLU_RESTRICT ipiv,
                               const double * RECLU_RESTRICT inv,
-                              double * RECLU_RESTRICT B, int ldb)
+                              double * RECLU_RESTRICT B, std::ptrdiff_t ldb)
 {
     constexpr int kStackMax = 256;
     alignas(16) double x_stack[kStackMax * 8];
@@ -630,7 +657,7 @@ inline void dgetrs_neon_multi(int n, int nrhs,
 
     auto run_lanes = [&](auto g_tag, int r) {
         constexpr int G = decltype(g_tag)::value;
-        double *Br = B + static_cast<std::ptrdiff_t>(r) * ldb;
+        double *Br = B + r * ldb;
         if constexpr (!Trans) dgetrs_solve_lanes_neon<G>(n, A, lda, ipiv, inv, Br, ldb, X);
         else                  dgetrs_solve_lanes_t_neon<G>(n, A, lda, ipiv, inv, Br, ldb, X);
     };
@@ -640,7 +667,7 @@ inline void dgetrs_neon_multi(int n, int nrhs,
     for (; r + 4 <= nrhs; r += 4) run_lanes(std::integral_constant<int, 2>{}, r);
     for (; r + 2 <= nrhs; r += 2) run_lanes(std::integral_constant<int, 1>{}, r);
     if (r < nrhs) {
-        double *Br = B + static_cast<std::ptrdiff_t>(r) * ldb;
+        double *Br = B + r * ldb;
         if constexpr (!Trans) dgetrs_solve_1_neon(n, A, lda, ipiv, inv, Br);
         else                  dgetrs_solve_1_t_neon(n, A, lda, ipiv, inv, Br);
     }

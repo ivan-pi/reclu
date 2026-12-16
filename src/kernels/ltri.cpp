@@ -37,7 +37,7 @@ void ltri_solve_rec(int t, int r,
 
     if constexpr (kLtriXover > 0) {
         if (t >= kLtriXover) {
-            reclu_dtrsm_llnu_f(t, r, A, lda, B, ldb);
+            reclu_dtrsm_l_f(0, 0, 1, t, r, A, lda, B, ldb);
             return;
         }
     }
@@ -45,13 +45,14 @@ void ltri_solve_rec(int t, int r,
     const int t1 = tsplit(t);
     const int t2 = t - t1;
 
+    const std::ptrdiff_t ld = lda;
     ltri_solve_rec(t1, r, A, lda, B, ldb);
     reclu_dgemm_nn_f(t2, r, t1, -1.0,
         A + t1, lda,
         B, ldb,
         1.0, B + t1, ldb);
     ltri_solve_rec(t2, r,
-        A + t1 + static_cast<std::ptrdiff_t>(t1) * lda, lda,
+        A + t1 + t1 * ld, lda,
         B + t1, ldb);
 }
 

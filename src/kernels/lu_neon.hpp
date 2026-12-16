@@ -6,12 +6,28 @@
 //   2. Rank-1 / rank-4 updates & fused column-update + pivot search
 //   3. Write-once register-blocked unit-lower TRSM & 4-col micro-panel solve
 
-#include "isa.hpp"
+#include "kernels_common.hpp"
+#include "kernels_scalar.hpp"
 
-// --- 1. Pivot search --------------------------------------------------------
+#include <algorithm>
 #include <arm_neon.h>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+
+// --- 1. Pivot search --------------------------------------------------------
+
+// Pass-2 winning-block index recovery shared across pivot_neon, dger4_strip,
+// and update_col_and_find_pivot: finds the earliest lane in blk[0..BlkLen-1]
+// matching global_max.
+template <int BlkLen>
+inline int32_t find_max_in_blk_neon(const double* RECLU_RESTRICT blk, double global_max) {
+    #pragma GCC unroll 1
+    for (int32_t k = 0; k < BlkLen; ++k) {
+        if (std::fabs(blk[k]) == global_max) return k;
+    }
+    return 0;
+}
 
 // AArch64 NEON partial-pivot search (BLAS IDAMAX): returns the 1-based index
 // of the largest-magnitude element in a[0..n-1] (earliest index on ties), or
@@ -21,19 +37,7 @@
 // with a zero-constant-pool early-exit Pass-2 scan on the single winning block.
 inline int32_t find_pivot_neon(const double* RECLU_RESTRICT a, int32_t n) {
     if (RECLU_UNLIKELY(n < 1)) return 0;
-
-    if (n <= 8) {
-        double  best_val = std::fabs(a[0]);
-        int32_t best_idx = 0;
-        for (int32_t i = 1; i < n; ++i) {
-            const double av = std::fabs(a[i]);
-            if (av > best_val) {
-                best_val = av;
-                best_idx = i;
-            }
-        }
-        return best_idx + 1;
-    }
+    if (n <= 8) return find_pivot_scalar(a, n);
 
     double  global_max = -1.0;
     int32_t best_block = -1;
@@ -64,25 +68,13 @@ inline int32_t find_pivot_neon(const double* RECLU_RESTRICT a, int32_t n) {
     }
 
     if (best_block >= 0) {
-        const double* RECLU_RESTRICT blk = a + best_block;
-        #pragma GCC unroll 1
-        for (int32_t k = 0; k < 8; ++k) {
-            if (std::fabs(blk[k]) == global_max) {
-                best_idx = best_block + k;
-                break;
-            }
-        }
+        best_idx = best_block + find_max_in_blk_neon<8>(a + best_block, global_max);
     }
 
     return best_idx + 1;
 }
 
 // --- 2. Trailing updates (DGER / DGER4 / fused update+pivot) ----------------
-#include <algorithm>
-#include <arm_neon.h>
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
 
 // AArch64 NEON register-tiled rank-1 (DGER), rank-4 (DGER4), and fused
 // left-looking column-update + pivot-search micro-kernels.
@@ -102,15 +94,15 @@ inline int32_t find_pivot_neon(const double* RECLU_RESTRICT a, int32_t n) {
 template<int RB, int NB>
 inline void dger_strip_neon(int m,
     const double * RECLU_RESTRICT x,
-    const double * RECLU_RESTRICT ys, int incy,
-    double * RECLU_RESTRICT As, int lda)
+    const double * RECLU_RESTRICT ys, std::ptrdiff_t incy,
+    double * RECLU_RESTRICT As, std::ptrdiff_t lda)
 {
     constexpr int MR = RB / 2;
 
     float64x2_t yb[NB];
     RECLU_FULL_UNROLL
     for (int jj = 0; jj < NB; ++jj)
-        yb[jj] = vdupq_n_f64(ys[static_cast<std::ptrdiff_t>(jj) * incy]);
+        yb[jj] = vdupq_n_f64(ys[jj * incy]);
 
     int i = 0;
     for (; i + RB <= m; i += RB) {
@@ -121,7 +113,7 @@ inline void dger_strip_neon(int m,
 
         RECLU_FULL_UNROLL
         for (int jj = 0; jj < NB; ++jj) {
-            double * RECLU_RESTRICT c = As + static_cast<std::ptrdiff_t>(jj) * lda + i;
+            double * RECLU_RESTRICT c = As + jj * lda + i;
             RECLU_FULL_UNROLL
             for (int ii = 0; ii < MR; ++ii) {
                 float64x2_t va = vld1q_f64(c + 2 * ii);
@@ -135,7 +127,7 @@ inline void dger_strip_neon(int m,
         float64x2_t vx = vld1q_f64(x + i);
         RECLU_FULL_UNROLL
         for (int jj = 0; jj < NB; ++jj) {
-            double * RECLU_RESTRICT c = As + static_cast<std::ptrdiff_t>(jj) * lda + i;
+            double * RECLU_RESTRICT c = As + jj * lda + i;
             float64x2_t va = vld1q_f64(c);
             va = vfmsq_f64(va, yb[jj], vx);
             vst1q_f64(c, va);
@@ -146,21 +138,21 @@ inline void dger_strip_neon(int m,
         const double xi = x[i];
         RECLU_FULL_UNROLL
         for (int jj = 0; jj < NB; ++jj)
-            As[i + static_cast<std::ptrdiff_t>(jj) * lda] -=
-                ys[static_cast<std::ptrdiff_t>(jj) * incy] * xi;
+            As[i + jj * lda] -=
+                ys[jj * incy] * xi;
     }
 }
 
 template<int RB, int W>
 inline void dger_cols_cascade_neon(int &j, int m, int n,
     const double * RECLU_RESTRICT x,
-    const double * RECLU_RESTRICT y, int incy,
-    double * RECLU_RESTRICT A, int lda)
+    const double * RECLU_RESTRICT y, std::ptrdiff_t incy,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda)
 {
     for (; j + W <= n; j += W) {
         dger_strip_neon<RB, W>(m, x,
-            y + static_cast<std::ptrdiff_t>(j) * incy, incy,
-            A + static_cast<std::ptrdiff_t>(j) * lda, lda);
+            y + j * incy, incy,
+            A + j * lda, lda);
     }
     if constexpr (W > 1)
         dger_cols_cascade_neon<RB, W / 2>(j, m, n, x, y, incy, A, lda);
@@ -169,8 +161,8 @@ inline void dger_cols_cascade_neon(int &j, int m, int n,
 template<int RB, int JBS>
 inline void dger_neon_kernel(int m, int n,
     const double * RECLU_RESTRICT x,
-    const double * RECLU_RESTRICT y, int incy,
-    double * RECLU_RESTRICT A, int lda)
+    const double * RECLU_RESTRICT y, std::ptrdiff_t incy,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda)
 {
     static_assert(RB >= 2 && RB % 2 == 0,
         "NEON tile row count must be a positive multiple of 2");
@@ -200,14 +192,14 @@ inline void dger_neon_kernel(int m, int n,
 
 template<int NB, bool TRACK_PIVOT = false>
 inline int dger4_strip_neon(int m,
-    const double * RECLU_RESTRICT L, int ldl,
-    const double * RECLU_RESTRICT U, int ldu,
-    double * RECLU_RESTRICT As, int lda)
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
+    const double * RECLU_RESTRICT U, std::ptrdiff_t ldu,
+    double * RECLU_RESTRICT As, std::ptrdiff_t lda)
 {
     const double * RECLU_RESTRICT L0 = L;
     const double * RECLU_RESTRICT L1 = L + ldl;
-    const double * RECLU_RESTRICT L2 = L + static_cast<std::ptrdiff_t>(2) * ldl;
-    const double * RECLU_RESTRICT L3 = L + static_cast<std::ptrdiff_t>(3) * ldl;
+    const double * RECLU_RESTRICT L2 = L + 2 * ldl;
+    const double * RECLU_RESTRICT L3 = L + 3 * ldl;
 
     // Preload 4xNB block of U into scalar/paired registers outside the row loop.
     // For NB=4: 8 NEON vectors (2 per kk). For NB=2: 4 vectors. For NB=1: 4 scalars.
@@ -216,7 +208,7 @@ inline int dger4_strip_neon(int m,
     for (int kk = 0; kk < 4; ++kk) {
         RECLU_FULL_UNROLL
         for (int jj = 0; jj < NB; ++jj) {
-            u[kk][jj] = U[kk + static_cast<std::ptrdiff_t>(jj) * ldu];
+            u[kk][jj] = U[kk + jj * ldu];
         }
     }
 
@@ -264,8 +256,8 @@ inline int dger4_strip_neon(int m,
     if constexpr (NB == 4) {
         double * RECLU_RESTRICT C0 = As;
         double * RECLU_RESTRICT C1 = As + lda;
-        double * RECLU_RESTRICT C2 = As + static_cast<std::ptrdiff_t>(2) * lda;
-        double * RECLU_RESTRICT C3 = As + static_cast<std::ptrdiff_t>(3) * lda;
+        double * RECLU_RESTRICT C2 = As + 2 * lda;
+        double * RECLU_RESTRICT C3 = As + 3 * lda;
 
         // Keep the entire 4x4 U block in 8 NEON vectors outside the row loop:
         // 8 (C) + 2 (L) + 8 (U) = 18 / 32 NEON regs -> zero spills, zero U reloads!
@@ -342,111 +334,84 @@ inline int dger4_strip_neon(int m,
             C3[i] -= l0*u[0][3] + l1*u[1][3] + l2*u[2][3] + l3*u[3][3];
             track1(v0, i);
         }
-    } else if constexpr (NB == 2) {
-        double * RECLU_RESTRICT C0 = As;
-        double * RECLU_RESTRICT C1 = As + lda;
-        float64x2_t u0 = {u[0][0], u[0][1]};
-        float64x2_t u1 = {u[1][0], u[1][1]};
-        float64x2_t u2 = {u[2][0], u[2][1]};
-        float64x2_t u3 = {u[3][0], u[3][1]};
+    } else { // Cold remainder strips: NB == 2 or NB == 1
+        float64x2_t uv[4];
+        RECLU_FULL_UNROLL
+        for (int kk = 0; kk < 4; ++kk) {
+            if constexpr (NB == 2) uv[kk] = { u[kk][0], u[kk][1] };
+            else                   uv[kk] = vdupq_n_f64(u[kk][0]);
+        }
+        const double * RECLU_RESTRICT Lcol[4] = { L0, L1, L2, L3 };
 
         for (; i + 8 <= m; i += 8) {
-            float64x2_t c00 = vld1q_f64(C0 + i + 0), c10 = vld1q_f64(C0 + i + 2),
-                        c20 = vld1q_f64(C0 + i + 4), c30 = vld1q_f64(C0 + i + 6);
-            float64x2_t c01 = vld1q_f64(C1 + i + 0), c11 = vld1q_f64(C1 + i + 2),
-                        c21 = vld1q_f64(C1 + i + 4), c31 = vld1q_f64(C1 + i + 6);
-
-            auto step = [&](const double * RECLU_RESTRICT lk, float64x2_t uv) {
-                float64x2_t l0 = vld1q_f64(lk + 0), l1 = vld1q_f64(lk + 2),
-                            l2 = vld1q_f64(lk + 4), l3 = vld1q_f64(lk + 6);
-                c00 = vfmsq_laneq_f64(c00, l0, uv, 0); c10 = vfmsq_laneq_f64(c10, l1, uv, 0);
-                c20 = vfmsq_laneq_f64(c20, l2, uv, 0); c30 = vfmsq_laneq_f64(c30, l3, uv, 0);
-                c01 = vfmsq_laneq_f64(c01, l0, uv, 1); c11 = vfmsq_laneq_f64(c11, l1, uv, 1);
-                c21 = vfmsq_laneq_f64(c21, l2, uv, 1); c31 = vfmsq_laneq_f64(c31, l3, uv, 1);
-            };
-            step(L0 + i, u0); step(L1 + i, u1); step(L2 + i, u2); step(L3 + i, u3);
-
-            vst1q_f64(C0 + i + 0, c00); vst1q_f64(C0 + i + 2, c10);
-            vst1q_f64(C0 + i + 4, c20); vst1q_f64(C0 + i + 6, c30);
-            vst1q_f64(C1 + i + 0, c01); vst1q_f64(C1 + i + 2, c11);
-            vst1q_f64(C1 + i + 4, c21); vst1q_f64(C1 + i + 6, c31);
-            track8(c00, c10, c20, c30, i);
+            float64x2_t c[NB][4];
+            RECLU_FULL_UNROLL
+            for (int jj = 0; jj < NB; ++jj) {
+                double * RECLU_RESTRICT cj = As + jj * lda + i;
+                RECLU_FULL_UNROLL
+                for (int r = 0; r < 4; ++r) c[jj][r] = vld1q_f64(cj + 2 * r);
+            }
+            RECLU_FULL_UNROLL
+            for (int kk = 0; kk < 4; ++kk) {
+                float64x2_t lv[4];
+                RECLU_FULL_UNROLL
+                for (int r = 0; r < 4; ++r) lv[r] = vld1q_f64(Lcol[kk] + i + 2 * r);
+                RECLU_FULL_UNROLL
+                for (int r = 0; r < 4; ++r) {
+                    if constexpr (NB == 2) {
+                        c[0][r] = vfmsq_laneq_f64(c[0][r], lv[r], uv[kk], 0);
+                        c[1][r] = vfmsq_laneq_f64(c[1][r], lv[r], uv[kk], 1);
+                    } else {
+                        c[0][r] = vfmsq_f64(c[0][r], lv[r], uv[kk]);
+                    }
+                }
+            }
+            RECLU_FULL_UNROLL
+            for (int jj = 0; jj < NB; ++jj) {
+                double * RECLU_RESTRICT cj = As + jj * lda + i;
+                RECLU_FULL_UNROLL
+                for (int r = 0; r < 4; ++r) vst1q_f64(cj + 2 * r, c[jj][r]);
+            }
+            track8(c[0][0], c[0][1], c[0][2], c[0][3], i);
         }
 
         for (; i + 2 <= m; i += 2) {
-            float64x2_t c0 = vld1q_f64(C0 + i), c1 = vld1q_f64(C1 + i);
-            float64x2_t l0 = vld1q_f64(L0 + i), l1 = vld1q_f64(L1 + i),
-                        l2 = vld1q_f64(L2 + i), l3 = vld1q_f64(L3 + i);
-            c0 = vfmsq_laneq_f64(c0, l0, u0, 0); c1 = vfmsq_laneq_f64(c1, l0, u0, 1);
-            c0 = vfmsq_laneq_f64(c0, l1, u1, 0); c1 = vfmsq_laneq_f64(c1, l1, u1, 1);
-            c0 = vfmsq_laneq_f64(c0, l2, u2, 0); c1 = vfmsq_laneq_f64(c1, l2, u2, 1);
-            c0 = vfmsq_laneq_f64(c0, l3, u3, 0); c1 = vfmsq_laneq_f64(c1, l3, u3, 1);
-            vst1q_f64(C0 + i, c0); vst1q_f64(C1 + i, c1);
-            track2(c0, i);
+            float64x2_t c[NB];
+            RECLU_FULL_UNROLL
+            for (int jj = 0; jj < NB; ++jj)
+                c[jj] = vld1q_f64(As + jj * lda + i);
+            RECLU_FULL_UNROLL
+            for (int kk = 0; kk < 4; ++kk) {
+                float64x2_t lv = vld1q_f64(Lcol[kk] + i);
+                if constexpr (NB == 2) {
+                    c[0] = vfmsq_laneq_f64(c[0], lv, uv[kk], 0);
+                    c[1] = vfmsq_laneq_f64(c[1], lv, uv[kk], 1);
+                } else {
+                    c[0] = vfmsq_f64(c[0], lv, uv[kk]);
+                }
+            }
+            RECLU_FULL_UNROLL
+            for (int jj = 0; jj < NB; ++jj)
+                vst1q_f64(As + jj * lda + i, c[jj]);
+            track2(c[0], i);
         }
 
         if (i < m) {
             const double l0 = L0[i], l1 = L1[i], l2 = L2[i], l3 = L3[i];
-            const double v0 = C0[i] - (l0*u[0][0] + l1*u[1][0] + l2*u[2][0] + l3*u[3][0]);
-            C0[i] = v0;
-            C1[i] -= l0*u[0][1] + l1*u[1][1] + l2*u[2][1] + l3*u[3][1];
-            track1(v0, i);
-        }
-    } else { // NB == 1
-        double * RECLU_RESTRICT C0 = As;
-        float64x2_t u01 = {u[0][0], u[1][0]};
-        float64x2_t u23 = {u[2][0], u[3][0]};
-
-        for (; i + 8 <= m; i += 8) {
-            float64x2_t c0 = vld1q_f64(C0 + i + 0), c1 = vld1q_f64(C0 + i + 2),
-                        c2 = vld1q_f64(C0 + i + 4), c3 = vld1q_f64(C0 + i + 6);
-            c0 = vfmsq_laneq_f64(c0, vld1q_f64(L0 + i + 0), u01, 0);
-            c1 = vfmsq_laneq_f64(c1, vld1q_f64(L0 + i + 2), u01, 0);
-            c2 = vfmsq_laneq_f64(c2, vld1q_f64(L0 + i + 4), u01, 0);
-            c3 = vfmsq_laneq_f64(c3, vld1q_f64(L0 + i + 6), u01, 0);
-            c0 = vfmsq_laneq_f64(c0, vld1q_f64(L1 + i + 0), u01, 1);
-            c1 = vfmsq_laneq_f64(c1, vld1q_f64(L1 + i + 2), u01, 1);
-            c2 = vfmsq_laneq_f64(c2, vld1q_f64(L1 + i + 4), u01, 1);
-            c3 = vfmsq_laneq_f64(c3, vld1q_f64(L1 + i + 6), u01, 1);
-            c0 = vfmsq_laneq_f64(c0, vld1q_f64(L2 + i + 0), u23, 0);
-            c1 = vfmsq_laneq_f64(c1, vld1q_f64(L2 + i + 2), u23, 0);
-            c2 = vfmsq_laneq_f64(c2, vld1q_f64(L2 + i + 4), u23, 0);
-            c3 = vfmsq_laneq_f64(c3, vld1q_f64(L2 + i + 6), u23, 0);
-            c0 = vfmsq_laneq_f64(c0, vld1q_f64(L3 + i + 0), u23, 1);
-            c1 = vfmsq_laneq_f64(c1, vld1q_f64(L3 + i + 2), u23, 1);
-            c2 = vfmsq_laneq_f64(c2, vld1q_f64(L3 + i + 4), u23, 1);
-            c3 = vfmsq_laneq_f64(c3, vld1q_f64(L3 + i + 6), u23, 1);
-            vst1q_f64(C0 + i + 0, c0); vst1q_f64(C0 + i + 2, c1);
-            vst1q_f64(C0 + i + 4, c2); vst1q_f64(C0 + i + 6, c3);
-            track8(c0, c1, c2, c3, i);
-        }
-        for (; i + 2 <= m; i += 2) {
-            float64x2_t c0 = vld1q_f64(C0 + i);
-            c0 = vfmsq_laneq_f64(c0, vld1q_f64(L0 + i), u01, 0);
-            c0 = vfmsq_laneq_f64(c0, vld1q_f64(L1 + i), u01, 1);
-            c0 = vfmsq_laneq_f64(c0, vld1q_f64(L2 + i), u23, 0);
-            c0 = vfmsq_laneq_f64(c0, vld1q_f64(L3 + i), u23, 1);
-            vst1q_f64(C0 + i, c0);
-            track2(c0, i);
-        }
-        if (i < m) {
-            const double v0 = C0[i] - (L0[i]*u[0][0] + L1[i]*u[1][0] + L2[i]*u[2][0] + L3[i]*u[3][0]);
-            C0[i] = v0;
-            track1(v0, i);
+            RECLU_FULL_UNROLL
+            for (int jj = 0; jj < NB; ++jj) {
+                double * RECLU_RESTRICT cj = As + jj * lda;
+                const double vj = cj[i] - (l0*u[0][jj] + l1*u[1][jj] + l2*u[2][jj] + l3*u[3][jj]);
+                cj[i] = vj;
+                if (jj == 0) track1(vj, i);
+            }
         }
     }
 
     if constexpr (TRACK_PIVOT) {
         if (best_block >= 0) {
             constexpr int kBlkLen = (NB == 4) ? 4 : 8;
-            const double *blk = As + best_block;
-            #pragma GCC unroll 1
-            for (int k = 0; k < kBlkLen; ++k) {
-                if (std::fabs(blk[k]) == global_max) {
-                    best_idx = best_block + k;
-                    break;
-                }
-            }
+            best_idx = best_block + find_max_in_blk_neon<kBlkLen>(As + best_block, global_max);
         }
         // Preserve LAPACK tie-breaking and NaN-diagonal behavior: if As[0] is
         // NaN or ties As[best_idx], diagonal row 0 wins.
@@ -459,9 +424,9 @@ inline int dger4_strip_neon(int m,
 }
 
 inline int dger4_first_strip_pivot_neon(int m, int n,
-    const double * RECLU_RESTRICT L, int ldl,
-    const double * RECLU_RESTRICT U, int ldu,
-    double * RECLU_RESTRICT A, int lda,
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
+    const double * RECLU_RESTRICT U, std::ptrdiff_t ldu,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda,
     int * RECLU_RESTRICT kp_out)
 {
     if (n >= 4) {
@@ -477,33 +442,21 @@ inline int dger4_first_strip_pivot_neon(int m, int n,
 }
 
 inline void dger4_block_neon(int mb, int n,
-    const double * RECLU_RESTRICT L, int ldl,
-    const double * RECLU_RESTRICT U, int ldu,
-    double * RECLU_RESTRICT A, int lda)
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
+    const double * RECLU_RESTRICT U, std::ptrdiff_t ldu,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda)
 {
-    int j = 0;
-    for (; j + 4 <= n; j += 4) {
-        dger4_strip_neon<4>(mb, L, ldl,
-            U + static_cast<std::ptrdiff_t>(j) * ldu, ldu,
-            A + static_cast<std::ptrdiff_t>(j) * lda, lda);
-    }
-    if (j + 2 <= n) {
-        dger4_strip_neon<2>(mb, L, ldl,
-            U + static_cast<std::ptrdiff_t>(j) * ldu, ldu,
-            A + static_cast<std::ptrdiff_t>(j) * lda, lda);
-        j += 2;
-    }
-    if (j < n) {
-        dger4_strip_neon<1>(mb, L, ldl,
-            U + static_cast<std::ptrdiff_t>(j) * ldu, ldu,
-            A + static_cast<std::ptrdiff_t>(j) * lda, lda);
-    }
+    for_each_strip_421(n, [&](auto w, int j) {
+        dger4_strip_neon<decltype(w)::value>(mb, L, ldl,
+            U + j * ldu, ldu,
+            A + j * lda, lda);
+    });
 }
 
 inline void dger4_neon_kernel(int m, int n,
-    const double * RECLU_RESTRICT L, int ldl,
-    const double * RECLU_RESTRICT U, int ldu,
-    double * RECLU_RESTRICT A, int lda)
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
+    const double * RECLU_RESTRICT U, std::ptrdiff_t ldu,
+    double * RECLU_RESTRICT A, std::ptrdiff_t lda)
 {
     if (m <= 0 || n <= 0) return;
 
@@ -524,7 +477,7 @@ inline void dger4_neon_kernel(int m, int n,
 template<int K>
 inline int update_col_and_find_pivot_neon(int len,
     double * RECLU_RESTRICT col,
-    const double * RECLU_RESTRICT L, int ldl,
+    const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
     const double * RECLU_RESTRICT u)
 {
     static_assert(K >= 1 && K <= 3, "K must be 1, 2, or 3");
@@ -532,7 +485,7 @@ inline int update_col_and_find_pivot_neon(int len,
 
     const double * RECLU_RESTRICT L0 = L;
     const double * RECLU_RESTRICT L1 = (K >= 2) ? (L + ldl) : nullptr;
-    const double * RECLU_RESTRICT L2 = (K >= 3) ? (L + static_cast<std::ptrdiff_t>(2) * ldl) : nullptr;
+    const double * RECLU_RESTRICT L2 = (K >= 3) ? (L + 2 * ldl) : nullptr;
 
     float64x2_t u01 = { u[0], (K >= 2) ? u[1] : 0.0 };
     float64x2_t u2v = vdupq_n_f64((K >= 3) ? u[2] : 0.0);
@@ -594,14 +547,7 @@ inline int update_col_and_find_pivot_neon(int len,
     }
 
     if (best_block >= 0) {
-        const double *blk = col + best_block;
-        #pragma GCC unroll 1
-        for (int k = 0; k < 8; ++k) {
-            if (std::fabs(blk[k]) == global_max) {
-                best_idx = best_block + k;
-                break;
-            }
-        }
+        best_idx = best_block + find_max_in_blk_neon<8>(col + best_block, global_max);
     }
     if (!(std::fabs(col[best_idx]) > std::fabs(col[0]))) best_idx = 0;
 
@@ -609,9 +555,6 @@ inline int update_col_and_find_pivot_neon(int len,
 }
 
 // --- 3. Unit-lower triangular solve (LTRI) ----------------------------------
-#include <algorithm>
-#include <arm_neon.h>
-#include <cstddef>
 
 // AArch64 NEON write-once left-looking register-blocked unit-lower triangular
 // solve:  B := L^{-1} * B  in place, where L is t-by-t unit-lower stored in
@@ -624,23 +567,12 @@ inline int update_col_and_find_pivot_neon(int len,
 //  + 2 packed B-pair vectors (vfmsq_laneq_f64)
 //  = 22 / 32 NEON registers -> zero stack spills, write-once B traffic!
 
-// Fast standalone 4x4 unit-lower solve against a 4xNB RHS block (used both for
-// the 4-row drain and by panel_lu for the 4-col micro-panel upper block U12).
-template<int NB>
-inline void ltri_diag4_neon(const double * RECLU_RESTRICT D, int lda,
-                            double * RECLU_RESTRICT Bs, int ldb)
+// In-register 4x4 unit-lower solve on (c0[NB], c1[NB]), shared by
+// ltri_diag4_neon and ltri_strip_neon (both 4-row drain and 8x8 bottom half).
+template <int NB>
+inline void ltri_diag4_inreg_neon(const double * RECLU_RESTRICT D, std::ptrdiff_t lda,
+                                  float64x2_t c0[NB], float64x2_t c1[NB])
 {
-    static_assert(NB == 1 || NB == 2 || NB == 4, "NB must be 1, 2, or 4");
-
-    float64x2_t c0[NB], c1[NB];
-    RECLU_FULL_UNROLL
-    for (int j = 0; j < NB; ++j) {
-        double * RECLU_RESTRICT bj = Bs + static_cast<std::ptrdiff_t>(j) * ldb;
-        c0[j] = vld1q_f64(bj + 0);
-        c1[j] = vld1q_f64(bj + 2);
-    }
-
-    // kk = 0: strictly lower entries D(1,0), D(2,0), D(3,0)
     {
         float64x2_t a0 = {0.0, D[1]};
         float64x2_t a1 = vld1q_f64(D + 2);
@@ -650,26 +582,39 @@ inline void ltri_diag4_neon(const double * RECLU_RESTRICT D, int lda,
             c1[j] = vfmsq_laneq_f64(c1[j], a1, c0[j], 0);
         }
     }
-    // kk = 1: strictly lower entries D(2,1), D(3,1)
     {
         float64x2_t a1 = vld1q_f64(D + lda + 2);
         RECLU_FULL_UNROLL
-        for (int j = 0; j < NB; ++j) {
+        for (int j = 0; j < NB; ++j)
             c1[j] = vfmsq_laneq_f64(c1[j], a1, c0[j], 1);
-        }
     }
-    // kk = 2: strictly lower entry D(3,2)
     {
-        float64x2_t a1 = {0.0, D[static_cast<std::ptrdiff_t>(2) * lda + 3]};
+        float64x2_t a1 = {0.0, D[2 * lda + 3]};
         RECLU_FULL_UNROLL
-        for (int j = 0; j < NB; ++j) {
+        for (int j = 0; j < NB; ++j)
             c1[j] = vfmsq_laneq_f64(c1[j], a1, c1[j], 0);
-        }
     }
+}
+
+template <int NB>
+inline void ltri_diag4_neon(const double * RECLU_RESTRICT D, std::ptrdiff_t lda,
+                            double * RECLU_RESTRICT Bs, std::ptrdiff_t ldb)
+{
+    static_assert(NB == 1 || NB == 2 || NB == 4, "NB must be 1, 2, or 4");
+
+    float64x2_t c0[NB], c1[NB];
+    RECLU_FULL_UNROLL
+    for (int j = 0; j < NB; ++j) {
+        double * RECLU_RESTRICT bj = Bs + j * ldb;
+        c0[j] = vld1q_f64(bj + 0);
+        c1[j] = vld1q_f64(bj + 2);
+    }
+
+    ltri_diag4_inreg_neon<NB>(D, lda, c0, c1);
 
     RECLU_FULL_UNROLL
     for (int j = 0; j < NB; ++j) {
-        double * RECLU_RESTRICT bj = Bs + static_cast<std::ptrdiff_t>(j) * ldb;
+        double * RECLU_RESTRICT bj = Bs + j * ldb;
         vst1q_f64(bj + 0, c0[j]);
         vst1q_f64(bj + 2, c1[j]);
     }
@@ -677,38 +622,26 @@ inline void ltri_diag4_neon(const double * RECLU_RESTRICT D, int lda,
 
 // Helper for panel_lu: solve jb x nrhs (jb <= 4) upper block in place.
 inline void ltri_small_panel_neon(int jb, int nrhs,
-    const double * RECLU_RESTRICT L, int lda,
-    double * RECLU_RESTRICT U, int ldb)
+    const double * RECLU_RESTRICT L, std::ptrdiff_t lda,
+    double * RECLU_RESTRICT U, std::ptrdiff_t ldb)
 {
     if (jb <= 1 || nrhs <= 0) return;
 
     if (jb == 4) {
-        int j = 0;
-        for (; j + 4 <= nrhs; j += 4)
-            ltri_diag4_neon<4>(L, lda, U + static_cast<std::ptrdiff_t>(j) * ldb, ldb);
-        if (j + 2 <= nrhs) {
-            ltri_diag4_neon<2>(L, lda, U + static_cast<std::ptrdiff_t>(j) * ldb, ldb);
-            j += 2;
-        }
-        if (j < nrhs)
-            ltri_diag4_neon<1>(L, lda, U + static_cast<std::ptrdiff_t>(j) * ldb, ldb);
+        for_each_strip_421(nrhs, [&](auto w, int j) {
+            ltri_diag4_neon<decltype(w)::value>(L, lda,
+                U + j * ldb, ldb);
+        });
         return;
     }
 
-    // jb == 2 or 3 (only occurs on wide matrices where m % 4 != 0)
-    for (int j = 0; j < nrhs; ++j) {
-        double * RECLU_RESTRICT u = U + static_cast<std::ptrdiff_t>(j) * ldb;
-        if (jb >= 2) u[1] -= L[1] * u[0];
-        if (jb >= 3) {
-            u[2] -= L[2] * u[0] + L[lda + 2] * u[1];
-        }
-    }
+    ltri_small_panel_scalar(jb, nrhs, L, lda, U, ldb);
 }
 
 template<int NB>
 inline void ltri_strip_neon(int t,
-    const double * RECLU_RESTRICT A, int lda,
-    double * RECLU_RESTRICT Bs, int ldb)
+    const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
+    double * RECLU_RESTRICT Bs, std::ptrdiff_t ldb)
 {
     static_assert(NB == 1 || NB == 2 || NB == 4, "NB must be 1, 2, or 4");
 
@@ -719,7 +652,7 @@ inline void ltri_strip_neon(int t,
         float64x2_t c0[NB], c1[NB], c2[NB], c3[NB];
         RECLU_FULL_UNROLL
         for (int j = 0; j < NB; ++j) {
-            double * RECLU_RESTRICT bj = Bs + i0 + static_cast<std::ptrdiff_t>(j) * ldb;
+            double * RECLU_RESTRICT bj = Bs + i0 + j * ldb;
             c0[j] = vld1q_f64(bj + 0);
             c1[j] = vld1q_f64(bj + 2);
             c2[j] = vld1q_f64(bj + 4);
@@ -730,7 +663,7 @@ inline void ltri_strip_neon(int t,
         //    i0 is a multiple of 8, so unrolling k by 4 needs no remainder loop
         //    and exposes 4x load parallelism while keeping c[4][NB] in regs.
         auto dot_k_step = [&](int k) {
-            const double * RECLU_RESTRICT lk = A + i0 + static_cast<std::ptrdiff_t>(k) * lda;
+            const double * RECLU_RESTRICT lk = A + i0 + k * lda;
             float64x2_t l0 = vld1q_f64(lk + 0);
             float64x2_t l1 = vld1q_f64(lk + 2);
             float64x2_t l2 = vld1q_f64(lk + 4);
@@ -738,8 +671,8 @@ inline void ltri_strip_neon(int t,
 
             if constexpr (NB == 4) {
                 float64x2_t u01 = { Bs[k], Bs[k + ldb] };
-                float64x2_t u23 = { Bs[k + static_cast<std::ptrdiff_t>(2)*ldb],
-                                    Bs[k + static_cast<std::ptrdiff_t>(3)*ldb] };
+                float64x2_t u23 = { Bs[k + 2*ldb],
+                                    Bs[k + 3*ldb] };
                 c0[0] = vfmsq_laneq_f64(c0[0], l0, u01, 0);
                 c1[0] = vfmsq_laneq_f64(c1[0], l1, u01, 0);
                 c2[0] = vfmsq_laneq_f64(c2[0], l2, u01, 0);
@@ -787,7 +720,7 @@ inline void ltri_strip_neon(int t,
         }
 
         // 2. In-register 8x8 unit-lower diagonal solve (reads strictly lower A only).
-        const double * RECLU_RESTRICT D = A + i0 + static_cast<std::ptrdiff_t>(i0) * lda;
+        const double * RECLU_RESTRICT D = A + i0 + i0 * lda;
 
         // kk = 0
         {
@@ -818,7 +751,7 @@ inline void ltri_strip_neon(int t,
         }
         // kk = 2
         {
-            const double *D2 = D + static_cast<std::ptrdiff_t>(2) * lda;
+            const double *D2 = D + 2 * lda;
             float64x2_t a1 = {0.0, D2[3]};
             float64x2_t a2 = vld1q_f64(D2 + 4);
             float64x2_t a3 = vld1q_f64(D2 + 6);
@@ -831,7 +764,7 @@ inline void ltri_strip_neon(int t,
         }
         // kk = 3
         {
-            const double *D3 = D + static_cast<std::ptrdiff_t>(3) * lda;
+            const double *D3 = D + 3 * lda;
             float64x2_t a2 = vld1q_f64(D3 + 4);
             float64x2_t a3 = vld1q_f64(D3 + 6);
             RECLU_FULL_UNROLL
@@ -840,40 +773,13 @@ inline void ltri_strip_neon(int t,
                 c3[j] = vfmsq_laneq_f64(c3[j], a3, c1[j], 1);
             }
         }
-        // kk = 4
-        {
-            const double *D4 = D + static_cast<std::ptrdiff_t>(4) * lda;
-            float64x2_t a2 = {0.0, D4[5]};
-            float64x2_t a3 = vld1q_f64(D4 + 6);
-            RECLU_FULL_UNROLL
-            for (int j = 0; j < NB; ++j) {
-                c2[j] = vfmsq_laneq_f64(c2[j], a2, c2[j], 0);
-                c3[j] = vfmsq_laneq_f64(c3[j], a3, c2[j], 0);
-            }
-        }
-        // kk = 5
-        {
-            const double *D5 = D + static_cast<std::ptrdiff_t>(5) * lda;
-            float64x2_t a3 = vld1q_f64(D5 + 6);
-            RECLU_FULL_UNROLL
-            for (int j = 0; j < NB; ++j) {
-                c3[j] = vfmsq_laneq_f64(c3[j], a3, c2[j], 1);
-            }
-        }
-        // kk = 6
-        {
-            const double *D6 = D + static_cast<std::ptrdiff_t>(6) * lda;
-            float64x2_t a3 = {0.0, D6[7]};
-            RECLU_FULL_UNROLL
-            for (int j = 0; j < NB; ++j) {
-                c3[j] = vfmsq_laneq_f64(c3[j], a3, c3[j], 0);
-            }
-        }
+        // kk = 4..6: bottom 4x4 unit-lower block in registers
+        ltri_diag4_inreg_neon<NB>(D + 4 + 4 * lda, lda, c2, c3);
 
         // 3. Store solved 8xNB block ONCE.
         RECLU_FULL_UNROLL
         for (int j = 0; j < NB; ++j) {
-            double * RECLU_RESTRICT bj = Bs + i0 + static_cast<std::ptrdiff_t>(j) * ldb;
+            double * RECLU_RESTRICT bj = Bs + i0 + j * ldb;
             vst1q_f64(bj + 0, c0[j]);
             vst1q_f64(bj + 2, c1[j]);
             vst1q_f64(bj + 4, c2[j]);
@@ -886,49 +792,28 @@ inline void ltri_strip_neon(int t,
         float64x2_t c0[NB], c1[NB];
         RECLU_FULL_UNROLL
         for (int j = 0; j < NB; ++j) {
-            double * RECLU_RESTRICT bj = Bs + i0 + static_cast<std::ptrdiff_t>(j) * ldb;
+            double * RECLU_RESTRICT bj = Bs + i0 + j * ldb;
             c0[j] = vld1q_f64(bj + 0);
             c1[j] = vld1q_f64(bj + 2);
         }
 
         for (int k = 0; k < i0; ++k) {
-            const double * RECLU_RESTRICT lk = A + i0 + static_cast<std::ptrdiff_t>(k) * lda;
+            const double * RECLU_RESTRICT lk = A + i0 + k * lda;
             float64x2_t l0 = vld1q_f64(lk + 0);
             float64x2_t l1 = vld1q_f64(lk + 2);
             RECLU_FULL_UNROLL
             for (int j = 0; j < NB; ++j) {
-                float64x2_t u = vdupq_n_f64(Bs[k + static_cast<std::ptrdiff_t>(j) * ldb]);
+                float64x2_t u = vdupq_n_f64(Bs[k + j * ldb]);
                 c0[j] = vfmsq_f64(c0[j], l0, u);
                 c1[j] = vfmsq_f64(c1[j], l1, u);
             }
         }
 
-        const double * RECLU_RESTRICT D = A + i0 + static_cast<std::ptrdiff_t>(i0) * lda;
-        {
-            float64x2_t a0 = {0.0, D[1]};
-            float64x2_t a1 = vld1q_f64(D + 2);
-            RECLU_FULL_UNROLL
-            for (int j = 0; j < NB; ++j) {
-                c0[j] = vfmsq_laneq_f64(c0[j], a0, c0[j], 0);
-                c1[j] = vfmsq_laneq_f64(c1[j], a1, c0[j], 0);
-            }
-        }
-        {
-            float64x2_t a1 = vld1q_f64(D + lda + 2);
-            RECLU_FULL_UNROLL
-            for (int j = 0; j < NB; ++j)
-                c1[j] = vfmsq_laneq_f64(c1[j], a1, c0[j], 1);
-        }
-        {
-            float64x2_t a1 = {0.0, D[static_cast<std::ptrdiff_t>(2) * lda + 3]};
-            RECLU_FULL_UNROLL
-            for (int j = 0; j < NB; ++j)
-                c1[j] = vfmsq_laneq_f64(c1[j], a1, c1[j], 0);
-        }
+        ltri_diag4_inreg_neon<NB>(A + i0 + i0 * lda, lda, c0, c1);
 
         RECLU_FULL_UNROLL
         for (int j = 0; j < NB; ++j) {
-            double * RECLU_RESTRICT bj = Bs + i0 + static_cast<std::ptrdiff_t>(j) * ldb;
+            double * RECLU_RESTRICT bj = Bs + i0 + j * ldb;
             vst1q_f64(bj + 0, c0[j]);
             vst1q_f64(bj + 2, c1[j]);
         }
@@ -936,52 +821,22 @@ inline void ltri_strip_neon(int t,
     }
 
     // --- Exact ragged tail: 1..3 remaining rows (zero OOB reads/writes) -----
-    const int rem = t - i0;
-    if (rem > 0) {
-        for (int ii = 0; ii < rem; ++ii) {
-            const int row = i0 + ii;
-            double s[NB];
-            RECLU_FULL_UNROLL
-            for (int j = 0; j < NB; ++j)
-                s[j] = Bs[row + static_cast<std::ptrdiff_t>(j) * ldb];
-
-            for (int k = 0; k < row; ++k) {
-                const double lrk = A[row + static_cast<std::ptrdiff_t>(k) * lda];
-                RECLU_FULL_UNROLL
-                for (int j = 0; j < NB; ++j)
-                    s[j] -= lrk * Bs[k + static_cast<std::ptrdiff_t>(j) * ldb];
-            }
-
-            RECLU_FULL_UNROLL
-            for (int j = 0; j < NB; ++j)
-                Bs[row + static_cast<std::ptrdiff_t>(j) * ldb] = s[j];
-        }
-    }
+    ltri_tail_scalar<NB>(t, i0, A, lda, Bs, ldb);
 }
 
 inline void ltri_base_neon(int t, int r,
-    const double * RECLU_RESTRICT A, int lda,
-    double * RECLU_RESTRICT B, int ldb)
+    const double * RECLU_RESTRICT A, std::ptrdiff_t lda,
+    double * RECLU_RESTRICT B, std::ptrdiff_t ldb)
 {
     if (t <= 1 || r <= 0) return;
 
     constexpr int CBS = 64;
     for (int jb = 0; jb < r; jb += CBS) {
         const int cb = std::min(CBS, r - jb);
-        int j = 0;
-        for (; j + 4 <= cb; j += 4) {
-            ltri_strip_neon<4>(t, A, lda,
-                B + static_cast<std::ptrdiff_t>(jb + j) * ldb, ldb);
-        }
-        if (j + 2 <= cb) {
-            ltri_strip_neon<2>(t, A, lda,
-                B + static_cast<std::ptrdiff_t>(jb + j) * ldb, ldb);
-            j += 2;
-        }
-        if (j < cb) {
-            ltri_strip_neon<1>(t, A, lda,
-                B + static_cast<std::ptrdiff_t>(jb + j) * ldb, ldb);
-        }
+        for_each_strip_421(cb, [&](auto w, int j) {
+            ltri_strip_neon<decltype(w)::value>(t, A, lda,
+                B + (jb + j) * ldb, ldb);
+        });
     }
 }
 

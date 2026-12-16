@@ -18,7 +18,7 @@ link = ["blas"]
 
 [preprocess]
 [preprocess.cpp]
-macros = ["RECLU_USE_DGER_C=1", "RECLU_PANEL_CPP=1"]
+macros = ["RECLU_USE_DGER_C=1"]
 
 [library]
 source-dir = "src"

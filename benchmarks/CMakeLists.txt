@@ -10,8 +10,6 @@ target_include_directories(reclu_benchmark_utils
 if(BLAS_LIBRARIES MATCHES "Accelerate" OR BLA_VENDOR MATCHES "Apple")
     target_compile_definitions(reclu_benchmark_utils
         PRIVATE RECLU_BENCH_HAS_ACCELERATE=1)
-    target_include_directories(reclu_benchmark_utils
-        PRIVATE ${PROJECT_SOURCE_DIR}/src/fortran)
     message(STATUS "reclu_benchmark_utils: Accelerate threading control enabled")
 endif()
 

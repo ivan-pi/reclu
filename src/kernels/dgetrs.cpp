@@ -8,7 +8,7 @@
 // Accelerate AMX DTRSM).
 
 #include "reclu_kernels.h"
-#include "isa.hpp"
+#include "kernels_common.hpp"
 #include "kernels_scalar.hpp"
 
 #if defined(RECLU_ISA_NEON)
