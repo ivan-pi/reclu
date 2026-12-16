@@ -26,10 +26,8 @@ if(RECLU_HAS_LAPACK AND NOT LAPACK_FOUND)
     message(FATAL_ERROR "RECLU_HAS_LAPACK is ON but no LAPACK was found")
 endif()
 
-# --- Core library ------------------------------------------------------------
-add_subdirectory(src)
-
-# --- Optional experimental update kernels ------------------------------------
+# Enable ISPC language BEFORE add_subdirectory(src) so targets created in src/
+# inherit CMAKE_ISPC_COMPILE_OBJECT and ISPC compiler rules.
 if(RECLU_USE_ISPC)
     enable_language(ISPC OPTIONAL)
     if(NOT CMAKE_ISPC_COMPILER)
@@ -37,6 +35,13 @@ if(RECLU_USE_ISPC)
             "RECLU_USE_ISPC is ON but no ISPC compiler was found. Install ispc "
             "or point CMake at it with -DCMAKE_ISPC_COMPILER=/path/to/ispc.")
     endif()
+endif()
+
+# --- Core library ------------------------------------------------------------
+add_subdirectory(src)
+
+# --- Optional experimental update kernels ------------------------------------
+if(RECLU_USE_ISPC)
     target_sources(reclu PRIVATE experiments/ispc/update_ispc.ispc)
     target_compile_definitions(reclu PRIVATE RECLU_USE_ISPC)
     target_compile_options(reclu PRIVATE
