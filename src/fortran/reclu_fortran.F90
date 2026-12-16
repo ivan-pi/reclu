@@ -574,6 +574,10 @@ contains
                 exit
             end if
             inv(k) = 1.0_dp / A(k, k)
+            if (.not. (abs(inv(k)) >= SFMIN)) then
+                all_safe = .false.
+                exit
+            end if
         end do
 
         if (.not. all_safe) then

@@ -32,16 +32,21 @@ inline bool dgetrs_diag_recip_avx2(int n, const double * RECLU_RESTRICT A, int l
             A[static_cast<std::ptrdiff_t>(k + 2) * step],
             A[static_cast<std::ptrdiff_t>(k + 1) * step],
             A[static_cast<std::ptrdiff_t>(k + 0) * step]);
+        __m256d r = _mm256_div_pd(one, v);
         __m256d av = _mm256_andnot_pd(sign_bit, v);
-        if (RECLU_UNLIKELY(_mm256_movemask_pd(_mm256_cmp_pd(av, vsf, _CMP_GE_OQ)) != 0xF)) {
+        __m256d ar = _mm256_andnot_pd(sign_bit, r);
+        __m256d ok = _mm256_and_pd(_mm256_cmp_pd(av, vsf, _CMP_GE_OQ),
+                                   _mm256_cmp_pd(ar, vsf, _CMP_GE_OQ));
+        if (RECLU_UNLIKELY(_mm256_movemask_pd(ok) != 0xF)) {
             all_ok = 0;
         }
-        _mm256_storeu_pd(inv + k, _mm256_div_pd(one, v));
+        _mm256_storeu_pd(inv + k, r);
     }
     for (; k < n; ++k) {
         const double d = A[static_cast<std::ptrdiff_t>(k) * step];
-        if (RECLU_UNLIKELY(!(std::fabs(d) >= sfmin))) all_ok = 0;
-        inv[k] = 1.0 / d;
+        const double r = 1.0 / d;
+        if (RECLU_UNLIKELY(!(std::fabs(d) >= sfmin && std::fabs(r) >= sfmin))) all_ok = 0;
+        inv[k] = r;
     }
     return all_ok != 0;
 }

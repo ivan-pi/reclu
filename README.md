@@ -13,7 +13,7 @@ Inspired by [RecursiveFactorization.jl](https://github.com/JuliaLinearAlgebra/Re
   - Recursive Toledo LU (`rlu.cpp`) combining the SIMD panel kernel, write-once SIMD unit-lower triangular solve (`ltri.cpp`), 32-column cache-blocked row swaps, vendor BLAS `DGEMM`, and an optional OpenMP 5.1 barrier-free lookahead task-DAG (`-DRECLU_ENABLE_OPENMP=ON`).
   - Vectorized LU solve (`dgetrs.cpp`): parallel reciprocal diagonal with `sfmin` IEEE fallback, 4-pivot blocked `nrhs = 1` and RHS-in-SIMD-lanes (`W = 8, 4, 2`) multi-RHS kernels for both `'N'` and `'T'/'C'`, with automatic BLAS `DTRSM` dispatch for large `(n, nrhs)`.
 - **Pure-Fortran comparison suite** (`src/fortran/reclu_fortran.F90`, `reclu_pivot_kernels.F90`, `reclu_rank1_update_kernels.F90`): always built alongside the C++ engine (`reclu_lu_f`, `reclu_lu_f4`, `reclu_rlu_f`, `reclu_ltri_solve_f`, `reclu_dgetrs_f`) to measure what Fortran compilers (`flang`, `gfortran`, `ifx`) achieve directly.
-- **LAPACK drop-in wrappers**: `reclu_dgetf2`, `reclu_dgetrf`, `reclu_dgetrs` (or bare `dgetf2`, `dgetrf`, `dgetrs` with `-DRECLU_EXPORT_LAPACK_SYMBOLS=ON`).
+- **LAPACK drop-in wrappers**: `reclu_dgetf2`, `reclu_dgetrf`, `reclu_dgetrs` (or bare `dgetf2`, `dgetrf`, `dgetrs` with `-DRECLU_EXPORT_LAPACK_SYMBOLS=ON`, including `XERBLA` error exits), verified against the upstream Reference-LAPACK `xlintstd` linear-equation test drivers (`DCHKGE`, `DDRVGE`, `DERRGE`, and Reference-`DGETRF` + `reclu`-`DGETRS` interoperability).
 - **Dual build system**: modular CMake (`CMakePresets.json`, installable `reclu::reclu` package) and [`fpm`](https://fpm.fortran-lang.org/).
 
 ## Building
@@ -62,6 +62,16 @@ fpm install --prefix /your/prefix
 ```
 
 Override the BLAS library with e.g. `fpm build --profile release --link-flag -lopenblas`.
+
+### Upstream LAPACK test suite (`xlintstd`)
+
+To verify `reclu`'s `dgetf2`, `dgetrf`, and `dgetrs` drop-ins directly against the upstream Reference-LAPACK double-precision linear-equation test drivers (including `DGESV`/`DGESVX`/`DGERFS`, `DERRGE` error exits, extended `M, N <= 132` / `NRHS <= 16` sweeps, and Reference-`DGETRF` + `reclu`-`DGETRS` interoperability):
+
+```sh
+./test/run_lapack_xlintstd.sh
+# Or with OpenMP task parallelism enabled:
+RECLU_ENABLE_OPENMP=ON OMP_NUM_THREADS=4 ./test/run_lapack_xlintstd.sh
+```
 
 ### CMake options
 

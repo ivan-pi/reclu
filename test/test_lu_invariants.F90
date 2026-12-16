@@ -1032,6 +1032,56 @@ contains
             end do
             deallocate(Aorig, LU, ipiv)
         end do
+
+        ! Extreme-scale DGETRS checks: subnormal (1e-308 < sfmin) and near-overflow
+        ! (5e307 > 1/sfmin, so 1/U(k,k) is subnormal) exercise both ends of the
+        ! reciprocal-range guard in C++ SIMD and Fortran without overflowing B=A*X.
+        block
+            real(dp), parameter :: scales(2) = [1.0e-308_dp, 5.0e307_dp]
+            real(dp) :: As(6, 6), LUs(6, 6), Bs(6, 4), Xs(6, 4), Xref(6, 4)
+            integer  :: ipivs(6), sidx, nr_s, k_s
+            real(dp) :: err_s
+            do sidx = 1, 2
+                As = 0.0_dp
+                do i = 1, 6
+                    As(i, i) = scales(sidx) * (1.0_dp + 0.05_dp * real(i, dp))
+                    if (i < 6) As(i, i + 1) = 0.2_dp * scales(sidx)
+                    if (i > 1) As(i, i - 1) = -0.2_dp * scales(sidx)
+                end do
+                LUs = As
+                call reclu_rlu(6, 6, LUs, 6, ipivs, info)
+                call assert_ok(info == 0, 'dgetrs extreme scale lu')
+
+                do j = 1, 4
+                    do i = 1, 6
+                        Xref(i, j) = real(i - 2 * j, dp) * 0.05_dp
+                    end do
+                end do
+
+                do tdx = 1, 2
+                    do k_s = 1, 2
+                        nr_s = merge(1, 4, k_s == 1)
+                        if (trs(tdx) == 'N') then
+                            Bs(:, 1:nr_s) = matmul(As, Xref(:, 1:nr_s))
+                        else
+                            Bs(:, 1:nr_s) = matmul(transpose(As), Xref(:, 1:nr_s))
+                        end if
+
+                        Xs(:, 1:nr_s) = Bs(:, 1:nr_s)
+                        call reclu_solve(trs(tdx), 6, nr_s, LUs, 6, ipivs, Xs(:, 1:nr_s), 6, info)
+                        err_s = maxval(abs(Xs(:, 1:nr_s) - Xref(:, 1:nr_s))) / maxval(abs(Xref(:, 1:nr_s)))
+                        call assert_ok(info == 0 .and. ieee_is_finite(err_s) .and. err_s <= 100.0_dp * eps, &
+                                       'dgetrs extreme scale C++')
+
+                        Xs(:, 1:nr_s) = Bs(:, 1:nr_s)
+                        call reclu_dgetrs_f(trs(tdx), 6, nr_s, LUs, 6, ipivs, Xs(:, 1:nr_s), 6, info)
+                        err_s = maxval(abs(Xs(:, 1:nr_s) - Xref(:, 1:nr_s))) / maxval(abs(Xref(:, 1:nr_s)))
+                        call assert_ok(info == 0 .and. ieee_is_finite(err_s) .and. err_s <= 100.0_dp * eps, &
+                                       'dgetrs extreme scale Fortran')
+                    end do
+                end do
+            end do
+        end block
     end subroutine
 
 #if defined(RECLU_EXPORT_LAPACK_SYMBOLS) || defined(RECLU_CALL_XERBLA)

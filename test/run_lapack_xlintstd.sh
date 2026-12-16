@@ -158,7 +158,8 @@ check_output "upstream dtest.in" "${OUT_FULL}"
 grep -E "DGE|End of tests|Total time" "${OUT_FULL}"
 
 # 7. Run an extended DGE sweep up to NMAX=132, MAXRHS=16 (exercises recursive
-#    reclu_rlu for n > 72 and reclu_dgetrs BLAS DTRSM dispatch for n*nrhs >= 1536).
+#    reclu_rlu for n > 72 and every reclu_dgetrs SIMD strip width 1,2,4,8 +
+#    odd remainders + BLAS DTRSM dispatch for n*nrhs >= 1536).
 EXT_IN="${WORK_DIR}/dtest_dge_large.in"
 OUT_EXT="${WORK_DIR}/dtest_dge_large.out"
 cat > "${EXT_IN}" << 'EOF'
@@ -167,8 +168,8 @@ Data file for extended DOUBLE PRECISION DGE tests (up to NMAX=132, MAXRHS=16)
 0 1 2 3 5 10 50 72 73 100 128 132
 12                     Number of values of N
 0 1 2 3 5 10 50 72 73 100 128 132
-5                      Number of values of NRHS
-1 2 8 15 16
+8                      Number of values of NRHS
+1 2 3 4 7 8 15 16
 2                      Number of values of NB
 1 20
 1 1
@@ -181,9 +182,47 @@ T                      Put T to test the error exits
 DGE   11               List types on next line if 0 < NTYPES < 11
 EOF
 
-echo "==> Running extended DGE sweep (M,N <= 132, NRHS <= 16)..."
+echo "==> Running extended DGE sweep (M,N <= 132, NRHS = 1,2,3,4,7,8,15,16)..."
 "${BIN}" < "${EXT_IN}" > "${OUT_EXT}"
-check_output "extended DGE sweep" "${OUT_EXT}"
+check_output "extended DGE sweep (full reclu workflow)" "${OUT_EXT}"
 grep -E "DGE|End of tests|Total time" "${OUT_EXT}"
+
+# 8. Cross-library interoperability test: Reference-LAPACK DGETRF + reclu DGETRS.
+#    Places reclu_dgetrs.F90.o before liblapack.a and libreclu.a after liblapack.a,
+#    so reference DGETRF/DGETF2 factor the matrices and reclu DGETRS solves them.
+BIN_TRS="${WORK_DIR}/xlintstd_reclu_dgetrs"
+MAP_TRS="${WORK_DIR}/xlintstd_reclu_dgetrs.map"
+if [[ "${OS}" == "Darwin" ]]; then
+    MAP_TRS_FLAG="-Wl,-map,${MAP_TRS}"
+else
+    MAP_TRS_FLAG="-Wl,-Map=${MAP_TRS}"
+fi
+
+echo "==> Linking xlintstd_reclu_dgetrs (Reference DGETRF + reclu DGETRS interop)..."
+"${FC}" -O2 -o "${BIN_TRS}" \
+    "${LAPACK_BUILD}"/TESTING/LIN/CMakeFiles/xlintstd.dir/*.o \
+    "${LAPACK_BUILD}/lib/libtmglib.a" \
+    "${RECLU_BUILD}/src/CMakeFiles/reclu.dir/fortran/reclu_dgetrs.F90.o" \
+    "${LAPACK_BUILD}/lib/liblapack.a" \
+    "${RECLU_BUILD}/src/libreclu.a" \
+    "${LAPACK_BUILD}/lib/libblas.a" \
+    "${EXTRA_LIBS[@]}" \
+    "${MAP_TRS_FLAG}"
+
+if ! grep -q "reclu_dgetrs.F90.o" "${MAP_TRS}" || grep -q "dgetrs.f.o" "${MAP_TRS}"; then
+    echo "ERROR: Expected reclu_dgetrs.F90.o (and not reference dgetrs.f.o) in ${MAP_TRS}" >&2
+    exit 1
+fi
+if ! grep -q "dgetrf.f.o" "${MAP_TRS}" || grep -q "reclu_dgetrf.F90.o" "${MAP_TRS}"; then
+    echo "ERROR: Expected reference dgetrf.f.o (and not reclu_dgetrf.F90.o) in ${MAP_TRS}" >&2
+    exit 1
+fi
+echo "    Confirmed: reference DGETRF + reclu DGETRS linked cleanly."
+
+OUT_TRS="${WORK_DIR}/dtest_dge_reclu_dgetrs_interop.out"
+echo "==> Running extended DGE sweep (Reference DGETRF + reclu DGETRS)..."
+"${BIN_TRS}" < "${EXT_IN}" > "${OUT_TRS}"
+check_output "Reference DGETRF + reclu DGETRS interop" "${OUT_TRS}"
+grep -E "DGE|End of tests|Total time" "${OUT_TRS}"
 
 echo "==> ALL UPSTREAM LAPACK xlintstd TESTS PASSED!"
