@@ -1,10 +1,14 @@
 @PACKAGE_INIT@
 
 # reclu's recursively blocked kernel calls BLAS level-3 routines, so the
-# imported target carries a public dependency on BLAS. Re-resolve it for
-# downstream consumers of find_package(reclu).
+# imported target carries a public dependency on BLAS (and LAPACK when built
+# with RECLU_HAS_LAPACK=ON). Re-resolve them for downstream consumers.
 include(CMakeFindDependencyMacro)
 find_dependency(BLAS)
+
+if(@RECLU_HAS_LAPACK@)
+    find_dependency(LAPACK)
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/reclu-targets.cmake")
 

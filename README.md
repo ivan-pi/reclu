@@ -1,199 +1,142 @@
-# reclu — recursive LU factorization
+# reclu — High-Performance Recursive LU Factorization & Solve
 
 [![CI](https://github.com/ivan-pi/reclu/actions/workflows/ci.yml/badge.svg)](https://github.com/ivan-pi/reclu/actions/workflows/ci.yml)
 
-A compact **LU factorization with partial pivoting**, provided as a Fortran
-library with a matching C/C++ implementation. The project is a port and study
-of the approach used in
-[RecursiveFactorization.jl](https://github.com/JuliaLinearAlgebra/RecursiveFactorization.jl),
-which in turn builds on the recursive algorithm described by
-[Toledo (1997)](https://doi.org/10.1137/S0895479896297744).
+A compact, high-performance **LU factorization with partial pivoting and triangular solve** (`A = P * L * U`, `A * X = B`, `A^T * X = B`), providing both a Fortran API and a C/C++ API backed by a unified C++ SIMD compute engine (AArch64 NEON, x86-64 AVX2/FMA, and portable scalar) plus an always-compiled pure-Fortran comparison suite.
 
-The public interface follows LAPACK's `DGETF2`/`DGETRF` — same arguments,
-pivoting, and outputs, with Fortran (1-based) `ipiv` indexing — so the routines
-can serve as drop-in replacements. The two LU kernels mirror that pair: the
-unblocked panel kernel (`reclu_dgetf2`) plays the role of `DGETF2`, and the
-recursively blocked driver (`reclu_dgetrf`) plays the role of `DGETRF`, built on
-top of the panel kernel and the BLAS level-3 routines.
+Inspired by [RecursiveFactorization.jl](https://github.com/JuliaLinearAlgebra/RecursiveFactorization.jl) and [Toledo (1997)](https://doi.org/10.1137/S0895479896297744), the public interface matches LAPACK's `DGETF2`, `DGETRF`, and `DGETRS` calling conventions (column-major, 1-based `ipiv`), allowing drop-in replacement.
 
-## Features
+## Highlights
 
-The project builds a single library target, `reclu` (alias `reclu::reclu`),
-that combines the C++ kernels and both Fortran layers:
-
-- **Fortran modules** — the unblocked panel kernel (module `reclu`,
-  `reclu_dgetf2` drop-in) and the recursively blocked LU (module
-  `reclu_recursive`, `reclu_dgetrf` drop-in), a quasi LAPACK-compatible pair.
-- **C++ kernels** with a stable C ABI (`reclu_lu`) and AVX2/NEON/scalar SIMD paths.
-- A small test suite run on Linux and macOS via CTest.
+- **Unified C++ SIMD compute engine** (`src/kernels/`):
+  - 4-column register-blocked micro-panel LU (`panel_lu.cpp`) with fused column-update + SIMD pivot search, early next-panel reciprocal divide, in-register 4×`nr` unit-lower TRSM, and register-tiled rank-4 trailing update (`4×4` NEON / `8×4` AVX2).
+  - Recursive Toledo LU (`rlu.cpp`) combining the SIMD panel kernel, write-once SIMD unit-lower triangular solve (`ltri.cpp`), 32-column cache-blocked row swaps, vendor BLAS `DGEMM`, and an optional OpenMP 5.1 barrier-free lookahead task-DAG (`-DRECLU_ENABLE_OPENMP=ON`).
+  - Vectorized LU solve (`dgetrs.cpp`): parallel reciprocal diagonal with `sfmin` IEEE fallback, 4-pivot blocked `nrhs = 1` and RHS-in-SIMD-lanes (`W = 8, 4, 2`) multi-RHS kernels for both `'N'` and `'T'/'C'`, with automatic BLAS `DTRSM` dispatch for large `(n, nrhs)`.
+- **Pure-Fortran comparison suite** (`src/fortran/reclu_fortran.F90`, `reclu_pivot_kernels.F90`, `reclu_rank1_update_kernels.F90`): always built alongside the C++ engine (`reclu_lu_f`, `reclu_lu_f4`, `reclu_rlu_f`, `reclu_ltri_solve_f`, `reclu_dgetrs_f`) to measure what Fortran compilers (`flang`, `gfortran`, `ifx`) achieve directly.
+- **LAPACK drop-in wrappers**: `reclu_dgetf2`, `reclu_dgetrf`, `reclu_dgetrs` (or bare `dgetf2`, `dgetrf`, `dgetrs` with `-DRECLU_EXPORT_LAPACK_SYMBOLS=ON`).
+- **Dual build system**: modular CMake (`CMakePresets.json`, installable `reclu::reclu` package) and [`fpm`](https://fpm.fortran-lang.org/).
 
 ## Building
 
-The project uses CMake (>= 3.15):
+### CMake (recommended)
+
+Requires CMake >= 3.15 (presets require >= 3.21), a Fortran compiler, a C++17 compiler, and BLAS (`find_package(BLAS REQUIRED)`). LAPACK is optional and enables reference comparison tests and benchmarks.
 
 ```sh
-cmake -B build
-cmake --build build
-ctest --test-dir build
+# Release + native SIMD + tests & examples
+cmake --preset release-native
+cmake --build --preset release-native
+ctest --preset release-native --output-on-failure
+
+# Build standalone Fortran + C++ benchmarks (or `bench-omp` with OpenMP task-DAG)
+cmake --preset bench
+cmake --build --preset bench
+
+# Debug + AddressSanitizer / UndefinedBehaviorSanitizer (C++ kernels)
+cmake --preset asan
+cmake --build --preset asan
+ctest --preset asan --output-on-failure
 ```
 
-A Fortran compiler, a C++ compiler, and a BLAS implementation are all required
-(the project enables both languages and uses `find_package(BLAS REQUIRED)`). Set
-the standard CMake `BLA_VENDOR` variable to
-select the BLAS/LAPACK backend (e.g. `-DBLA_VENDOR=OpenBLAS`). LAPACK is
-optional; when found it enables the additional comparison/drop-in tests.
-
-### Installing
-
-The project provides install rules and a CMake package config:
+Manual configure/install (e.g. pinning a specific BLAS vendor):
 
 ```sh
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/your/prefix
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DRECLU_ARCH=native -DBLA_VENDOR=OpenBLAS
 cmake --build build
-cmake --install build
+ctest --test-dir build --output-on-failure
+cmake --install build --prefix /your/prefix
 ```
 
-This installs the library, the public header `reclu.h`, the Fortran `.mod`
-files, and a package config. Downstream CMake projects can then consume it with:
+Downstream CMake projects consume the installed package with:
 
 ```cmake
 find_package(reclu REQUIRED)
 target_link_libraries(your_target PRIVATE reclu::reclu)
 ```
 
-The imported target re-resolves its BLAS dependency, so no extra wiring is
-needed (pass `-DBLA_VENDOR=...` to the consumer if you need a specific backend).
-
 ### Fortran Package Manager (fpm)
 
-The library also ships an [`fpm`](https://fpm.fortran-lang.org/) manifest, so it
-can be built and consumed as an fpm package:
-
 ```sh
-fpm build
+fpm test --profile release
 fpm install --prefix /your/prefix
 ```
 
-BLAS is linked via the generic `-lblas`; if your BLAS is published under a
-different name, override the link flag, e.g.
-`fpm build --link-flag -lopenblas`. To depend on reclu from another fpm
-project, add it to that project's `fpm.toml`:
+Override the BLAS library with e.g. `fpm build --profile release --link-flag -lopenblas`.
 
-```toml
-[dependencies]
-reclu = { git = "https://github.com/ivan-pi/reclu.git" }
-```
+### CMake options
 
-### Build options
+| Option | Default | Description |
+|---|:-:|---|
+| `RECLU_ARCH` | `portable` | Target ISA flags: `portable`, `native`, `neon`, `avx2`. |
+| `RECLU_BUILD_TESTS` | `ON` | Build the unit and LU invariant test suites. |
+| `RECLU_BUILD_EXAMPLES` | `ON` | Build crossover example drivers (`crossover_demo`, `crossover_demo_fortran`). |
+| `RECLU_BUILD_BENCHMARKS` | `OFF` | Build standalone Fortran & C++ benchmarks (no external deps). |
+| `RECLU_EXPORT_LAPACK_SYMBOLS` | `OFF` | Export drop-ins as bare `dgetf2`/`dgetrf`/`dgetrs` instead of `reclu_*`. |
+| `RECLU_ENABLE_OPENMP` | `OFF` | Enable OpenMP 5.1 task-DAG parallelization in `reclu_rlu`. |
+| `RECLU_ENABLE_LTO` | `OFF` | Enable interprocedural / link-time optimization if supported. |
+| `RECLU_ENABLE_ASAN` | `OFF` | Enable ASan + UBSan on C++ kernels (GCC/Clang). |
+| `RECLU_PANEL_BACKEND` | `cpp` | Panel backend for `reclu_lu`: `cpp` (default) or `fortran` (study path). |
+| `RECLU_RANK1_KERNEL` | `dger_c` | Rank-1 kernel for `RECLU_PANEL_BACKEND=fortran` (`dger_c`, `dger_blas`, `dger_dc`, `dger_nested`, `dger_col`, `dger_forall`). |
+| `RECLU_USE_DGER_C` | `ON` | Use SIMD `dger4`/`dger` kernels inside C++ `panel_lu`. |
+| `RECLU_USE_ISPC` / `RECLU_USE_VECTORCLASS` | `OFF` | Enable experimental ISPC / VCL update kernels under `experiments/`. |
 
-| Option                        | Default | Description                                                                                  |
-| ----------------------------- | :-----: | -------------------------------------------------------------------------------------------- |
-| `RECLU_BUILD_TESTS`           | `ON`    | Build the test suite.                                                                        |
-| `RECLU_BUILD_BENCHMARKS`      | `OFF`   | Build the standalone Fortran micro-benchmarks.                                               |
-| `RECLU_BUILD_CXX_BENCH`       | `OFF`   | Build the C++ kernel micro-benchmarks (fetches Google Benchmark from the internet).          |
-| `RECLU_EXPORT_LAPACK_SYMBOLS` | `OFF`   | Export both drop-ins under the bare LAPACK names `dgetf2`/`dgetrf` (otherwise the `reclu_` prefixed names). |
-| `RECLU_RANK1_KERNEL`          | `dger_c`| Rank-1 trailing-update kernel compiled into the **Fortran** unblocked LU (`reclu_lu`): one of `dger_c`, `dger_blas` (reference BLAS DGER), `dger_dc`, `dger_nested`, `dger_col`, `dger_forall`. The named procedure (from `src/rank1_update_kernels.inc`) is inlined, so swapping it has no dispatch overhead. |
-| `RECLU_USE_DGER_C`            | `ON`    | Use the C `dger_c` kernel (AVX2/NEON/scalar) in the **C++** LU trailing update (otherwise the scalar baseline; turn off with the ISPC/VCL options too for no SIMD-intrinsic path). The Fortran kernel is chosen with `RECLU_RANK1_KERNEL`. |
-| `RECLU_USE_ISPC`              | `OFF`   | Replace the C++ update kernel with the experimental ISPC kernel.                             |
-| `RECLU_USE_VECTORCLASS`       | `OFF`   | Replace the C++ update kernel with the experimental VCL (vector class) kernel (x86-64 only). |
+See [cmake/RecluOptions.cmake](cmake/RecluOptions.cmake) for all tuning knobs.
 
-Architecture-specific SIMD paths (AVX2, NEON) activate from the compiler's own
-predefined macros (`__AVX2__`/`__FMA__`, `__ARM_NEON`), falling back to a
-portable scalar path otherwise; pass architecture flags through
-`CMAKE_CXX_FLAGS` / `CMAKE_Fortran_FLAGS` (e.g. `-march=native`) rather than
-relying on CMake feature detection.
+## Usage
 
-See [`experiments/ispc/README.md`](experiments/ispc/README.md) for the ISPC
-target and column-blocking knobs, and
-[`experiments/vectorclass/README.md`](experiments/vectorclass/README.md) for the
-x86-64 [vector class library](https://agner.org/optimize/#vectorclass) variant.
-
-## Usage (Fortran)
+### Fortran
 
 ```fortran
-use reclu, only: reclu_lu, reclu_lu_flops
+use, intrinsic :: iso_fortran_env, only: dp => real64
+use reclu,           only: reclu_lu, reclu_solve, reclu_lu_flops
+use reclu_recursive, only: reclu_rlu
+! Pure-Fortran equivalents for compiler studies:
+use reclu_fortran,   only: reclu_lu_f, reclu_lu_f4, reclu_rlu_f, reclu_dgetrs_f
 
-integer :: m = 4, n = 4, lda = 4, info
-integer :: ipiv(4)
-real(real64) :: A(4,4)   ! column-major, dimension (lda, n)
+integer  :: n = 128, lda = 128, nrhs = 4, info
+integer  :: ipiv(128)
+real(dp) :: A(128, 128), B(128, 4)
 
-! ... fill A ...
+! Factor A = P * L * U (recursive BLAS-3 LU, drop-in for DGETRF)
+call reclu_rlu(n, n, A, lda, ipiv, info)
 
-call reclu_lu(m, n, A, lda, ipiv, info)
-! A now holds L (below the diagonal) and U; ipiv holds the row swaps.
-
-print *, reclu_lu_flops(m, n)
-! Estimated flop count for this unblocked LU factorization.
+! Solve A * X = B in place (drop-in for DGETRS; supports 'N', 'T', 'C')
+call reclu_solve('N', n, nrhs, A, lda, ipiv, B, n, info)
 ```
 
-### Recursively blocked variant
-
-`reclu_rlu` (module `reclu_recursive`) is a recursively blocked LU built on top
-of the unblocked `reclu_lu` panel kernel, in the style of Julia's
-[RecursiveFactorization.jl](https://github.com/JuliaLinearAlgebra/RecursiveFactorization.jl).
-It shares the `DGETRF` calling convention exactly, so it is a drop-in
-replacement — only the import changes:
-
-```fortran
-use reclu_recursive, only: reclu_lu => reclu_rlu
-
-call reclu_lu(m, n, A, lda, ipiv, info)   ! identical call site
-```
-
-The triangular solve and Schur-complement update are delegated to the BLAS
-level-3 routines `DTRSM`/`DGEMM`; since BLAS is a mandatory dependency of the
-`reclu` target, this kernel is always built. Optional trailing arguments
-`blocksize` and `threshold` tune the recursion.
-Currently double precision and single-threaded.
-
-## Usage (C / C++)
+### C / C++
 
 ```c
 #include "reclu.h"
 
-int m = 4, n = 4, lda = 4, info;
-int ipiv[4];
-double A[16]; /* column-major, dimension lda*n */
+int n = 128, lda = 128, nrhs = 4, info = 0;
+int ipiv[128];
+double A[128 * 128], B[128 * 4]; /* column-major */
 
-/* ... fill A ... */
-
-reclu_lu(m, n, A, lda, ipiv, &info);
-/* A now holds L (below the diagonal) and U; ipiv holds the row swaps. */
+reclu_rlu(n, n, A, lda, ipiv, &info);
+reclu_dgetrs('N', n, nrhs, A, lda, ipiv, B, n, &info);
 ```
 
-On return, `info == 0` indicates success, `info < 0` flags an illegal argument,
-and `info > 0` reports that `U(info,info)` is exactly zero (the factorization
-completed but `U` is singular). See [`include/reclu.h`](include/reclu.h) for the
-full contract.
+On return, `info == 0` indicates success, `info < 0` flags an illegal argument (LAPACK convention), and `info > 0` reports the first exact zero pivot `U(info, info) == 0`. See [include/reclu.h](include/reclu.h) for the full C ABI.
 
 ## Project layout
 
-| Path                                | Contents                                          |
-| ----------------------------------- | ------------------------------------------------- |
-| `src/reclu.F90`                     | Unblocked panel kernel (`reclu_lu`).              |
-| `src/reclu_recursive.F90`           | Recursively blocked kernel (`reclu_rlu`).         |
-| `src/reclu_dgetf2.F90`              | Unblocked `DGETF2` drop-in (`reclu_dgetf2`).      |
-| `src/reclu_dgetrf.F90`              | Blocked `DGETRF` drop-in (`reclu_dgetrf`).        |
-| `src/reclu_pivot_kernels.F90`       | Pivot-search kernels for the Fortran LU.          |
-| `src/reclu_rank1_update_kernels.F90`| Rank-1 trailing-update kernel menu (`dger_c`, `dger_blas`, `dger_dc`, ...) for the Fortran LU; bodies in `rank1_update_kernels.inc`. |
-| `src/rank1_update_kernels.inc`      | Shared rank-1 update kernel bodies, included into both the menu module and `reclu_lu` (so the selected kernel inlines). |
-| `src/generic_lu.cpp`                | C++ implementation.                               |
-| `src/dger.cpp`                      | Rank-1 update (`dger_c`) kernel: exports the C ABI symbol, dispatches via `dger.hpp`. |
-| `src/dger.hpp`                      | Architecture-opaque dispatch for the rank-1 update kernel (AVX2/NEON/scalar). |
-| `src/dger_avx2.hpp`                 | AVX2/FMA (and scalar fallback) rank-1 update micro-kernel. |
-| `src/dger_neon.hpp`                 | NEON rank-1 update micro-kernel.                  |
-| `src/find_pivot.cpp`                | Pivot-search kernel (`find_pivot_c`): AVX2/NEON/scalar. |
-| `include/reclu.h`                   | Public C header.                                  |
-| `test/`                             | Fortran and C++ tests.                            |
-| `benchmarks/`                       | Fortran and C++ micro-benchmarks.                 |
-| `experiments/`                      | Experimental kernels (ISPC, vector class).        |
+| Path | Contents |
+|---|---|
+| `include/reclu.h` | Public C ABI (`reclu_lu`, `reclu_rlu`, `reclu_rlu_tuned`, `reclu_ltri_solve`, `reclu_laswp`, `reclu_dgetrs`). |
+| `src/kernels/` | Unified C++ SIMD compute engine (`panel_lu.cpp`, `ltri.cpp`, `rlu.cpp`, `dgetrs.cpp`, with ISA-separated `lu_{neon,avx2}.hpp`, `dgetrs_{neon,avx2}.hpp`, and `kernels_scalar.hpp`). |
+| `src/fortran/` | Fortran API (`reclu.F90`, `reclu_recursive.F90`, `reclu_dgetf2/rf/rs.F90`), portable BLAS bridge (`reclu_blas_bridge.F90`), and pure-Fortran comparison suite (`reclu_fortran.F90`, `reclu_pivot_kernels.F90`, `reclu_rank1_update_kernels.F90`, `reclu_blas.F90`). |
+| `test/` | Unit tests (`test_pivot`, `test_dger`, `test_ltri`, `test_laswp`) and exhaustive LU + solve invariant suites (`test_lu_invariants.F90`, `test/cxx/test_reclu_lu.cpp`). |
+| `examples/` | Unblocked-vs-recursive crossover drivers (`crossover_demo.cpp`, `crossover_demo.F90`). |
+| `benchmarks/` | Fortran, C++, and Julia benchmarks + gnuplot scripts (see [benchmarks/README.md](benchmarks/README.md)). |
+| `cmake/` | Build options, compiler/ISA flags, and package config template. |
+| `experiments/` | Optional experimental kernels and codegen studies (ISPC, VectorClass, Julia assembly inspection). |
 
-## References
+## References & Roadmap
 
-Background literature, related implementations, and the research notes
-collected while developing this project are gathered in
-[`REFERENCES.md`](REFERENCES.md).
+- Literature, related implementations, and vectorization references: [REFERENCES.md](REFERENCES.md)
+- Open design questions and future work: [PLANS.md](PLANS.md)
 
 ## License
 
-See [`LICENSE`](LICENSE).
+See [LICENSE](LICENSE).

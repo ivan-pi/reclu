@@ -11,7 +11,8 @@ program test_rank1_update
     !! factorization.
     use iso_fortran_env, only: dp => real64
     use reclu_rank1_update_kernels, only: rank1_update_kernel, &
-        dger_nested, dger_dc, dger_col, dger_forall, dger_blas, dger_c
+        dger_nested, dger_dc, dger_col, dger_forall, dger_blas, dger_c, &
+        dger4_c
     implicit none
 
     real(dp), parameter :: tol = 1.0e-13_dp
@@ -39,6 +40,7 @@ program test_rank1_update
 #if defined(RECLU_USE_ISPC)
     call test(dger_ispc,   "dger_ispc")
 #endif
+    call test_dger4()
 
     print '(A)', "All rank1_update tests passed."
 
@@ -126,6 +128,46 @@ contains
         end if
 
         deallocate(a, a0, x, y)
+    end subroutine
+
+    subroutine test_dger4()
+        integer, parameter :: ms(*) = [0, 1, 2, 3, 4, 7, 8, 9, 15, 17, 33, 270]
+        integer, parameter :: ns(*) = [0, 1, 2, 3, 4, 5, 7, 8, 9, 13]
+        integer :: im, in_, m, n, lda, ldl, ldu, i, j, k
+        real(dp), allocatable :: a(:,:), a0(:,:), l(:,:), u(:,:)
+        real(dp) :: err, expected
+
+        print '(A)', "testing dger4_c"
+        do im = 1, size(ms)
+            do in_ = 1, size(ns)
+                m = ms(im); n = ns(in_)
+                lda = max(m + 3, 1); ldl = max(m + 5, 1); ldu = 7
+                allocate(a(lda, max(n,1)), a0(lda, max(n,1)), l(ldl, 4), u(ldu, max(n,1)))
+                call random_number(a0); call random_number(l); call random_number(u)
+                a0 = 2.0_dp * a0 - 1.0_dp
+                l  = 2.0_dp * l  - 1.0_dp
+                u  = 2.0_dp * u  - 1.0_dp
+                a = a0
+                call dger4_c(m, n, l, ldl, u, ldu, a, lda)
+                err = 0.0_dp
+                do j = 1, max(n, 1)
+                    do i = 1, lda
+                        expected = a0(i, j)
+                        if (i <= m .and. j <= n) then
+                            do k = 1, 4
+                                expected = expected - l(i, k) * u(k, j)
+                            end do
+                        end if
+                        err = max(err, abs(a(i, j) - expected))
+                    end do
+                end do
+                if (err > tol) then
+                    write(*, '(A,I0,1X,I0,1X,ES12.5)') "FAIL dger4_c ", m, n, err
+                    error stop 1
+                end if
+                deallocate(a, a0, l, u)
+            end do
+        end do
     end subroutine
 
 end program test_rank1_update

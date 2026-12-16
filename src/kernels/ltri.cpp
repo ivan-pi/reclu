@@ -1,0 +1,70 @@
+// Recursive unit-lower triangular solve (B := L^{-1} * B in place) with
+// write-once register-blocked SIMD base-case kernels (NEON / AVX2 / scalar)
+// and DGEMM off-diagonal updates via the portable Fortran BLAS bridge.
+
+#include "reclu_kernels.h"
+#include "lu_kernels.hpp"
+
+#ifndef RECLU_LTRI_XOVER
+#  define RECLU_LTRI_XOVER 0
+#endif
+
+namespace {
+
+// Triangle order at/below which the write-once register-blocked SIMD kernel
+// handles the solve directly without recursion/DGEMM call overhead.
+// Tuned on Apple M2 Pro (bench_ltri_solve): ltri_base_neon reaches 35-42 GF/s
+// across t = 24..44, outperforming early DGEMM recursion.
+constexpr int kLtriBaseNB = 44;
+constexpr int kLtriXover  = RECLU_LTRI_XOVER;
+
+inline int tsplit(int t) {
+    constexpr int k  = 16;
+    constexpr int k2 = k / 2;
+    return (t >= k) ? (((t + k2) / k) * k2) : (t / 2);
+}
+
+void ltri_solve_rec(int t, int r,
+    const double * RECLU_RESTRICT A, int lda,
+    double * RECLU_RESTRICT B, int ldb)
+{
+    if (t <= 1 || r <= 0) return;
+
+    if (t <= kLtriBaseNB) {
+        ltri_base_inline(t, r, A, lda, B, ldb);
+        return;
+    }
+
+    if constexpr (kLtriXover > 0) {
+        if (t >= kLtriXover) {
+            reclu_dtrsm_llnu_f(t, r, A, lda, B, ldb);
+            return;
+        }
+    }
+
+    const int t1 = tsplit(t);
+    const int t2 = t - t1;
+
+    ltri_solve_rec(t1, r, A, lda, B, ldb);
+    reclu_dgemm_nn_f(t2, r, t1, -1.0,
+        A + t1, lda,
+        B, ldb,
+        1.0, B + t1, ldb);
+    ltri_solve_rec(t2, r,
+        A + t1 + static_cast<std::ptrdiff_t>(t1) * lda, lda,
+        B + t1, ldb);
+}
+
+} // namespace
+
+extern "C" void reclu_ltri_base_c(int t, int r,
+    const double *A, int lda, double *B, int ldb)
+{
+    ltri_base_inline(t, r, A, lda, B, ldb);
+}
+
+extern "C" void reclu_ltri_solve(int t, int r,
+    const double *A, int lda, double *B, int ldb)
+{
+    ltri_solve_rec(t, r, A, lda, B, ldb);
+}

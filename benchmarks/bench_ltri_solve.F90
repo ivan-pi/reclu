@@ -26,8 +26,9 @@ program bench_ltri_solve
     !! at ~8 MiB so a batch is long enough to time cleanly, while the refill
     !! stays a plain copy from a few random tiles (see fill_tiled).
     use iso_fortran_env, only: dp => real64, int64
-    use reclu_blas, only: dtrsm, ltri_solve, ltri_solve_blk, &
+    use reclu_blas, only: dtrsm, ltri_solve, ltri_solve_c, ltri_solve_blk, &
         ltri_solve_rank1, ltri_solve_dot, ltri_solve_proc
+    use reclu_fortran, only: reclu_ltri_solve_f
     use reclu_benchmark_utils, only: parse_args, fill_tiled, &
         configure_accelerate_threading
     implicit none
@@ -57,6 +58,8 @@ program bench_ltri_solve
     ! exercises both a ragged base case and one recursion level of the driver.
     call check("dtrsm",            dtrsm_wrap)
     call check("ltri_solve",       ltri_solve)
+    call check("ltri_solve_c",     ltri_solve_c)
+    call check("ltri_solve_f",     reclu_ltri_solve_f)
     call check("ltri_solve_blk",   ltri_solve_blk)
     call check("ltri_solve_rank1", ltri_solve_rank1)
     call check("ltri_solve_dot",   ltri_solve_dot)
@@ -79,6 +82,8 @@ program bench_ltri_solve
 
         call report(n, "dtrsm",            bench(dtrsm_wrap,       n))
         call report(n, "ltri_solve",       bench(ltri_solve,       n))
+        call report(n, "ltri_solve_c",     bench(ltri_solve_c,     n))
+        call report(n, "ltri_solve_f",     bench(reclu_ltri_solve_f, n))
         call report(n, "ltri_solve_blk",   bench(ltri_solve_blk,   n))
         call report(n, "ltri_solve_rank1", bench(ltri_solve_rank1, n))
         call report(n, "ltri_solve_dot",   bench(ltri_solve_dot,   n))

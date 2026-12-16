@@ -9,7 +9,7 @@
 !! the same plot.
 !!
 !! Leading-dimension alignment can be requested through the BENCH_LU_PAD
-!! environment variable: undefined (or empty) means no rounding (lda = n), a
+!! environment variable:  undefined (or empty) means no rounding (lda = n), a
 !! positive integer p rounds lda up to the next multiple of p (so that
 !! mod(lda, p) == 0) for every size. Alignment of the columns is a known source
 !! of measurement bias for SIMD kernels, so exposing it as a deliberate,
@@ -17,8 +17,10 @@
 !! reported instead of hiding in the result.
 program lu_bench
     use iso_fortran_env, only: dp => real64, int64
-    use reclu, only: reclu_lu, reclu_lu_cxx, reclu_lu_flops
+    use iso_c_binding,   only: c_int, c_double
+    use reclu, only: reclu_lu, reclu_lu_flops
     use reclu_recursive, only: reclu_rlu
+    use reclu_fortran, only: reclu_lu_f, reclu_lu_f4, reclu_rlu_f
     use reclu_blas, only: dtrsm, dgemm, ltri_solve
     use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps, &
         fill_tiled, configure_accelerate_threading
@@ -37,6 +39,16 @@ program lu_bench
     ! host association. The per-rep mutated matrix (C for DGEMM, B for DTRSM) is
     ! supplied by bench() as the usual work slice.
     real(dp), allocatable :: gemm_a(:,:), gemm_b(:,:), trsm_a(:,:)
+
+    interface
+        subroutine c_reclu_lu_naive(m, n, a, lda, ipiv, info) bind(c, name="reclu_lu_naive_c")
+            import :: c_int, c_double
+            integer(c_int), value         :: m, n, lda
+            real(c_double), intent(inout) :: a(*)
+            integer(c_int), intent(inout) :: ipiv(*)
+            integer(c_int), intent(out)   :: info
+        end subroutine
+    end interface
 
 #ifdef RECLU_BENCH_HAS_LAPACK
     interface
@@ -96,9 +108,12 @@ program lu_bench
         gemm_flops = 2.0_dp * real(n, dp)**3
         trsm_flops = real(n, dp)**2 * real(n - 1, dp)
 
-        call report(n, lda, "reclu", bench(reclu_lu, n, n, lda, lu_flops))
-        call report(n, lda, "reclu_cxx", bench(reclu_lu_cxx, n, n, lda, lu_flops))
-        call report(n, lda, "reclu_rlu", bench(reclu_rlu_default, n, n, lda, lu_flops))
+        call report(n, lda, "naive_cxx",   bench(reclu_lu_naive_wrap, n, n, lda, lu_flops))
+        call report(n, lda, "reclu_f",     bench(reclu_lu_f,        n, n, lda, lu_flops))
+        call report(n, lda, "reclu_f4",    bench(reclu_lu_f4,       n, n, lda, lu_flops))
+        call report(n, lda, "reclu_rlu_f", bench(reclu_rlu_f_wrap,  n, n, lda, lu_flops))
+        call report(n, lda, "reclu",       bench(reclu_lu,          n, n, lda, lu_flops))
+        call report(n, lda, "reclu_rlu",   bench(reclu_rlu_default, n, n, lda, lu_flops))
 #ifdef RECLU_BENCH_HAS_LAPACK
         call report(n, lda, "dgetrf", bench(dgetrf, n, n, lda, lu_flops, initial_reps=3))
 #endif
@@ -122,12 +137,29 @@ contains
     ! Adapter so reclu_rlu (which carries optional blocksize/threshold knobs)
     ! matches the no-optionals lu_factor_proc interface used by bench(). The
     ! default tuning is used.
+    subroutine reclu_lu_naive_wrap(m, n, a, lda, ipiv, info)
+        integer,  intent(in)    :: m, n, lda
+        real(dp), intent(inout) :: a(lda,*)
+        integer,  intent(inout) :: ipiv(*)
+        integer,  intent(out)   :: info
+        call c_reclu_lu_naive(int(m, c_int), int(n, c_int), a, int(lda, c_int), &
+            ipiv, info)
+    end subroutine
+
     subroutine reclu_rlu_default(m, n, a, lda, ipiv, info)
         integer,  intent(in)    :: m, n, lda
         real(dp), intent(inout) :: a(lda,*)
         integer,  intent(inout) :: ipiv(*)
         integer,  intent(out)   :: info
         call reclu_rlu(m, n, a, lda, ipiv, info)
+    end subroutine
+
+    subroutine reclu_rlu_f_wrap(m, n, a, lda, ipiv, info)
+        integer,  intent(in)    :: m, n, lda
+        real(dp), intent(inout) :: a(lda,*)
+        integer,  intent(inout) :: ipiv(*)
+        integer,  intent(out)   :: info
+        call reclu_rlu_f(m, n, a, lda, ipiv, info)
     end subroutine
 
     ! Adapter presenting a square DGEMM (C := C - A*B, all n-by-n) through the

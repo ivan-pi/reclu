@@ -2,32 +2,23 @@
 
 ## Collecting results across machines
 
-`collect.sh` is a one-shot data-collection harness meant to be handed to anyone
-willing to test the library: it builds reclu, runs the `bench_lu`, `bench_dger`,
-`bench_ltri_solve`, and `bench_idamax`/`bench_idamax_tri` benchmarks, records
-machine and toolchain metadata, and bundles the numeric tables into a single
-`tar.gz` to send back.
-It needs only the build prerequisites (a Fortran compiler, a C++ compiler,
-CMake, and BLAS) — **gnuplot is not required**, since the plots are produced
-later from the collected `.dat` tables.
+`collect.py` is a cross-platform one-shot data-collection harness: it builds
+reclu, runs the standalone benchmarks, records machine and toolchain metadata,
+and bundles the numeric tables into a single `tar.gz` to send back. It needs
+only Python 3 and the build prerequisites (a Fortran compiler, a C++ compiler,
+CMake, and BLAS) — **gnuplot is not required**, since plots are produced later
+from the collected `.dat` tables.
 
 ```sh
 # full sweep (a few minutes)
-./benchmarks/collect.sh
+python3 benchmarks/collect.py
 
 # quick smoke test first
-./benchmarks/collect.sh --quick
-```
-
-`collect.py` is an equivalent harness that also runs on Windows (the shell
-script is POSIX-only). It takes the same options — run
-`python3 benchmarks/collect.py --help` — and additionally supports
-`--run-tests` (build with tests and run ctest) and `--generator` (e.g.
-`--generator Ninja`, the default on Windows):
-
-```sh
 python3 benchmarks/collect.py --quick
 ```
+
+It also supports `--run-tests` (build with tests and run ctest) and
+`--generator` (e.g. `--generator Ninja`, the default on Windows).
 
 It prints the path of an archive named after the architecture and date, e.g.
 `reclu-results-x86_64-linux-20260619.tar.gz`. Inside:
@@ -64,7 +55,7 @@ flags:
   ispc's autodetection — the most capable one for the host. Add
   `--ispc-jbs N` to set the blocked kernel's column block width (JBS).
 
-**Run `./benchmarks/collect.sh --help` to see all available options.**
+**Run `python3 benchmarks/collect.py --help` to see all available options.**
 
 Once results come back, the collected `.dat` files feed straight into the
 gnuplot scripts described below.
@@ -220,34 +211,27 @@ pin the mode (single-threaded by default; the mode set is echoed as a `#` commen
 above the table). Override with `RECLU_BENCH_ACCELERATE_THREADING=multi`. On every
 other backend that call is a compiled-out no-op.
 
-## C++ kernel micro-benchmarks (Google Benchmark)
+## C++ kernel micro-benchmarks
 
-Two C++ drivers use [Google Benchmark](https://github.com/google/benchmark) for
-finer-grained kernel tuning than the Fortran sweeps. They are off by default and
-gated behind `RECLU_BUILD_CXX_BENCH=ON`, which fetches Google Benchmark via
-CMake `FetchContent` (needs internet at configure time):
+Two zero-dependency C++ drivers are built automatically whenever
+`RECLU_BUILD_BENCHMARKS=ON` (e.g. `cmake --preset bench`):
 
 ```sh
-cmake -B build -DRECLU_BUILD_CXX_BENCH=ON -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_CXX_FLAGS="-O3 -march=native"   # -mcpu=native on arm64
-cmake --build build --target bench_kernels bench_pivot
-./build/benchmarks/bench_kernels
-./build/benchmarks/bench_pivot
+cmake --preset bench
+cmake --build --preset bench --target bench_microkernels bench_register_tiles
+./build-bench/benchmarks/bench_microkernels --mode all > microkernels.dat
+./build-bench/benchmarks/bench_register_tiles > register_tiles.dat
+GNUPLOT_LIB=benchmarks gnuplot -c benchmarks/plot_bench_microkernels.gp microkernels.dat
+GNUPLOT_LIB=benchmarks gnuplot -c benchmarks/plot_bench_register_tiles.gp register_tiles.dat
 ```
 
-- `bench_kernels` — the rank-1 update (DGER) register tile, replayed over the LU
-  trailing-update walk; sweeps `(MR, JBS)` tiles against a naive loop and
-  reference BLAS DGER.
-- `bench_pivot` — the partial-pivot search (IDAMAX). Two workloads per kernel: a
-  small-weighted fixed-length **scan** (n = 10…200, the regime the LU recursion
-  actually hits) and an **LU pivot walk** that sums the search over columns of
-  length N…1. Columns compared: the shipped `find_pivot_c`, reference BLAS
-  `idamax`, a scalar reference, and — **only on AArch64** — the NEON `algo_a` /
-  `algo_b` variants at unroll 1…5 (compiled out elsewhere, so on x86 only the
-  scalar / AVX2 / BLAS columns appear). Both report `Gelem/s`.
-
-Standard Google Benchmark flags apply, e.g. `--benchmark_min_time=0.2s`,
-`--benchmark_filter=AlgoA`, or `--benchmark_format=csv` to capture a table.
+- `bench_microkernels` — benchmarks all 6 steps of production `dgetrf` /
+  `reclu_rlu` (`PIVOT_TRI`, `LASWP`, `UPDATE_WALK`, `LTRI`, `PANEL`,
+  `SCHUR_GEMM`) against BLAS/LAPACK.
+- `bench_register_tiles` — sweeps `(RB x NB)` register tiles over the LU
+  trailing-update walk for rank-1 `DGER` and rank-4 `DGER4`.
+- `bench_dgetrs` (Fortran) — benchmarks `reclu_dgetrs` vs LAPACK `DGETRS`
+  across `TRANS = 'N'/'T'` and `nrhs = 1, 2, 4, 8, 16, 32` (`plot_bench_dgetrs.gp`).
 
 ## Julia packages
 

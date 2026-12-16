@@ -1,178 +1,393 @@
-/* Basic correctness tests for reclu_lu.
- *
- * Each factorization is checked by reconstructing P*A from the computed L, U
- * and pivots and comparing against the original matrix. Singular detection and
- * the argument-checking paths are exercised too. Exit code 0 means all passed.
- *
- * Matrices are stored in std::array (fixed size) and passed around as
- * std::span, so the helpers are decoupled from the underlying storage. */
+// C++ public API invariant test suite for reclu.h:
+//   reclu_lu, reclu_rlu, reclu_rlu_tuned, reclu_ltri_solve, reclu_laswp.
 
 #include "reclu.h"
 
 #include <algorithm>
-#include <array>
-#include <cassert>
 #include <cmath>
 #include <cstdio>
-#include <span>
+#include <limits>
+#include <random>
+#include <vector>
 
-static int failures = 0;
+namespace {
 
-static void check(bool ok, const char *name) {
-    std::printf("[%s] %s\n", ok ? "PASS" : "FAIL", name);
-    if (!ok) failures++;
+int g_checks   = 0;
+int g_failures = 0;
+
+void assert_ok(bool ok, const char *label) {
+    ++g_checks;
+    if (!ok) {
+        std::printf("[FAIL] %s\n", label);
+        ++g_failures;
+    }
 }
 
-/* Test matrices are tiny; bound the permutation scratch accordingly. */
-constexpr int kMaxDim = 16;
+using LuFn = void (*)(int, int, double *, int, int *, int *);
 
-/* Max |P*Aorig - L*U| for a column-major m-by-n factorization. L and U are
- * read straight from the packed result and their product is formed on the
- * fly, so no scratch matrices are allocated. */
-static double recon_err(int m, int n, int lda,
-                        std::span<const double> Aorig,
-                        std::span<const double> packed,
-                        std::span<const int> ipiv) {
-    assert(m <= kMaxDim);
+void rlu_bs4(int m, int n, double *A, int lda, int *ipiv, int *info) {
+    reclu_rlu_tuned(m, n, A, lda, ipiv, info, 4, 4);
+}
+
+double mat_norm1(int m, int n, const double *A, int lda) {
+    double best = 0.0;
+    for (int j = 0; j < n; ++j) {
+        double s = 0.0;
+        for (int i = 0; i < m; ++i) s += std::fabs(A[i + j * lda]);
+        best = std::max(best, s);
+    }
+    return best;
+}
+
+void verify_lu(const char *tag, LuFn fn, int m, int n, int lda,
+               const std::vector<double> &Aorig, int expect_info = 0)
+{
+    constexpr double eps = std::numeric_limits<double>::epsilon();
+    constexpr double sentinel = -7.25e30;
     const int mn = std::min(m, n);
 
-    /* Reproduce the row permutation P from the recorded swaps: perm[i] is the
-     * original row that ends up in row i. */
-    std::array<int, kMaxDim> perm{};
-    for (int r = 0; r < m; r++) perm[r] = r;
-    for (int k = 0; k < mn; k++) std::swap(perm[k], perm[ipiv[k] - 1]);
+    std::vector<double> work(static_cast<std::size_t>(lda) * (n + 2), sentinel);
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < m; ++i)
+            work[i + j * lda] = Aorig[i + j * lda];
 
-    double e = 0.0;
-    for (int i = 0; i < m; i++) {
-        for (int j = 0; j < n; j++) {
+    std::vector<int> ipiv(std::max(mn, 1), -99);
+    int info = -99;
+    fn(m, n, work.data(), lda, ipiv.data(), &info);
+
+    char lbl[128];
+    std::snprintf(lbl, sizeof(lbl), "%s %dx%d ld=%d info", tag, m, n, lda);
+    assert_ok(info == expect_info, lbl);
+
+    // Padding untouched
+    bool pad_ok = true;
+    for (int j = 0; j < n + 2 && pad_ok; ++j) {
+        int i0 = (j < n) ? m : 0;
+        for (int i = i0; i < lda; ++i)
+            if (work[i + j * lda] != sentinel) { pad_ok = false; break; }
+    }
+    std::snprintf(lbl, sizeof(lbl), "%s %dx%d ld=%d padding", tag, m, n, lda);
+    assert_ok(pad_ok, lbl);
+    if (mn == 0) return;
+
+    // Pivot bounds + |L(i,j)| <= 1 + 2*eps
+    bool piv_ok = true, l_ok = true, fin_ok = true;
+    for (int k = 0; k < mn; ++k)
+        if (ipiv[k] < k + 1 || ipiv[k] > m) piv_ok = false;
+    for (int j = 0; j < n; ++j)
+        for (int i = 0; i < m; ++i)
+            if (!std::isfinite(work[i + j * lda])) fin_ok = false;
+    for (int j = 0; j < mn; ++j)
+        for (int i = j + 1; i < m; ++i)
+            if (std::fabs(work[i + j * lda]) > 1.0 + 2.0 * eps) l_ok = false;
+
+    std::snprintf(lbl, sizeof(lbl), "%s %dx%d ld=%d bounds/L/finite", tag, m, n, lda);
+    assert_ok(piv_ok && l_ok && fin_ok, lbl);
+    if (!piv_ok || !fin_ok) return;
+
+    // Scaled backward error ||PA - LU||_1 / (max(m,n) * ||A||_1 * eps)
+    std::vector<int> perm(m);
+    for (int i = 0; i < m; ++i) perm[i] = i;
+    for (int k = 0; k < mn; ++k) std::swap(perm[k], perm[ipiv[k] - 1]);
+
+    std::vector<double> diff(static_cast<std::size_t>(m) * n);
+    for (int j = 0; j < n; ++j) {
+        for (int i = 0; i < m; ++i) {
             double lu = 0.0;
-            for (int k = 0; k < mn; k++) {
-                const double lik = (i == k) ? 1.0
-                                 : (i > k)  ? packed[i + k * lda]
-                                            : 0.0;
-                const double ukj = (k <= j) ? packed[k + j * lda] : 0.0;
+            const int kmax = std::min(mn, std::min(i + 1, j + 1));
+            for (int k = 0; k < kmax; ++k) {
+                const double lik = (i == k) ? 1.0 : work[i + k * lda];
+                const double ukj = work[k + j * lda];
                 lu += lik * ukj;
             }
-            const double pa = Aorig[perm[i] + j * lda];
-            e = std::max(e, std::fabs(pa - lu));
+            diff[i + j * m] = Aorig[perm[i] + j * lda] - lu;
         }
     }
-    return e;
+    const double na = mat_norm1(m, n, Aorig.data(), lda);
+    const double nr = mat_norm1(m, n, diff.data(), m);
+    const bool ok_res = (na == 0.0) ? (nr == 0.0)
+        : (nr / (static_cast<double>(std::max(m, n)) * na * eps) <= 50.0);
+    std::snprintf(lbl, sizeof(lbl), "%s %dx%d ld=%d ||PA-LU||_1", tag, m, n, lda);
+    assert_ok(ok_res, lbl);
 }
 
-/* Factor a copy of Aorig (into `work`) and check P*A = L*U with info == 0.
- * When lda > m the rows m..lda-1 of each column are outside the factored block
- * and must be left untouched -- a kernel that writes past row m of its leading
- * dimension would corrupt them. */
-static void check_factor(const char *name, int m, int n, int lda,
-                         std::span<const double> Aorig,
-                         std::span<double> work,
-                         std::span<int> ipiv) {
-    std::copy(Aorig.begin(), Aorig.end(), work.begin());
-    int info = -99;
-    reclu_lu(m, n, work.data(), lda, ipiv.data(), &info);
-    const double err = recon_err(m, n, lda, Aorig,
-                                 std::span<const double>(work), ipiv);
-    bool pad_ok = true;
-    for (int j = 0; j < n && pad_ok; j++)
-        for (int i = m; i < lda; i++)
-            if (work[i + j * lda] != Aorig[i + j * lda]) { pad_ok = false; break; }
-    std::printf("    %s: info=%d  max|P*A - L*U|=%.2e\n", name, info, err);
-    check(info == 0 && err < 1e-12 && pad_ok, name);
+void test_variant(const char *tag, LuFn fn) {
+    std::mt19937 rng(42);
+    std::uniform_real_distribution<double> dist(-1.0, 1.0);
+
+    const int sizes[] = {1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 25, 33, 49, 65};
+    for (int s : sizes) {
+        // Square contiguous & padded
+        for (int pad : {0, 3}) {
+            const int lda = s + pad;
+            std::vector<double> A(static_cast<std::size_t>(lda) * s);
+            for (double &v : A) v = dist(rng);
+            verify_lu(tag, fn, s, s, lda, A);
+        }
+        // Tall & wide
+        if (s <= 33) {
+            const int m = s + 5, n = s, lda = m + 3;
+            std::vector<double> A(static_cast<std::size_t>(lda) * n);
+            for (double &v : A) v = dist(rng);
+            verify_lu(tag, fn, m, n, lda, A);
+        }
+        if (s <= 33) {
+            const int m = s, n = s + 5, lda = m + 1;
+            std::vector<double> A(static_cast<std::size_t>(lda) * n);
+            for (double &v : A) v = dist(rng);
+            verify_lu(tag, fn, m, n, lda, A);
+        }
+    }
+
+    // Singular column sweep + reconstruction
+    {
+        const int n = 19;
+        std::vector<double> base(n * n);
+        for (double &v : base) v = dist(rng);
+        for (int i = 0; i < n; ++i) base[i + i * n] += n;
+
+        std::vector<double> A = base;
+        for (int i = 0; i < n; ++i) A[i + 11 * n] = 0.0;
+        verify_lu(tag, fn, n, n, n, A, /*expect_info=*/12);
+    }
+
+    // Subnormal pivot (sfmin direct-division guard)
+    {
+        const int n = 9;
+        std::vector<double> A(n * n, 0.0);
+        for (int i = 0; i < n; ++i) A[i + i * n] = 1e-315;
+        for (int i = 1; i < n; ++i) A[i] = 0.5e-315;
+        std::vector<int> ipiv(n);
+        int info = -1;
+        fn(n, n, A.data(), n, ipiv.data(), &info);
+        bool ok = (info == 0);
+        for (double v : A) if (!std::isfinite(v)) ok = false;
+        assert_ok(ok, "subnormal sfmin guard");
+    }
+
+    // Argument checks & quick returns
+    {
+        double a = 1.0;
+        int ip = 0, info = -99;
+        fn(-1,  1, &a, 1, &ip, &info); assert_ok(info == -1, "m<0");
+        fn( 1, -1, &a, 1, &ip, &info); assert_ok(info == -2, "n<0");
+        fn( 3,  3, &a, 2, &ip, &info); assert_ok(info == -4, "lda<m");
+        fn( 0,  5, &a, 1, &ip, &info); assert_ok(info ==  0, "m=0");
+        fn( 5,  0, &a, 5, &ip, &info); assert_ok(info ==  0, "n=0");
+    }
 }
+
+void test_ltri_and_laswp_c_api() {
+    std::mt19937 rng(99);
+    std::uniform_real_distribution<double> dist(-1.0, 1.0);
+    const double qnan = std::numeric_limits<double>::quiet_NaN();
+
+    // Test reclu_ltri_solve directly with NaN-poisoned diag/upper/padding
+    for (int t : {1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 25, 33, 64}) {
+        for (int r : {1, 3, 4, 7, 13}) {
+            const int lda = t + 3, ldb = t + 5;
+            std::vector<double> A(lda * t, qnan);
+            for (int j = 0; j < t; ++j)
+                for (int i = j + 1; i < t; ++i)
+                    A[i + j * lda] = dist(rng);
+
+            std::vector<double> B(ldb * r), Bref(ldb * r);
+            for (double &v : B) v = dist(rng);
+            Bref = B;
+
+            for (int j = 0; j < r; ++j)
+                for (int k = 0; k < t - 1; ++k)
+                    for (int i = k + 1; i < t; ++i)
+                        Bref[i + j * ldb] -= A[i + k * lda] * Bref[k + j * ldb];
+
+            reclu_ltri_solve(t, r, A.data(), lda, B.data(), ldb);
+
+            double max_err = 0.0, scale = 1.0;
+            for (int j = 0; j < r; ++j)
+                for (int i = 0; i < t; ++i) {
+                    scale = std::max(scale, std::fabs(Bref[i + j * ldb]));
+                    max_err = std::max(max_err, std::fabs(B[i + j * ldb] - Bref[i + j * ldb]));
+                }
+            const double tol = 100.0 * std::numeric_limits<double>::epsilon() * std::max(t, 8) * scale;
+            assert_ok(std::isfinite(max_err) && max_err <= tol, "reclu_ltri_solve");
+        }
+    }
+
+    // Test reclu_laswp across the 32-column cache-blocking boundary
+    for (int ncol : {0, 1, 7, 31, 32, 33, 64, 65, 97}) {
+        const int m = 19, lda = 23, np = 12;
+        std::vector<double> A(static_cast<std::size_t>(lda) * std::max(ncol, 1));
+        for (std::size_t idx = 0; idx < A.size(); ++idx) A[idx] = static_cast<double>(idx + 1);
+        std::vector<double> Aref = A;
+        std::vector<int> ipiv(np);
+        for (int i = 0; i < np; ++i) ipiv[i] = i + 1 + ((i * 5) % (m - i));
+
+        reclu_laswp(np, ipiv.data(), A.data(), lda, ncol);
+        for (int i = 0; i < np; ++i) {
+            const int ip = ipiv[i] - 1;
+            for (int j = 0; j < ncol; ++j) std::swap(Aref[i + j * lda], Aref[ip + j * lda]);
+        }
+        assert_ok(A == Aref, "reclu_laswp");
+    }
+}
+
+void test_dgetrs_c_api() {
+    std::mt19937 rng(2026);
+    std::uniform_real_distribution<double> dist(-1.0, 1.0);
+    const double sentinel = -7.25e30;
+    const double eps = std::numeric_limits<double>::epsilon();
+
+    // 1. Illegal argument checks (LAPACK DGETRS info codes)
+    {
+        double a = 1.0, b = 1.0;
+        int ipiv = 1, info = 0;
+        reclu_dgetrs('X', 1, 1, &a, 1, &ipiv, &b, 1, &info); assert_ok(info == -1, "dgetrs bad trans");
+        reclu_dgetrs('N', -1, 1, &a, 1, &ipiv, &b, 1, &info); assert_ok(info == -2, "dgetrs n<0");
+        reclu_dgetrs('N', 1, -1, &a, 1, &ipiv, &b, 1, &info); assert_ok(info == -3, "dgetrs nrhs<0");
+        reclu_dgetrs('N', 2, 1, &a, 1, &ipiv, &b, 2, &info); assert_ok(info == -5, "dgetrs lda<n");
+        reclu_dgetrs('N', 2, 1, &a, 2, &ipiv, &b, 1, &info); assert_ok(info == -8, "dgetrs ldb<n");
+        reclu_dgetrs('N', 0, 1, &a, 1, &ipiv, &b, 1, &info); assert_ok(info == 0,  "dgetrs n=0");
+        reclu_dgetrs('N', 1, 0, &a, 1, &ipiv, &b, 1, &info); assert_ok(info == 0,  "dgetrs nrhs=0");
+    }
+
+    // 2. Comprehensive (n, nrhs, trans, stride) residual + padding checks
+    //    Includes stack-vs-heap boundary (n=260 > 256) and BLAS DTRSM crossover.
+    const int sizes[]  = {1, 2, 3, 4, 5, 7, 8, 9, 13, 16, 17, 24, 31, 32, 33, 48, 65, 96, 128, 260};
+    const int nrhss[]  = {1, 2, 3, 4, 5, 7, 8, 9, 16, 33};
+    const char trs[]   = {'N', 'n', 'T', 't', 'C'};
+
+    for (int n : sizes) {
+        const int lda = n + 3;
+        std::vector<double> Aorig(static_cast<std::size_t>(lda) * n, sentinel);
+        for (int j = 0; j < n; ++j)
+            for (int i = 0; i < n; ++i)
+                Aorig[i + static_cast<std::size_t>(j) * lda] = dist(rng);
+        for (int i = 0; i < n; ++i)
+            Aorig[i + static_cast<std::size_t>(i) * lda] += 2.0;
+
+        std::vector<double> LU = Aorig;
+        std::vector<int> ipiv(n);
+        int info = 0;
+        reclu_rlu(n, n, LU.data(), lda, ipiv.data(), &info);
+        assert_ok(info == 0, "dgetrs setup lu");
+
+        // Infinity norm of A (and A^T = 1-norm of A)
+        double normA_inf = 0.0, normA_1 = 0.0;
+        for (int i = 0; i < n; ++i) {
+            double rsum = 0.0, csum = 0.0;
+            for (int j = 0; j < n; ++j) {
+                rsum += std::fabs(Aorig[i + static_cast<std::size_t>(j) * lda]);
+                csum += std::fabs(Aorig[j + static_cast<std::size_t>(i) * lda]);
+            }
+            normA_inf = std::max(normA_inf, rsum);
+            normA_1   = std::max(normA_1, csum);
+        }
+
+        for (int nrhs : nrhss) {
+            // Keep runtime snappy on n=260 while still hitting both SIMD and BLAS paths
+            if (n >= 128 && (nrhs == 3 || nrhs == 5 || nrhs == 7 || nrhs == 9)) continue;
+            const int ldb = n + 5;
+            std::vector<double> B0(static_cast<std::size_t>(ldb) * nrhs, sentinel);
+            for (int r = 0; r < nrhs; ++r)
+                for (int i = 0; i < n; ++i)
+                    B0[i + static_cast<std::size_t>(r) * ldb] = dist(rng);
+
+            for (char tr : trs) {
+                if (n >= 65 && (tr == 'n' || tr == 't' || tr == 'C')) continue;
+                std::vector<double> X = B0;
+                reclu_dgetrs(tr, n, nrhs, LU.data(), lda, ipiv.data(), X.data(), ldb, &info);
+                assert_ok(info == 0, "dgetrs info");
+
+                // Padding untouched
+                bool pad_ok = true;
+                for (int r = 0; r < nrhs && pad_ok; ++r)
+                    for (int i = n; i < ldb; ++i)
+                        if (X[i + static_cast<std::size_t>(r) * ldb] != sentinel) pad_ok = false;
+                assert_ok(pad_ok, "dgetrs padding");
+
+                // Compute max column-wise backward residual ||op(A)*x - b||_inf
+                const bool is_n = (tr == 'N' || tr == 'n');
+                const double nA = is_n ? normA_inf : normA_1;
+                double worst = 0.0;
+                for (int r = 0; r < nrhs; ++r) {
+                    double nx = 0.0, nb = 0.0, nr_err = 0.0;
+                    for (int i = 0; i < n; ++i) {
+                        nx = std::max(nx, std::fabs(X[i + static_cast<std::size_t>(r) * ldb]));
+                        nb = std::max(nb, std::fabs(B0[i + static_cast<std::size_t>(r) * ldb]));
+                        double ax = 0.0;
+                        if (is_n) {
+                            for (int j = 0; j < n; ++j)
+                                ax += Aorig[i + static_cast<std::size_t>(j) * lda]
+                                    * X[j + static_cast<std::size_t>(r) * ldb];
+                        } else {
+                            for (int j = 0; j < n; ++j)
+                                ax += Aorig[j + static_cast<std::size_t>(i) * lda]
+                                    * X[j + static_cast<std::size_t>(r) * ldb];
+                        }
+                        nr_err = std::max(nr_err, std::fabs(ax - B0[i + static_cast<std::size_t>(r) * ldb]));
+                    }
+                    const double denom = (nA * nx + nb) * static_cast<double>(std::max(n, 4)) * eps;
+                    worst = std::max(worst, nr_err / std::max(denom, 1e-300));
+                }
+                assert_ok(std::isfinite(worst) && worst <= 50.0, "dgetrs residual");
+            }
+        }
+    }
+
+    // 3. Subnormal diagonal (exercises sfmin scalar IEEE fallback)
+    {
+        const int n = 8, nrhs = 4;
+        const double tiny = 1e-310;
+        std::vector<double> A(n * n, 0.0), B(n * nrhs);
+        for (int i = 0; i < n; ++i) A[i + i * n] = tiny;
+        for (int r = 0; r < nrhs; ++r)
+            for (int i = 0; i < n; ++i)
+                B[i + r * n] = tiny * static_cast<double>(i + 1 + r);
+        std::vector<double> LU = A;
+        std::vector<int> ipiv(n);
+        int info = 0;
+        reclu_lu(n, n, LU.data(), n, ipiv.data(), &info);
+        assert_ok(info == 0, "dgetrs subnormal lu");
+
+        for (char tr : {'N', 'T'}) {
+            std::vector<double> X = B;
+            reclu_dgetrs(tr, n, nrhs, LU.data(), n, ipiv.data(), X.data(), n, &info);
+            assert_ok(info == 0, "dgetrs subnormal info");
+            double max_err = 0.0;
+            for (int r = 0; r < nrhs; ++r)
+                for (int i = 0; i < n; ++i)
+                    max_err = std::max(max_err, std::fabs(X[i + r * n] - static_cast<double>(i + 1 + r)));
+            assert_ok(std::isfinite(max_err) && max_err <= 1e-12, "dgetrs subnormal accuracy");
+        }
+    }
+
+    // 4. NaN-diagonal pivot tie-breaking (diagonal row wins when diag is NaN)
+    {
+        const int n = 10;
+        std::vector<double> A(n * n, 0.0);
+        for (int i = 0; i < n; ++i) A[i + i * n] = 2.0;
+        A[4 + 4 * n] = std::numeric_limits<double>::quiet_NaN();
+        A[7 + 4 * n] = 5.0; // finite subdiagonal entry must NOT beat NaN diagonal
+        std::vector<int> ipiv(n);
+        int info = 0;
+        reclu_lu(n, n, A.data(), n, ipiv.data(), &info);
+        assert_ok(ipiv[4] == 5, "lu NaN diagonal keeps row k");
+    }
+}
+
+} // namespace
 
 int main() {
-    /* Square matrix that requires pivoting. */
-    {
-        constexpr int m = 3, n = 3, lda = 3;
-        std::array<double, 9> Aorig{2, 4, -2,  1, -6, 7,  1, 0, 2};
-        std::array<double, 9> work{};
-        std::array<int, 3> ipiv{};
-        check_factor("3x3", m, n, lda, Aorig, work, ipiv);
-    }
-    /* Tall (more rows than columns). */
-    {
-        constexpr int m = 4, n = 2, lda = 4;
-        std::array<double, 8> Aorig{4, 3, 2, 1,  1, 5, 9, 2};
-        std::array<double, 8> work{};
-        std::array<int, 2> ipiv{};
-        check_factor("4x2 tall", m, n, lda, Aorig, work, ipiv);
-    }
-    /* Wide (more columns than rows). */
-    {
-        constexpr int m = 2, n = 5, lda = 2;
-        std::array<double, 10> Aorig{1, 6, 2, 7, 3, 8, 4, 9, 5, 10};
-        std::array<double, 10> work{};
-        std::array<int, 2> ipiv{};
-        check_factor("2x5 wide", m, n, lda, Aorig, work, ipiv);
-    }
-    /* Identity should factor with no interchanges and info = 0. */
-    {
-        constexpr int m = 3, n = 3, lda = 3;
-        std::array<double, 9> Aorig{1, 0, 0,  0, 1, 0,  0, 0, 1};
-        std::array<double, 9> work{};
-        std::array<int, 3> ipiv{};
-        check_factor("3x3 identity", m, n, lda, Aorig, work, ipiv);
-    }
+    test_variant("reclu_lu",        reclu_lu);
+    test_variant("reclu_rlu",       reclu_rlu);
+    test_variant("reclu_rlu_bs4",   rlu_bs4);
+    test_ltri_and_laswp_c_api();
+    test_dgetrs_c_api();
 
-    /* Odd extents (not a multiple of any SIMD lane width) with a contiguous
-     * leading dimension, so the kernels run a non-trivial scalar remainder. */
-    {
-        constexpr int m = 7, n = 5, lda = 7;
-        std::array<double, lda * n> Aorig{};
-        for (int j = 0; j < n; j++)
-            for (int i = 0; i < lda; i++)
-                Aorig[i + j * lda] = (i == j ? 10.0 : 0.0) + ((3 * i + 5 * j) % 11) + 1;
-        std::array<double, lda * n> work{};
-        std::array<int, std::min(m, n)> ipiv{};
-        check_factor("7x5 odd", m, n, lda, Aorig, work, ipiv);
-    }
-
-    /* Padded leading dimension (lda > m): the sub-block layout a blocked driver
-     * or a caller factoring a leading sub-matrix would pass. The tail rows
-     * m..lda-1 carry a sentinel that check_factor verifies stays untouched. */
-    {
-        constexpr int m = 5, n = 4, lda = 8;
-        std::array<double, lda * n> Aorig{};
-        for (auto &v : Aorig) v = -7e30;            /* sentinel for padding rows */
-        for (int j = 0; j < n; j++)
-            for (int i = 0; i < m; i++)
-                Aorig[i + j * lda] = (i == j ? 8.0 : 0.0) + ((2 * i + 7 * j) % 13) + 1;
-        std::array<double, lda * n> work{};
-        std::array<int, std::min(m, n)> ipiv{};
-        check_factor("5x4 lda=8", m, n, lda, Aorig, work, ipiv);
-    }
-
-    /* Singular: column 1 is entirely zero, so the step-2 pivot is exactly zero
-     * regardless of how the trailing update rounds. (A cancellation case such
-     * as col1 == col0 only cancels to an exact zero without FMA contraction;
-     * the FMA-based ISPC kernel leaves a ~1e-16 residual, which is correct but
-     * would not be flagged as a zero pivot.) */
-    {
-        constexpr int m = 3, n = 3, lda = 3;
-        std::array<double, 9> A{1, 2, 3,  0, 0, 0,  4, 5, 6};
-        std::array<int, 3> ipiv{};
-        int info = -99;
-        reclu_lu(m, n, A.data(), lda, ipiv.data(), &info);
-        check(info == 2, "singular info=2");
-    }
-
-    /* Argument checking. */
-    {
-        std::array<double, 1> A{1.0};
-        std::array<int, 1> ipiv{};
-        int info = -99;
-        reclu_lu(-1, 1, A.data(), 1, ipiv.data(), &info); check(info == -1, "m<0 -> info=-1");
-        reclu_lu(1, -1, A.data(), 1, ipiv.data(), &info); check(info == -2, "n<0 -> info=-2");
-        reclu_lu(3,  3, A.data(), 2, ipiv.data(), &info); check(info == -4, "lda<m -> info=-4");
-        reclu_lu(0,  5, A.data(), 1, ipiv.data(), &info); check(info ==  0, "m=0 quick return");
-        reclu_lu(5,  0, A.data(), 5, ipiv.data(), &info); check(info ==  0, "n=0 quick return");
-    }
-
-    if (failures == 0) {
-        std::printf("\nAll tests passed.\n");
+    if (g_failures == 0) {
+        std::printf("ALL C++ API INVARIANT TESTS PASSED (%d checks).\n", g_checks);
         return 0;
     }
-    std::printf("\n%d test(s) FAILED.\n", failures);
+    std::printf("%d of %d C++ API checks FAILED.\n", g_failures, g_checks);
     return 1;
 }

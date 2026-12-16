@@ -1,22 +1,48 @@
-# Plans and open design questions
+# Plans and Open Design Questions
 
-Deferred design decisions, kept here so the rationale is not lost between
-revisions.
+Deferred design decisions and future work, kept here so rationale is preserved
+across revisions.
+
+## Near-Term / API Hygiene
 
 - **XERBLA on invalid arguments.** The checked entry points (`reclu_lu`,
-  `reclu_rlu`, `reclu_relapack_dgetrf`, C++ `reclu_lu`) validate `m`, `n`, `lda`
-  and return a negative `info` (LAPACK's negated argument position). Reference
-  LAPACK instead calls `XERBLA`, which prints and stops. We may want to route the
-  invalid-argument case through `XERBLA` so the drop-ins are fully behaviour-
-  compatible and applications overriding `XERBLA` see reclu participate. This
-  adds an external symbol, so make it opt-in / dependency-free-friendly, and
-  decide how it interacts with `RECLU_EXPORT_LAPACK_SYMBOLS` (bare names should
-  likely use the bare `XERBLA`).
+  `reclu_rlu`, `reclu_dgetrs`, drop-ins) validate dimensions and return a
+  negative `info` (LAPACK's negated argument position), whereas reference
+  LAPACK also calls `XERBLA`. Routing invalid arguments through an opt-in
+  `XERBLA` hook (especially under `RECLU_EXPORT_LAPACK_SYMBOLS=ON`) would make
+  drop-in behavior 100% compatible without adding a mandatory external symbol.
+- **Internal kernel exposure.** `reclu_lu_nocheck` is currently `public` in
+  `reclu.F90` for sibling drivers; consider moving it into a submodule or
+  documenting it explicitly as an advanced unchecked entry point.
+- **Upstream LAPACK test suite.** Run the full LAPACK `xlintstd` double-precision
+  linear-equation test suite against `reclu_dgetrf` / `reclu_dgetrs` under
+  `RECLU_EXPORT_LAPACK_SYMBOLS=ON`.
+- **AVX2 `dgetrs` transpose parity.** Mirror the 4-pivot-blocked
+  RHS-in-SIMD-lanes `TRANS='T'` kernel from `dgetrs_neon.hpp` into
+  `dgetrs_avx2.hpp` once benchmarked on x86-64 hardware.
 
-- **Internal kernel exposure / submodules.** `reclu_lu_nocheck` is declared
-  `public` only so the sibling drivers (`reclu_recursive`, `reclu_relapack`) can
-  reach the hot base-case path; it is not currently advertised as public API.
-  Move it into a submodule (or a shared private module) so the no-check path can
-  be shared without exporting it from the public interface. Alternatively, keep
-  it public as a supported (if unconventional) entry point for callers willing to
-  skip argument checking on the hot path.
+## Performance & Portability Roadmap
+
+- **Multithreading (OpenMP tasking).** Single-core peak throughput is the
+  current target. Scaling to large matrices (`n >= 512`) requires OpenMP tasking
+  across the recursive panel/Schur updates while pinning nested BLAS `DGEMM`
+  calls to single-threaded execution (via link-time sequential BLAS or local
+  thread-count APIs such as `mkl_set_num_threads_local` / OpenBLAS controls).
+- **Runtime ISA dispatch & wider SIMD.** SIMD paths (NEON, AVX2/FMA, scalar)
+  are currently selected at compile time (`RECLU_ARCH`). Adding runtime dispatch
+  (e.g. AVX2 vs. AVX-512 on x86-64, NEON vs. SVE2 on AArch64) would allow a
+  single portable binary to run peak micro-kernels on heterogeneous hosts.
+- **Optional verbose / trace mode.** An opt-in, branch-predicted-off diagnostic
+  mode (similar to oneMKL Verbose Mode) that logs routine calls, matrix shapes,
+  leading dimensions, and pointer alignments for performance debugging.
+- **Hardware performance counters.** Add optional cycle/stall instrumentation
+  (e.g. LIKWID or `lemire/counters`) to micro-benchmarks for deeper L1/L2/pipeline
+  analysis.
+
+## Compiler Notes
+
+- **Intel `ifx` and `maxloc` on zero-sized arrays.** Without
+  `-standard-semantics`, `ifx` may return an undefined index from
+  `maxloc(abs(a), dim=1)` when `size(a) == 0`. `reclu_pivot_kernels.F90` guards
+  this explicitly (`if (n < 1) return`) so `-standard-semantics` is not forced
+  globally.

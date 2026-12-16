@@ -133,6 +133,32 @@ contains
         res = find_pivot(x, size(x))
         if (res /= 1) error stop 20
 
+        ! Sweep all lengths 1..65 with max placed at every lane + tie-breaking
+        block
+            integer :: len, pos
+            do len = 1, 65
+                if (allocated(x)) deallocate(x)
+                allocate(x(len))
+                x = 1.0_dp
+                ! Earliest tie wins across all equal values
+                res = find_pivot(x, len)
+                if (res /= 1) error stop 101
+                ! Sweep single strict maximum across start/middle/end positions
+                do pos = 1, len, max(1, len / 7)
+                    x = 0.5_dp
+                    x(pos) = -2.0_dp
+                    if (pos < len) x(len) = 2.0_dp   ! tie at tail: earlier pos must win
+                    res = find_pivot(x, len)
+                    if (res /= pos) error stop 102
+                end do
+                ! Subnormal values must not flush to zero
+                x = 1.0e-316_dp
+                x(len) = -5.0e-316_dp
+                res = find_pivot(x, len)
+                if (res /= len) error stop 103
+            end do
+        end block
+
         ! Random test against the maxloc reference
         if (allocated(x)) deallocate(x)
         allocate(x(100))

@@ -36,7 +36,7 @@ if (!exists("outfile")) {
 # Override from the command line, e.g.
 #   gnuplot -e "strategies='dtrsm ltri_solve'" -c plot_bench_ltri_solve.gp ...
 if (!exists("strategies")) {
-    strategies = "dtrsm ltri_solve ltri_solve_blk ltri_solve_rank1 ltri_solve_dot"
+    strategies = "dtrsm ltri_solve ltri_solve_c ltri_solve_f ltri_solve_blk ltri_solve_rank1 ltri_solve_dot"
 }
 
 load "palette.gp"   # per-strategy line colors (set GNUPLOT_LIB=benchmarks; see README)
@@ -51,6 +51,7 @@ set title "Unit-lower triangular solve: L X = B strategies"
 set xlabel "n (triangle order, r = n RHS)"
 set ylabel ylabel
 set logscale x 10
+#set logscale y
 set grid xtics ytics
 # variant names contain underscores; noenhanced stops them becoming subscripts
 set key top left noenhanced

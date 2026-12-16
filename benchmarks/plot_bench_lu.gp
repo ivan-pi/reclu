@@ -35,7 +35,7 @@ if (!exists("outfile")) {
 # e.g. gnuplot -e "strategies='reclu dgetrf'" -c plot_bench_lu.gp lu.dat
 # dgemm/dtrsm are the level-3 BLAS upper bounds (cf. plot them as ceilings).
 if (!exists("strategies")) {
-    strategies = "reclu reclu_cxx reclu_rlu dgetrf dgemm dtrsm LinearAlgebra RF_generic_lufact RecursiveFactorization"
+    strategies = "naive_cxx reclu_f reclu_f4 reclu_rlu_f reclu reclu_cxx reclu_rlu dgetrf dgemm dtrsm LinearAlgebra RF_generic_lufact RecursiveFactorization"
 }
 
 load "palette.gp"   # per-strategy line colors (set GNUPLOT_LIB=benchmarks; see README)
