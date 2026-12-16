@@ -86,8 +86,6 @@ RECLU_ENABLE_OPENMP=ON OMP_NUM_THREADS=4 ./test/run_lapack_xlintstd.sh
 | `RECLU_ENABLE_OPENMP` | `OFF` | Enable OpenMP 5.1 task-DAG parallelization in `reclu_rlu`. |
 | `RECLU_ENABLE_LTO` | `OFF` | Enable interprocedural / link-time optimization if supported. |
 | `RECLU_ENABLE_ASAN` | `OFF` | Enable ASan + UBSan on C++ kernels (GCC/Clang). |
-| `RECLU_PANEL_BACKEND` | `cpp` | Panel backend for `reclu_lu`: `cpp` (default) or `fortran` (study path). |
-| `RECLU_RANK1_KERNEL` | `dger_c` | Rank-1 kernel for `RECLU_PANEL_BACKEND=fortran` (`dger_c`, `dger_blas`, `dger_dc`, `dger_nested`, `dger_col`, `dger_forall`). |
 | `RECLU_USE_DGER_C` | `ON` | Use SIMD `dger4`/`dger` kernels inside C++ `panel_lu`. |
 | `RECLU_USE_ISPC` / `RECLU_USE_VECTORCLASS` | `OFF` | Enable experimental ISPC / VCL update kernels under `experiments/`. |
 

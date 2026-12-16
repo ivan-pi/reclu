@@ -71,8 +71,11 @@ inline void scale_subcol_inv(int len, double * RECLU_RESTRICT col,
 
 inline void scale_subcol(int len, double * RECLU_RESTRICT col, double akk) {
     constexpr double sfmin = std::numeric_limits<double>::min();
-    const double inv = 1.0 / ((std::fabs(akk) >= sfmin) ? akk : 1.0);
-    scale_subcol_inv(len, col, akk, inv);
+    if (RECLU_LIKELY(std::fabs(akk) >= sfmin)) {
+        scale_subcol_inv(len, col, akk, 1.0 / akk);
+    } else {
+        for (int i = 0; i < len; ++i) col[i] /= akk;
+    }
 }
 
 #if defined(RECLU_USE_ISPC) || defined(RECLU_USE_VECTORCLASS) || !defined(RECLU_USE_DGER_C)

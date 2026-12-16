@@ -10,9 +10,11 @@
 #include "reclu_kernels.h"
 #include "isa.hpp"
 
-// --- Pivot search -----------------------------------------------------------
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+
+// --- Pivot search -----------------------------------------------------------
 
 inline int32_t find_pivot_scalar(const double* RECLU_RESTRICT a, int32_t n) {
     if (n < 1) return 0;
@@ -30,8 +32,6 @@ inline int32_t find_pivot_scalar(const double* RECLU_RESTRICT a, int32_t n) {
 }
 
 // --- Trailing updates (DGER / DGER4 / fused update+pivot) -------------------
-#include <cmath>
-#include <cstddef>
 
 inline void dger_fallback_kernel(int m, int n,
     const double * RECLU_RESTRICT x,
@@ -128,23 +128,6 @@ inline int dger4_first_strip_pivot_scalar(int m, int n,
 }
 
 // --- Unit-lower triangular solve (LTRI) -------------------------------------
-#include <cstddef>
-
-inline void ltri_small_panel_scalar(int jb, int nrhs,
-    const double * RECLU_RESTRICT L, int lda,
-    double * RECLU_RESTRICT U, int ldb)
-{
-    if (jb <= 1 || nrhs <= 0) return;
-    for (int j = 0; j < nrhs; ++j) {
-        double * RECLU_RESTRICT u = U + static_cast<std::ptrdiff_t>(j) * ldb;
-        for (int i = 1; i < jb; ++i) {
-            double s = u[i];
-            for (int k = 0; k < i; ++k)
-                s -= L[i + static_cast<std::ptrdiff_t>(k) * lda] * u[k];
-            u[i] = s;
-        }
-    }
-}
 
 inline void ltri_base_scalar(int t, int r,
     const double * RECLU_RESTRICT A, int lda,
@@ -162,8 +145,37 @@ inline void ltri_base_scalar(int t, int r,
     }
 }
 
+inline void ltri_small_panel_scalar(int jb, int nrhs,
+    const double * RECLU_RESTRICT L, int lda,
+    double * RECLU_RESTRICT U, int ldb)
+{
+    ltri_base_scalar(jb, nrhs, L, lda, U, ldb);
+}
+
+// Exact ragged tail (1..3 remaining rows) shared by NEON & AVX2 ltri_strip.
+template <int NB>
+inline void ltri_tail_scalar(int t, int i0,
+    const double * RECLU_RESTRICT A, int lda,
+    double * RECLU_RESTRICT Bs, int ldb)
+{
+    for (int row = i0; row < t; ++row) {
+        double s[NB];
+        RECLU_FULL_UNROLL
+        for (int j = 0; j < NB; ++j)
+            s[j] = Bs[row + static_cast<std::ptrdiff_t>(j) * ldb];
+        for (int k = 0; k < row; ++k) {
+            const double lrk = A[row + static_cast<std::ptrdiff_t>(k) * lda];
+            RECLU_FULL_UNROLL
+            for (int j = 0; j < NB; ++j)
+                s[j] -= lrk * Bs[k + static_cast<std::ptrdiff_t>(j) * ldb];
+        }
+        RECLU_FULL_UNROLL
+        for (int j = 0; j < NB; ++j)
+            Bs[row + static_cast<std::ptrdiff_t>(j) * ldb] = s[j];
+    }
+}
+
 // --- LU triangular solve (DGETRS) -------------------------------------------
-#include <cstddef>
 
 // Portable scalar LU triangular solve (also used as exact IEEE fallback when
 // any diagonal |U(k,k)| < sfmin so 1.0/U(k,k) could overflow).

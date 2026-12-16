@@ -8,29 +8,11 @@
 module reclu_blas_bridge
     use, intrinsic :: iso_c_binding, only: c_int, c_double
     use, intrinsic :: iso_fortran_env, only: dp => real64
+    use reclu_blas, only: dgemm, dtrsm
     implicit none
     private
 
     interface
-        subroutine dgemm(transa, transb, m, n, k, alpha, a, lda, b, ldb, &
-                beta, c, ldc)
-            import :: dp
-            character, intent(in)    :: transa, transb
-            integer,   intent(in)    :: m, n, k, lda, ldb, ldc
-            real(dp),  intent(in)    :: alpha, beta
-            real(dp),  intent(in)    :: a(lda, *), b(ldb, *)
-            real(dp),  intent(inout) :: c(ldc, *)
-        end subroutine dgemm
-
-        subroutine dtrsm(side, uplo, transa, diag, m, n, alpha, a, lda, b, ldb)
-            import :: dp
-            character, intent(in)    :: side, uplo, transa, diag
-            integer,   intent(in)    :: m, n, lda, ldb
-            real(dp),  intent(in)    :: alpha
-            real(dp),  intent(in)    :: a(lda, *)
-            real(dp),  intent(inout) :: b(ldb, *)
-        end subroutine dtrsm
-
 #ifdef RECLU_HAS_LAPACK
         subroutine dlaswp(n, a, lda, k1, k2, ipiv, incx)
             import :: dp
@@ -61,16 +43,6 @@ contains
             real(alpha, dp), a, int(lda), b, int(ldb), &
             real(beta, dp), c, int(ldc))
     end subroutine reclu_dgemm_nn_f
-
-    subroutine reclu_dtrsm_llnu_f(m, n, a, lda, b, ldb) &
-            bind(c, name="reclu_dtrsm_llnu_f")
-        integer(c_int), value         :: m, n, lda, ldb
-        real(c_double), intent(in)    :: a(lda, *)
-        real(c_double), intent(inout) :: b(ldb, *)
-
-        call dtrsm('L', 'L', 'N', 'U', int(m), int(n), 1.0_dp, &
-            a, int(lda), b, int(ldb))
-    end subroutine reclu_dtrsm_llnu_f
 
     subroutine reclu_dtrsm_l_f(uplo_upper, trans_t, diag_unit, &
             m, n, a, lda, b, ldb) bind(c, name="reclu_dtrsm_l_f")

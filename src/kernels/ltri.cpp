@@ -37,7 +37,7 @@ void ltri_solve_rec(int t, int r,
 
     if constexpr (kLtriXover > 0) {
         if (t >= kLtriXover) {
-            reclu_dtrsm_llnu_f(t, r, A, lda, B, ldb);
+            reclu_dtrsm_l_f(0, 0, 1, t, r, A, lda, B, ldb);
             return;
         }
     }

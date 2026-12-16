@@ -55,11 +55,6 @@ void reclu_dgemm_nn_f(int m, int n, int k,
 /* Reverse-order cache-blocked row interchange (i = np-1 down to 0). */
 void reclu_laswp_rev(int np, const int *ipiv, double *A, int lda, int ncol);
 
-/* B := L^{-1} * B  via vendor BLAS DTRSM('L','L','N','U', alpha=1). */
-void reclu_dtrsm_llnu_f(int m, int n,
-                        const double *A, int lda,
-                        double *B, int ldb);
-
 /* General left-side vendor BLAS DTRSM('L', uplo, trans, diag, alpha=1):
  *   uplo_upper: 0 -> 'L', 1 -> 'U'
  *   trans_t   : 0 -> 'N', 1 -> 'T'

@@ -34,18 +34,6 @@ option(RECLU_ENABLE_ASAN "Enable ASan/UBSan on C++ kernels (GCC/Clang)" OFF)
 # Optional OpenMP task parallelism in recursive LU (src/kernels/rlu.cpp).
 option(RECLU_ENABLE_OPENMP "Enable OpenMP task parallelism in recursive LU" OFF)
 
-# Panel backend for Fortran reclu_lu:
-#   cpp       Unified C++ register-blocked SIMD panel LU (default, fastest)
-#   fortran   Legacy Fortran outer loop calling RECLU_RANK1_KERNEL (for Fortran studies)
-set(RECLU_PANEL_BACKEND "cpp" CACHE STRING
-    "Panel LU backend for Fortran reclu_lu (cpp, fortran)")
-set_property(CACHE RECLU_PANEL_BACKEND PROPERTY STRINGS cpp fortran)
-
-# Compile-time rank-1 trailing-update kernel used when RECLU_PANEL_BACKEND=fortran
-# (also benchmarked by bench_dger).
-set(RECLU_RANK1_KERNEL "dger_c" CACHE STRING
-    "Rank-1 trailing-update kernel for Fortran study panel (dger_c, dger_blas, dger_dc, dger_nested, dger_col, dger_forall; dger_ispc requires RECLU_USE_ISPC)")
-
 # Direct base-case kernel for Fortran ltri_solve reference variants.
 set(RECLU_LTRI_KERNEL "ltri_solve_c" CACHE STRING
     "Direct base-case kernel for ltri_solve (ltri_solve_c, ltri_solve_rank1, ltri_solve_dot)")

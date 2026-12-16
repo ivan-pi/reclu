@@ -291,12 +291,15 @@ inline void dgetrs_solve_lanes_neon(int n, const double * RECLU_RESTRICT A, int 
     }
     for (int k = kb; k < n; ++k) {
         const double *ck = col(k);
+        float64x2_t vk[G];
+        RECLU_FULL_UNROLL
+        for (int g = 0; g < G; ++g) vk[g] = vld1q_f64(row(k) + 2 * g);
         for (int i = k + 1; i < n; ++i) {
             const float64x2_t f = vdupq_n_f64(ck[i]);
             RECLU_FULL_UNROLL
             for (int g = 0; g < G; ++g) {
                 vst1q_f64(row(i) + 2 * g,
-                    vfmsq_f64(vld1q_f64(row(i) + 2 * g), f, vld1q_f64(row(k) + 2 * g)));
+                    vfmsq_f64(vld1q_f64(row(i) + 2 * g), f, vk[g]));
             }
         }
     }
@@ -521,7 +524,9 @@ inline void dgetrs_solve_lanes_t_neon(int n, const double * RECLU_RESTRICT A, in
         const double *c0 = col(kb + 0), *c1 = col(kb + 1),
                      *c2 = col(kb + 2), *c3 = col(kb + 3);
         float64x2_t acc[4][G];
-        dgetrs_dot4_lanes_neon<G>(X, c0, c1, c2, c3, 0, kb, acc);
+        if (kb > 0) {
+            dgetrs_dot4_lanes_neon<G>(X, c0, c1, c2, c3, 0, kb, acc);
+        }
 
         const float64x2_t i0 = vdupq_n_f64(inv[kb + 0]), i1 = vdupq_n_f64(inv[kb + 1]),
                           i2 = vdupq_n_f64(inv[kb + 2]), i3 = vdupq_n_f64(inv[kb + 3]);
@@ -532,10 +537,20 @@ inline void dgetrs_solve_lanes_t_neon(int n, const double * RECLU_RESTRICT A, in
 
         RECLU_FULL_UNROLL
         for (int g = 0; g < G; ++g) {
-            float64x2_t y0 = vmulq_f64(vsubq_f64(vld1q_f64(row(kb + 0) + 2 * g), acc[0][g]), i0);
-            float64x2_t y1 = vmulq_f64(vfmsq_f64(vsubq_f64(vld1q_f64(row(kb + 1) + 2 * g), acc[1][g]), u01, y0), i1);
-            float64x2_t y2 = vmulq_f64(vfmsq_f64(vfmsq_f64(vsubq_f64(vld1q_f64(row(kb + 2) + 2 * g), acc[2][g]), u02, y0), u12, y1), i2);
-            float64x2_t y3 = vmulq_f64(vfmsq_f64(vfmsq_f64(vfmsq_f64(vsubq_f64(vld1q_f64(row(kb + 3) + 2 * g), acc[3][g]), u03, y0), u13, y1), u23, y2), i3);
+            float64x2_t b0 = vld1q_f64(row(kb + 0) + 2 * g);
+            float64x2_t b1 = vld1q_f64(row(kb + 1) + 2 * g);
+            float64x2_t b2 = vld1q_f64(row(kb + 2) + 2 * g);
+            float64x2_t b3 = vld1q_f64(row(kb + 3) + 2 * g);
+            if (kb > 0) {
+                b0 = vsubq_f64(b0, acc[0][g]);
+                b1 = vsubq_f64(b1, acc[1][g]);
+                b2 = vsubq_f64(b2, acc[2][g]);
+                b3 = vsubq_f64(b3, acc[3][g]);
+            }
+            float64x2_t y0 = vmulq_f64(b0, i0);
+            float64x2_t y1 = vmulq_f64(vfmsq_f64(b1, u01, y0), i1);
+            float64x2_t y2 = vmulq_f64(vfmsq_f64(vfmsq_f64(b2, u02, y0), u12, y1), i2);
+            float64x2_t y3 = vmulq_f64(vfmsq_f64(vfmsq_f64(vfmsq_f64(b3, u03, y0), u13, y1), u23, y2), i3);
             vst1q_f64(row(kb + 0) + 2 * g, y0);
             vst1q_f64(row(kb + 1) + 2 * g, y1);
             vst1q_f64(row(kb + 2) + 2 * g, y2);
@@ -581,7 +596,9 @@ inline void dgetrs_solve_lanes_t_neon(int n, const double * RECLU_RESTRICT A, in
         const double *c0 = col(k0 + 0), *c1 = col(k0 + 1),
                      *c2 = col(k0 + 2), *c3 = col(k0 + 3);
         float64x2_t acc[4][G];
-        dgetrs_dot4_lanes_neon<G>(X, c0, c1, c2, c3, k0 + 4, n, acc);
+        if (k0 + 4 < n) {
+            dgetrs_dot4_lanes_neon<G>(X, c0, c1, c2, c3, k0 + 4, n, acc);
+        }
 
         const float64x2_t l32 = vdupq_n_f64(c2[k0 + 3]);
         const float64x2_t l31 = vdupq_n_f64(c1[k0 + 3]), l21 = vdupq_n_f64(c1[k0 + 2]);
@@ -590,10 +607,20 @@ inline void dgetrs_solve_lanes_t_neon(int n, const double * RECLU_RESTRICT A, in
 
         RECLU_FULL_UNROLL
         for (int g = 0; g < G; ++g) {
-            float64x2_t z3 = vsubq_f64(vld1q_f64(row(k0 + 3) + 2 * g), acc[3][g]);
-            float64x2_t z2 = vfmsq_f64(vsubq_f64(vld1q_f64(row(k0 + 2) + 2 * g), acc[2][g]), l32, z3);
-            float64x2_t z1 = vfmsq_f64(vfmsq_f64(vsubq_f64(vld1q_f64(row(k0 + 1) + 2 * g), acc[1][g]), l31, z3), l21, z2);
-            float64x2_t z0 = vfmsq_f64(vfmsq_f64(vfmsq_f64(vsubq_f64(vld1q_f64(row(k0 + 0) + 2 * g), acc[0][g]), l30, z3), l20, z2), l10, z1);
+            float64x2_t b0 = vld1q_f64(row(k0 + 0) + 2 * g);
+            float64x2_t b1 = vld1q_f64(row(k0 + 1) + 2 * g);
+            float64x2_t b2 = vld1q_f64(row(k0 + 2) + 2 * g);
+            float64x2_t b3 = vld1q_f64(row(k0 + 3) + 2 * g);
+            if (k0 + 4 < n) {
+                b0 = vsubq_f64(b0, acc[0][g]);
+                b1 = vsubq_f64(b1, acc[1][g]);
+                b2 = vsubq_f64(b2, acc[2][g]);
+                b3 = vsubq_f64(b3, acc[3][g]);
+            }
+            float64x2_t z3 = b3;
+            float64x2_t z2 = vfmsq_f64(b2, l32, z3);
+            float64x2_t z1 = vfmsq_f64(vfmsq_f64(b1, l31, z3), l21, z2);
+            float64x2_t z0 = vfmsq_f64(vfmsq_f64(vfmsq_f64(b0, l30, z3), l20, z2), l10, z1);
             vst1q_f64(row(k0 + 0) + 2 * g, z0);
             vst1q_f64(row(k0 + 1) + 2 * g, z1);
             vst1q_f64(row(k0 + 2) + 2 * g, z2);

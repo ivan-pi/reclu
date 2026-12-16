@@ -84,21 +84,8 @@ endif()
 if(RECLU_USE_DGER_C)
     target_compile_definitions(reclu PRIVATE RECLU_USE_DGER_C=1)
 endif()
-if(RECLU_PANEL_BACKEND STREQUAL "cpp")
-    target_compile_definitions(reclu PRIVATE RECLU_PANEL_CPP=1)
-elseif(NOT RECLU_PANEL_BACKEND STREQUAL "fortran")
-    message(FATAL_ERROR
-        "Unknown RECLU_PANEL_BACKEND='${RECLU_PANEL_BACKEND}'. Expected 'cpp' or 'fortran'.")
-endif()
-
-if(RECLU_RANK1_KERNEL STREQUAL "dger_ispc" AND NOT RECLU_USE_ISPC)
-    message(FATAL_ERROR
-        "RECLU_RANK1_KERNEL=dger_ispc requires RECLU_USE_ISPC=ON "
-        "(the dger_ispc kernel is only built with the ISPC kernels).")
-endif()
 
 target_compile_definitions(reclu PRIVATE
-    RECLU_RANK1_UPDATE=${RECLU_RANK1_KERNEL}
     RECLU_LTRI_KERNEL=${RECLU_LTRI_KERNEL}
     RECLU_LTRI_XOVER=${RECLU_LTRI_XOVER}
     RECLU_LTRI_BLK=${RECLU_LTRI_BLK})

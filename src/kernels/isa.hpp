@@ -26,12 +26,23 @@
 #  define RECLU_LIKELY(x)   __builtin_expect(!!(x), 1)
 #  define RECLU_UNLIKELY(x) __builtin_expect(!!(x), 0)
 #  define RECLU_RESTRICT    __restrict__
-#  define RECLU_ALWAYS_INLINE __attribute__((always_inline)) inline
 #else
 #  define RECLU_LIKELY(x)   (x)
 #  define RECLU_UNLIKELY(x) (x)
 #  define RECLU_RESTRICT
-#  define RECLU_ALWAYS_INLINE inline
 #endif
+
+// Compile-time strip width tag and 4 -> 2 -> 1 column-strip dispatcher shared
+// across NEON and AVX2 rank-4 and LTRI micro-kernels.
+template <int W>
+struct RecluStripW { static constexpr int value = W; };
+
+template <typename Fn>
+inline void for_each_strip_421(int n, Fn &&fn) {
+    int j = 0;
+    for (; j + 4 <= n; j += 4) fn(RecluStripW<4>{}, j);
+    if (j + 2 <= n) { fn(RecluStripW<2>{}, j); j += 2; }
+    if (j < n)      { fn(RecluStripW<1>{}, j); }
+}
 
 #endif // RECLU_ISA_HPP
