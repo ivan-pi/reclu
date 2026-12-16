@@ -138,6 +138,10 @@ On return, `info == 0` indicates success, `info < 0` flags an illegal argument (
 - Literature, related implementations, and vectorization references: [REFERENCES.md](REFERENCES.md)
 - Open design questions and future work: [PLANS.md](PLANS.md)
 
+## Acknowledgements
+
+Thanks to [@jalvesz](https://github.com/jalvesz) for testing and friendly discussions.
+
 ## License
 
 See [LICENSE](LICENSE).
