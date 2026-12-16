@@ -15,7 +15,8 @@ program bench_dger
     ! N < 100, so concentrate there with one larger point for reference. (Used
     ! when no size range is given on the command line; see reclu_benchmark_utils
     ! for the START STOP STRIDE option.)
-    integer, parameter :: default_sizes(*) = [10, 20, 40, 60, 80, 100, 200]
+    integer, parameter :: default_sizes(*) = [8, 12, 16, 24, 32, 48, 64, 96, &
+                                              128, 192, 256, 384, 512]
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
     real(dp), parameter :: check_tol = 1.0e-12_dp

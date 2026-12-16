@@ -7,9 +7,9 @@
 #   ptitle      plot title
 #   pxlabel     x-axis label
 #   pylabel     y-axis label                           (default: "throughput (GFLOP/s)")
-#   logx        1 for log10 x-axis, 0 for linear       (default: 1)
+#   logx        log base for x-axis (default: 2; 0 for linear)
 #
-# Usage from any wrapper script:
+# Usage:
 #   GNUPLOT_LIB=benchmarks gnuplot -c benchmarks/plot_bench_<name>.gp <file>
 # Override strategies or output path via -e, e.g.:
 #   GNUPLOT_LIB=benchmarks gnuplot -e "strategies='reclu dgetrf'; outfile='out.png'" \
@@ -32,21 +32,23 @@ if (!exists("outfile")) {
 if (!exists("kcol"))    { kcol = 2 }
 if (!exists("ycol"))    { ycol = 3 }
 if (!exists("pylabel")) { pylabel = "throughput (GFLOP/s)" }
-if (!exists("logx"))    { logx = 1 }
+if (!exists("logx"))    { logx = 2 }
 
-load "palette.gp"   # Set1 9-color cycle (resolved via GNUPLOT_LIB=benchmarks)
-
-set terminal pngcairo size 800,600 enhanced font "Helvetica,12"
+set terminal pngcairo size 900,580 enhanced font "Helvetica,11"
 set output outfile
 
-set title ptitle
+load "palette.gp"   # unified colors, markers, border, grid, yrange, key
+
+set title ptitle noenhanced font "Helvetica-Bold,13"
 set xlabel pxlabel
 set ylabel pylabel
-if (logx) { set logscale x 10 }
-set grid xtics ytics
-set key top left noenhanced
-set yrange [0:*]
+if (logx > 0) {
+    set logscale x logx
+    set format x "%g"
+}
+set offsets 0, 0, graph 0.22, 0
+set key top left noenhanced font "Helvetica,10"
 
 plot for [s in strategies] \
     "< awk -v k=".s." '$".kcol."==k' ".datafile \
-    using 1:ycol with linespoints lw 2 pt 7 ps 1.2 title s
+    using 1:ycol with linespoints lw 2.0 ps 1.0 title s
