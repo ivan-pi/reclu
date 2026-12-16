@@ -4,9 +4,16 @@ option(RECLU_BUILD_TESTS "Build the reclu test suite" ON)
 option(RECLU_BUILD_EXAMPLES "Build the reclu example drivers (crossover demo)" ON)
 option(RECLU_BUILD_BENCHMARKS "Build the standalone benchmarks (Fortran + C++)" OFF)
 
-# Export drop-ins under bare LAPACK names dgetf2/dgetrf instead of reclu_dgetf2/reclu_dgetrf.
+# Export drop-ins under bare LAPACK names dgetf2/dgetrf/dgetrs instead of reclu_*.
 option(RECLU_EXPORT_LAPACK_SYMBOLS
-    "Export drop-ins under bare LAPACK names dgetf2/dgetrf (otherwise reclu_dgetf2/reclu_dgetrf)"
+    "Export drop-ins under bare LAPACK names dgetf2/dgetrf/dgetrs (also enables XERBLA)"
+    OFF)
+
+# Route invalid arguments in drop-in wrappers through LAPACK XERBLA even when
+# exported as reclu_dgetf2/reclu_dgetrf/reclu_dgetrs (automatically ON under
+# RECLU_EXPORT_LAPACK_SYMBOLS=ON).
+option(RECLU_CALL_XERBLA
+    "Call LAPACK XERBLA on invalid arguments in drop-in wrappers"
     OFF)
 
 # Compile-time target ISA/architecture flag selection:

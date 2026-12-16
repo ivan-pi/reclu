@@ -13,7 +13,10 @@
 !
 ! Preprocessor switches (define at build time):
 !   RECLU_EXPORT_LAPACK_SYMBOLS   export under the bare LAPACK name `dgetrf`
-!                                 (otherwise exported as `reclu_dgetrf`)
+!                                 (otherwise exported as `reclu_dgetrf`) and
+!                                 route negative `info` through LAPACK XERBLA
+!   RECLU_CALL_XERBLA             also call XERBLA on invalid arguments when
+!                                 exported as `reclu_dgetrf`
 #ifdef RECLU_EXPORT_LAPACK_SYMBOLS
 subroutine dgetrf(m, n, a, lda, ipiv, info)
 #else
@@ -24,15 +27,21 @@ subroutine reclu_dgetrf(m, n, a, lda, ipiv, info)
     use reclu_recursive, only: reclu_rlu
     implicit none
 
-    integer, intent(in) :: m, n, lda
-    real(dp), intent(inout) :: a(lda,n)
-    integer, intent(out) :: ipiv(*)
-    integer, intent(out) :: info
+    integer,  intent(in)    :: m, n, lda
+    real(dp), intent(inout) :: a(lda, *)
+    integer,  intent(out)   :: ipiv(*)
+    integer,  intent(out)   :: info
 
-    integer :: minmn
+#if defined(RECLU_EXPORT_LAPACK_SYMBOLS) || defined(RECLU_CALL_XERBLA)
+    external :: xerbla
+#endif
 
-    minmn = min(m,n)
+    call reclu_rlu(m, n, a, lda, ipiv, info)
 
-    call reclu_rlu(m, n, a, lda, ipiv(1:minmn), info)
+#if defined(RECLU_EXPORT_LAPACK_SYMBOLS) || defined(RECLU_CALL_XERBLA)
+    if (info < 0) then
+        call xerbla('DGETRF', -info)
+    end if
+#endif
 
 end subroutine
