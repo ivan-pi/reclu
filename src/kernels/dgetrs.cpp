@@ -11,6 +11,8 @@
 #include "kernels_common.hpp"
 #include "kernels_scalar.hpp"
 
+#include <cstddef>
+
 #if defined(RECLU_ISA_NEON)
 #  include "dgetrs_neon.hpp"
 #elif defined(RECLU_ISA_AVX2)
@@ -41,8 +43,8 @@ extern "C" void reclu_dgetrs(char trans, int n, int nrhs,
 
     // For large multi-RHS solves, vendor Level-3 BLAS DTRSM (e.g., AMX on
     // Apple Silicon or packed AVX2/AVX-512 GEMM-backed TRSM) dominates.
-    constexpr long long kBlasWorkThreshold = 1536;
-    if (nrhs >= 8 && static_cast<long long>(n) * nrhs >= kBlasWorkThreshold) {
+    constexpr std::size_t kBlasWorkThreshold = 1536;
+    if (nrhs >= 8 && static_cast<std::size_t>(n) * static_cast<std::size_t>(nrhs) >= kBlasWorkThreshold) {
         if (notran) {
             reclu_laswp(n, ipiv, B, ldb, nrhs);
             reclu_dtrsm_l_f(0, 0, 1, n, nrhs, A, lda, B, ldb); // L * X = P^T * B
