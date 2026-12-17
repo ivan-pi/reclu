@@ -190,7 +190,7 @@ void lookahead_omp(int m, int n, double *A, int lda, int *ipiv, int *info,
                 // 1. Critical-path panel k (always use recursive reckernel so
                 //    tall mk x kb panels with kb <= threshold still get Level-3
                 //    DGEMM updates; reckernel falls through to panel_lu at blocksize).
-                #pragma omp task firstprivate(k, k0, kb, mk, A, lda, ld, ipiv, blocksize, use_vendor_trsm, use_vendor_laswp) \
+                #pragma omp task default(shared) firstprivate(k0, kb, mk) \
                     depend(inout: cs[k]) priority(100)
                 {
                     int local_info = 0;
@@ -213,7 +213,7 @@ void lookahead_omp(int m, int n, double *A, int lda, int *ipiv, int *info,
                     const int jb   = is_extra ? (n - minmn) : std::min(nb, minmn - j0);
                     const int prio = is_extra ? 5 : (j == k + 1 ? 90 : (j == k + 2 ? 50 : 10));
 
-                    #pragma omp task firstprivate(k, j, k0, kb, mk, j0, jb, A, lda, ld, ipiv, use_vendor_trsm, use_vendor_laswp) \
+                    #pragma omp task default(shared) firstprivate(k0, kb, mk, j0, jb) \
                         depend(in: cs[k]) depend(inout: cs[j]) priority(prio)
                     {
                         double *A_R        = A + k0 + j0 * ld;
@@ -231,7 +231,7 @@ void lookahead_omp(int m, int n, double *A, int lda, int *ipiv, int *info,
                 // 3. Background left-swaps j = 0 .. k-1 (waits for all DGEMM readers of slab j)
                 for (int j = 0; j < k; ++j) {
                     const int j0 = j * nb;
-                    #pragma omp task firstprivate(k, j, k0, kb, j0, nb, A, lda, ld, ipiv, use_vendor_laswp) \
+                    #pragma omp task default(shared) firstprivate(k0, kb, j0) \
                         depend(in: cs[k]) depend(inout: cs[j]) priority(1)
                     {
                         double *A_L = A + k0 + j0 * ld;
