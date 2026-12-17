@@ -34,6 +34,74 @@ extern "C" void update_vc(int m, int n, double *A, int lda, int k);
 
 namespace {
 
+// Register-only 4-row swap helper for panel_lu (0-based swap targets p0..p3).
+// Taking p0..p3 by value avoids any address-taken stack array / stack canary
+// and eliminates cross-TU calls to reclu_laswp inside the micro-panel loop.
+inline void laswp_panel4(int p0, int p1, int p2, int p3,
+                         double * RECLU_RESTRICT A, std::ptrdiff_t lda, int ncol)
+{
+    if (ncol <= 0) return;
+    constexpr int JB = 32;
+    for (int j0 = 0; j0 < ncol; j0 += JB) {
+        const int width = (ncol - j0 < JB) ? (ncol - j0) : JB;
+        double *base = A + j0 * lda;
+        if (p0 != 0) {
+            for (int jj = 0; jj < width; ++jj) {
+                double *c = base + jj * lda;
+                const double t = c[0]; c[0] = c[p0]; c[p0] = t;
+            }
+        }
+        if (p1 != 1) {
+            for (int jj = 0; jj < width; ++jj) {
+                double *c = base + jj * lda;
+                const double t = c[1]; c[1] = c[p1]; c[p1] = t;
+            }
+        }
+        if (p2 != 2) {
+            for (int jj = 0; jj < width; ++jj) {
+                double *c = base + jj * lda;
+                const double t = c[2]; c[2] = c[p2]; c[p2] = t;
+            }
+        }
+        if (p3 != 3) {
+            for (int jj = 0; jj < width; ++jj) {
+                double *c = base + jj * lda;
+                const double t = c[3]; c[3] = c[p3]; c[p3] = t;
+            }
+        }
+    }
+}
+
+// Register-only 1..3-row swap helper for the panel_lu remainder (jb < 4).
+inline void laswp_panel_rem(int jb, int p0, int p1, int p2,
+                            double * RECLU_RESTRICT A, std::ptrdiff_t lda, int ncol)
+{
+    if (ncol <= 0 || jb <= 0) return;
+    constexpr int JB = 32;
+    for (int j0 = 0; j0 < ncol; j0 += JB) {
+        const int width = (ncol - j0 < JB) ? (ncol - j0) : JB;
+        double *base = A + j0 * lda;
+        if (p0 != 0) {
+            for (int jj = 0; jj < width; ++jj) {
+                double *c = base + jj * lda;
+                const double t = c[0]; c[0] = c[p0]; c[p0] = t;
+            }
+        }
+        if (jb >= 2 && p1 != 1) {
+            for (int jj = 0; jj < width; ++jj) {
+                double *c = base + jj * lda;
+                const double t = c[1]; c[1] = c[p1]; c[p1] = t;
+            }
+        }
+        if (jb >= 3 && p2 != 2) {
+            for (int jj = 0; jj < width; ++jj) {
+                double *c = base + jj * lda;
+                const double t = c[2]; c[2] = c[p2]; c[p2] = t;
+            }
+        }
+    }
+}
+
 // SIMD column scaling: col[0..len-1] *= inv (safe path, |akk| >= sfmin) or
 // col[0..len-1] /= akk (cold subnormal path, matches LAPACK DGETF2).
 inline void scale_subcol_mul(int len, double * RECLU_RESTRICT col, double inv) {
@@ -244,12 +312,12 @@ void panel_lu_blocked4(int m, int n, double * RECLU_RESTRICT A, int lda,
 
         // 2. Apply the 4 micro-panel row swaps inline to left & right cols.
         if (k0 > 0) {
-            reclu::laswp_panel4(piv0, piv1, piv2, piv3, A + k0, ld, k0);
+            laswp_panel4(piv0, piv1, piv2, piv3, A + k0, ld, k0);
         }
         const int nr = n - (k0 + 4);
         if (nr > 0) {
             double *A12 = A + k0 + (k0 + 4) * ld;
-            reclu::laswp_panel4(piv0, piv1, piv2, piv3, A12, ld, nr);
+            laswp_panel4(piv0, piv1, piv2, piv3, A12, ld, nr);
 
             // 3. Solve 4 x nr upper block U12 = L11 \ A12 in registers.
             ltri_small_panel_inline(4, nr, p0c, ld, A12, ld);
@@ -330,12 +398,12 @@ void panel_lu_blocked4(int m, int n, double * RECLU_RESTRICT A, int lda,
         }
 
         if (k0 > 0) {
-            reclu::laswp_panel_rem(jb, piv0, piv1, piv2, A + k0, ld, k0);
+            laswp_panel_rem(jb, piv0, piv1, piv2, A + k0, ld, k0);
         }
         const int nr = n - (k0 + jb);
         if (nr > 0) {
             double *A12 = A + k0 + (k0 + jb) * ld;
-            reclu::laswp_panel_rem(jb, piv0, piv1, piv2, A12, ld, nr);
+            laswp_panel_rem(jb, piv0, piv1, piv2, A12, ld, nr);
             ltri_small_panel_inline(jb, nr, panel, ld, A12, ld);
         }
     }

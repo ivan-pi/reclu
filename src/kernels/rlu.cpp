@@ -40,13 +40,44 @@ inline int nsplit(int n) {
     return (n >= k) ? (((n + k2) / k) * k2) : (n / 2);
 }
 
+enum class LaswpDir { Forward, Reverse };
+
+// Cache-blocked row interchanges (DLASWP-equivalent, JB = 32 columns).
+template <LaswpDir Dir>
+inline void laswp(int np, const int * RECLU_RESTRICT ipiv,
+                  double * RECLU_RESTRICT A, std::ptrdiff_t lda, int ncol)
+{
+    if (np <= 0 || ncol <= 0) return;
+
+    constexpr int JB = 32;
+    for (int j0 = 0; j0 < ncol; j0 += JB) {
+        const int width = (ncol - j0 < JB) ? (ncol - j0) : JB;
+        double *base = A + j0 * lda;
+        auto swap_row = [&](int i) {
+            const int ip = ipiv[i] - 1;
+            if (ip == i) return;
+            for (int jj = 0; jj < width; ++jj) {
+                double *c = base + jj * lda;
+                const double tmp = c[i];
+                c[i]  = c[ip];
+                c[ip] = tmp;
+            }
+        };
+        if constexpr (Dir == LaswpDir::Forward) {
+            for (int i = 0; i < np; ++i) swap_row(i);
+        } else {
+            for (int i = np - 1; i >= 0; --i) swap_row(i);
+        }
+    }
+}
+
 inline void apply_swaps(int np, const int *ipiv, double *A, int lda, int ncol,
                         int use_vendor_laswp)
 {
     if (use_vendor_laswp) {
         reclu_dlaswp_f(np, ipiv, A, lda, ncol);
     } else {
-        reclu_laswp(np, ipiv, A, lda, ncol);
+        laswp<LaswpDir::Forward>(np, ipiv, A, lda, ncol);
     }
 }
 
@@ -287,11 +318,11 @@ extern "C" void reclu_rlu(int m, int n, double *A, int lda, int *ipiv, int *info
 extern "C" void reclu_laswp(int np, const int * RECLU_RESTRICT ipiv,
                             double * RECLU_RESTRICT A, int lda, int ncol)
 {
-    reclu::laswp<reclu::LaswpDir::Forward>(np, ipiv, A, lda, ncol);
+    laswp<LaswpDir::Forward>(np, ipiv, A, lda, ncol);
 }
 
 extern "C" void reclu_laswp_rev(int np, const int * RECLU_RESTRICT ipiv,
                                 double * RECLU_RESTRICT A, int lda, int ncol)
 {
-    reclu::laswp<reclu::LaswpDir::Reverse>(np, ipiv, A, lda, ncol);
+    laswp<LaswpDir::Reverse>(np, ipiv, A, lda, ncol);
 }
