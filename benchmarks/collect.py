@@ -220,6 +220,63 @@ def cpu_model(system):
     return platform.processor() or "unknown"
 
 
+def macos_perflevels():
+    """Return [(name, physical_cpus, l2_bytes)] from macOS sysctl hw.perflevel*."""
+    out = capture(["sysctl", "-n", "hw.nperflevels"])
+    if out.returncode != 0:
+        return []
+    try:
+        nlevels = int(out.stdout.strip())
+    except ValueError:
+        return []
+    levels = []
+    for i in range(nlevels):
+        name_out = capture(["sysctl", "-n", f"hw.perflevel{i}.name"])
+        cpu_out = capture(["sysctl", "-n", f"hw.perflevel{i}.physicalcpu"])
+        if name_out.returncode != 0 or cpu_out.returncode != 0:
+            continue
+        name = name_out.stdout.strip()
+        try:
+            cpus = int(cpu_out.stdout.strip())
+        except ValueError:
+            continue
+        l2_out = capture(["sysctl", "-n", f"hw.perflevel{i}.l2cachesize"])
+        try:
+            l2 = int(l2_out.stdout.strip()) if l2_out.returncode == 0 else 0
+        except ValueError:
+            l2 = 0
+        levels.append((name, cpus, l2))
+    return levels
+
+
+def cpu_topology(system):
+    """Human-readable core/L2 topology summary (macOS Apple Silicon perflevels)."""
+    if system != "Darwin":
+        return None
+    levels = macos_perflevels()
+    if not levels:
+        return None
+    parts = []
+    for name, cpus, l2 in levels:
+        if l2 >= 1024 * 1024 and l2 % (1024 * 1024) == 0:
+            parts.append(f"{cpus} {name} ({l2 // (1024 * 1024)} MiB L2)")
+        elif l2 > 0:
+            parts.append(f"{cpus} {name} ({l2 // 1024} KiB L2)")
+        else:
+            parts.append(f"{cpus} {name}")
+    return " + ".join(parts)
+
+
+def default_omp_threads(system):
+    """Default OpenMP thread count: non-Efficiency physical cores on macOS, else all CPUs."""
+    if system == "Darwin":
+        levels = macos_perflevels()
+        non_e = sum(cpus for name, cpus, _ in levels if name.lower() != "efficiency")
+        if non_e > 0:
+            return non_e
+    return os.cpu_count() or 1
+
+
 def run_logged(label, command, log_path, env=None):
     """Run a command with a spinner, writing output to log_path.
 
@@ -450,7 +507,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--threads",
         type=int,
-        help="set OMP_NUM_THREADS for benchmark runs (implies --openmp when > 1)",
+        help="set OMP_NUM_THREADS for benchmark runs (default with --openmp: non-Efficiency cores on macOS, else all logical CPUs; implies --openmp when > 1)",
     )
     parser.add_argument(
         "--plot",
@@ -574,7 +631,7 @@ def main(argv=None):
         system, system.lower()
     )
     tag = f"{arch}-{os_tag}-{now:%Y%m%d}"
-    omp_threads = args.threads or (os.cpu_count() if args.openmp else 1)
+    omp_threads = args.threads or (default_omp_threads(system) if args.openmp else 1)
 
     meta = {
         "collected": f"{now:%Y%m%d-%H%M%S} UTC",
@@ -582,18 +639,25 @@ def main(argv=None):
         "arch": arch,
         "cpu": cpu_model(system),
         "logical_cpus": str(os.cpu_count() or "unknown"),
-        "fortran_compiler": Path(fc).name,
-        "fortran_version": version_line(fc),
-        "cxx_compiler": Path(cxx).name,
-        "cxx_version": version_line(cxx),
-        "reclu_arch": args.arch,
-        "openmp": "1" if args.openmp else "0",
-        "omp_threads": str(omp_threads),
-        "bench_min_time": str(args.min_time),
-        "quick_mode": "1" if args.quick else "0",
-        "max_n": str(args.max_n) if "bench_lu_large" in args.selected else "512",
-        "benchmarks": ",".join(args.selected),
     }
+    topo = cpu_topology(system)
+    if topo:
+        meta["cpu_topology"] = topo
+    meta.update(
+        {
+            "fortran_compiler": Path(fc).name,
+            "fortran_version": version_line(fc),
+            "cxx_compiler": Path(cxx).name,
+            "cxx_version": version_line(cxx),
+            "reclu_arch": args.arch,
+            "openmp": "1" if args.openmp else "0",
+            "omp_threads": str(omp_threads),
+            "bench_min_time": str(args.min_time),
+            "quick_mode": "1" if args.quick else "0",
+            "max_n": str(args.max_n) if "bench_lu_large" in args.selected else "512",
+            "benchmarks": ",".join(args.selected),
+        }
+    )
     if have("git") and git("rev-parse", "--git-dir") is not None:
         meta["git_commit"] = git("rev-parse", "HEAD") or "unknown"
 

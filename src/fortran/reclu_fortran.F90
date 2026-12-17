@@ -491,7 +491,17 @@ contains
         if (n1 >= minmn) n1 = minmn / 2
         n2 = n - n1
 
-        ! 1. Factor left panel A(1:m, 1:n1)
+        ! Quadrant layout for this block (P the row permutation):
+        !   A_L  = A(:, 1:n1)        A_R  = A(:, n1+1:n)
+        !   A_TL = A(1:n1, 1:n1)     A_TR = A(1:n1, n1+1:n)
+        !   A_BL = A(n1+1:m, 1:n1)   A_BR = A(n1+1:m, n1+1:n)
+        !   ipiv_T = ipiv(1:n1)      ipiv_B = ipiv(n1+1:minmn)
+        !
+        !     [ A_TL A_TR ]   [ L_TL  0  ] [ U_TL U_TR ]
+        !   P [           ] = [          ] [          ]
+        !     [ A_BL A_BR ]   [ L_BL  I  ] [  0   A'_BR]
+
+        ! 1. Factor left panel A_L = A(1:m, 1:n1)
         call rlu_recurse_f(m, n1, A, lda, ipiv, info, bs)
 
         ! 2. Apply left pivots to right block A(1:m, n1+1:n)

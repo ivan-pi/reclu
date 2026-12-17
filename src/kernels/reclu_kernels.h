@@ -35,16 +35,7 @@ void reclu_ltri_base_c(int t, int r,
 void reclu_panel_lu_nocheck(int m, int n, double *A, int lda,
                             int *ipiv, int *info);
 
-/* Recursively blocked LU with configurable backend policy:
- *   use_vendor_trsm  : 0 = reclu_ltri_solve, 1 = vendor DTRSM
- *   use_vendor_laswp : 0 = reclu_laswp,      1 = vendor DLASWP (when available)
- */
-void reclu_rlu_dispatch(int m, int n, double *A, int lda,
-                        int *ipiv, int *info,
-                        int blocksize, int threshold,
-                        int use_vendor_trsm, int use_vendor_laswp);
-
-/* --- Portable Fortran BLAS/LAPACK bridge (implemented in reclu_blas_bridge.F90) */
+/* --- Portable Fortran BLAS bridge (implemented in reclu_blas_bridge.F90) --- */
 
 /* C := beta*C + alpha*A*B  (transa='N', transb='N'). */
 void reclu_dgemm_nn_f(int m, int n, int k,
@@ -64,9 +55,6 @@ void reclu_dtrsm_l_f(int uplo_upper, int trans_t, int diag_unit,
                      int m, int n,
                      const double *A, int lda,
                      double *B, int ldb);
-
-/* Row interchange via vendor LAPACK DLASWP (falls back to reclu_laswp if no LAPACK). */
-void reclu_dlaswp_f(int np, const int *ipiv, double *A, int lda, int ncol);
 
 #ifdef __cplusplus
 } /* extern "C" */

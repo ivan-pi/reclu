@@ -85,7 +85,10 @@ Notes:
   `RECLU_BENCH_ACCELERATE_THREADING=multi`, or `auto` for OpenMP runs where
   `reclu_rlu` uses 1-thread inner BLAS and vendor `dgetrf`/`dgemm` run
   multi-threaded). On OpenBLAS/MKL/BLIS/ArmPL, pin `*_NUM_THREADS=1` (done
-  automatically by `collect.py`).
+  automatically by `collect.py`). When `--openmp` is passed without `--threads`,
+  `collect.py` uses all non-Efficiency cores on macOS (e.g., Super + Performance
+  tiers via `sysctl hw.perflevel*`) and all logical CPUs elsewhere. For OpenMP
+  slab-width studies, `RECLU_OMP_NB=<width>` overrides the automatic block size.
 - **Triangular-solve tuning**: `RECLU_LTRI_XOVER` (default `32`, set `0` to
   disable BLAS `dtrsm` delegation), `RECLU_LTRI_KERNEL` (default
   `ltri_solve_c`), and `RECLU_LTRI_BLK` (default `16`) can be passed at CMake

@@ -10,7 +10,7 @@ module reclu_kernels_iface
     public :: c_ltri_base, c_ltri_solve
     public :: c_laswp
     public :: c_panel_lu_nocheck, c_reclu_lu
-    public :: c_reclu_rlu, c_reclu_rlu_dispatch
+    public :: c_reclu_rlu, c_reclu_rlu_tuned
     public :: c_reclu_dgetrs
 
     interface
@@ -81,17 +81,15 @@ module reclu_kernels_iface
             integer(c_int), intent(out)   :: info
         end subroutine c_reclu_rlu
 
-        subroutine c_reclu_rlu_dispatch(m, n, a, lda, ipiv, info, &
-                blocksize, threshold, use_vendor_trsm, use_vendor_laswp) &
-                bind(c, name="reclu_rlu_dispatch")
+        subroutine c_reclu_rlu_tuned(m, n, a, lda, ipiv, info, &
+                blocksize, threshold) bind(c, name="reclu_rlu_tuned")
             import :: c_int, c_double
             integer(c_int), value         :: m, n, lda
             real(c_double), intent(inout) :: a(*)
             integer(c_int), intent(inout) :: ipiv(*)
             integer(c_int), intent(out)   :: info
             integer(c_int), value         :: blocksize, threshold
-            integer(c_int), value         :: use_vendor_trsm, use_vendor_laswp
-        end subroutine c_reclu_rlu_dispatch
+        end subroutine c_reclu_rlu_tuned
 
         subroutine c_reclu_dgetrs(trans, n, nrhs, a, lda, ipiv, b, ldb, info) &
                 bind(c, name="reclu_dgetrs")

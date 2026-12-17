@@ -9,7 +9,7 @@ module reclu_recursive
 
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use, intrinsic :: iso_c_binding,   only: c_int
-    use reclu_kernels_iface, only: c_reclu_rlu, c_reclu_rlu_dispatch, c_laswp
+    use reclu_kernels_iface, only: c_reclu_rlu, c_reclu_rlu_tuned, c_laswp
     implicit none
     private
 
@@ -41,8 +41,8 @@ contains
         if (present(blocksize)) bs  = int(blocksize, c_int)
         if (present(threshold)) thr = int(threshold, c_int)
 
-        call c_reclu_rlu_dispatch(int(m, c_int), int(n, c_int), A, &
-            int(lda, c_int), ipiv, info, bs, thr, 0_c_int, 0_c_int)
+        call c_reclu_rlu_tuned(int(m, c_int), int(n, c_int), A, &
+            int(lda, c_int), ipiv, info, bs, thr)
     end subroutine reclu_rlu
 
     ! Cache-blocked (32-col) row interchange matching DLASWP semantics.

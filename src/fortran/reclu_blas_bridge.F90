@@ -1,5 +1,5 @@
-! Portable Fortran bind(c) bridge for calling external BLAS (DGEMM, DTRSM) and
-! optional LAPACK (DLASWP) from the unified C++ compute engine (src/kernels/).
+! Portable Fortran bind(c) bridge for calling external BLAS (DGEMM, DTRSM)
+! from the unified C++ compute engine (src/kernels/).
 !
 ! Avoids fragile trailing-underscore and hidden Fortran character-length ABI
 ! assumptions in C++. Only invoked on large blocks (thousands of FLOPs), so
@@ -11,24 +11,6 @@ module reclu_blas_bridge
     use reclu_blas, only: dgemm, dtrsm
     implicit none
     private
-
-    interface
-#ifdef RECLU_HAS_LAPACK
-        subroutine dlaswp(n, a, lda, k1, k2, ipiv, incx)
-            import :: dp
-            integer,  intent(in)    :: n, lda, k1, k2, incx
-            integer,  intent(in)    :: ipiv(*)
-            real(dp), intent(inout) :: a(lda, *)
-        end subroutine dlaswp
-#else
-        subroutine c_reclu_laswp(np, ipiv, a, lda, ncol) bind(c, name="reclu_laswp")
-            import :: c_int, c_double
-            integer(c_int), value         :: np, lda, ncol
-            integer(c_int), intent(in)    :: ipiv(*)
-            real(c_double), intent(inout) :: a(*)
-        end subroutine c_reclu_laswp
-#endif
-    end interface
 
 contains
 
@@ -58,18 +40,5 @@ contains
         call dtrsm('L', uplo, trans, diag, int(m), int(n), 1.0_dp, &
             a, int(lda), b, int(ldb))
     end subroutine reclu_dtrsm_l_f
-
-    subroutine reclu_dlaswp_f(np, ipiv, a, lda, ncol) &
-            bind(c, name="reclu_dlaswp_f")
-        integer(c_int), value         :: np, lda, ncol
-        integer(c_int), intent(in)    :: ipiv(*)
-        real(c_double), intent(inout) :: a(lda, *)
-
-#ifdef RECLU_HAS_LAPACK
-        call dlaswp(int(ncol), a, int(lda), 1, int(np), ipiv, 1)
-#else
-        call c_reclu_laswp(np, ipiv, a, lda, ncol)
-#endif
-    end subroutine reclu_dlaswp_f
 
 end module reclu_blas_bridge

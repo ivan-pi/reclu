@@ -51,6 +51,8 @@ contains
         if (len(trans) >= 1) then
             c_trans = trans(1:1)
         else
+            ! Empty string: pass an invalid char so c_reclu_dgetrs sets info = -1
+            ! without taking an out-of-bounds trans(1:1) substring.
             c_trans = ' '
         end if
         call c_reclu_dgetrs(c_trans, int(n, c_int), int(nrhs, c_int), &
