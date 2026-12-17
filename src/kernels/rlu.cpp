@@ -137,7 +137,7 @@ void lookahead_omp(int m, int n, double *A, int lda, int *ipiv, int *info,
         const int req = std::atoi(val);
         return req > 0 ? req : 0;
     }();
-    if (RECLU_UNLIKELY(env_nb > 0)) nb = env_nb;
+    if (env_nb > 0) nb = env_nb;
 
     const int nblocks = (minmn + nb - 1) / nb;
     const int nslabs  = nblocks + (n > minmn ? 1 : 0);
