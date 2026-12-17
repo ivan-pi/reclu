@@ -50,8 +50,10 @@ RECLU_ALWAYS_INLINE void for_each_strip_421(int n, Fn &&fn) {
     if (j < n)      { fn(RecluStripW<1>{}, j); }
 }
 
+enum class LaswpDir { Forward, Reverse };
+
 // Cache-blocked row interchanges (DLASWP-equivalent, JB = 32 columns).
-template <bool Reverse>
+template <LaswpDir Dir>
 inline void laswp_inline(int np, const int * RECLU_RESTRICT ipiv,
                          double * RECLU_RESTRICT A, std::ptrdiff_t lda, int ncol)
 {
@@ -71,7 +73,7 @@ inline void laswp_inline(int np, const int * RECLU_RESTRICT ipiv,
                 c[ip] = tmp;
             }
         };
-        if constexpr (!Reverse) {
+        if constexpr (Dir == LaswpDir::Forward) {
             for (int i = 0; i < np; ++i) swap_row(i);
         } else {
             for (int i = np - 1; i >= 0; --i) swap_row(i);
