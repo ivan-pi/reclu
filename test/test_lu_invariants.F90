@@ -18,7 +18,8 @@
 !                                 factor(Q*A) preserves solution x of (Q*A)x=Q*b
 !   7. Padding preservation:      rows m+1..lda and guard cols untouched
 !   8. LAPACK compatibility:      exact ipiv/info & DGETRS('N'/'T') agreement
-!                                 (enabled when RECLU_HAS_LAPACK=1)
+!                                 (enabled when RECLU_HAS_LAPACK=1 and
+!                                  RECLU_EXPORT_LAPACK_SYMBOLS is OFF)
 program test_lu_invariants
     use, intrinsic :: iso_fortran_env, only: dp => real64
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
@@ -67,7 +68,10 @@ program test_lu_invariants
     end interface
 #endif
 
-#ifdef RECLU_HAS_LAPACK
+! When RECLU_EXPORT_LAPACK_SYMBOLS=1, libreclu itself exports dgetrf_/dgetrs_,
+! so there is only one set of symbols on the link line and calling dgetrf_ would
+! compare reclu against itself rather than vendor LAPACK.
+#if defined(RECLU_HAS_LAPACK) && !defined(RECLU_EXPORT_LAPACK_SYMBOLS)
     interface
         subroutine lapack_dgetrf(m, n, a, lda, ipiv, info) bind(c, name="dgetrf_")
             import :: dp
@@ -264,7 +268,7 @@ contains
         call check_solve_and_inverse(tag, lu, 17)
         call check_solve_and_inverse(tag, lu, 65)
 
-#ifdef RECLU_HAS_LAPACK
+#if defined(RECLU_HAS_LAPACK) && !defined(RECLU_EXPORT_LAPACK_SYMBOLS)
         ! 8. Exact LAPACK DGETRF / DGETRS cross-verification
         call check_lapack_compat(tag, lu, 17)
         call check_lapack_compat(tag, lu, 65)
@@ -819,7 +823,7 @@ contains
         call assert_ok(inv_err <= 50.0_dp, lbl)
     end subroutine
 
-#ifdef RECLU_HAS_LAPACK
+#if defined(RECLU_HAS_LAPACK) && !defined(RECLU_EXPORT_LAPACK_SYMBOLS)
     subroutine check_lapack_compat(tag, lu, n)
         character(*), intent(in) :: tag
         procedure(lu_proc)       :: lu

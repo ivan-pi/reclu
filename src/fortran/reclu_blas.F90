@@ -16,7 +16,7 @@ module reclu_blas
     implicit none
     private
 
-    public :: dgemm, dtrsm, idamax
+    public :: dgemm, dtrsm, dger, idamax
     public :: ltri_solve, ltri_solve_c, ltri_solve_blk
     public :: ltri_solve_rank1, ltri_solve_dot
     public :: ltri_solve_proc
@@ -51,6 +51,13 @@ module reclu_blas
             real(dp),  intent(in)    :: a(lda, *)
             real(dp),  intent(inout) :: b(ldb, *)
         end subroutine dtrsm
+
+        subroutine dger(m, n, alpha, x, incx, y, incy, a, lda)
+            import :: dp
+            integer,  intent(in)    :: m, n, incx, incy, lda
+            real(dp), intent(in)    :: alpha, x(*), y(*)
+            real(dp), intent(inout) :: a(lda, *)
+        end subroutine dger
 
         integer function idamax(n, dx, incx)
             import :: dp

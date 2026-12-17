@@ -74,18 +74,11 @@ contains
     end subroutine
 
     subroutine dger_blas(m, n, a, lda, x, y, incy)
+        use reclu_blas, only: blas_dger => dger
         integer,  intent(in)    :: m, n, lda, incy
         real(dp), intent(in)    :: x(m), y(*)
         real(dp), intent(inout) :: a(lda, *)
-        interface
-            subroutine dger(m, n, alpha, x, incx, y, incy, a, lda)
-                import :: dp
-                integer,  intent(in)    :: m, n, incx, incy, lda
-                real(dp), intent(in)    :: alpha, x(*), y(*)
-                real(dp), intent(inout) :: a(lda, *)
-            end subroutine
-        end interface
-        call dger(m, n, -1.0_dp, x, 1, y, incy, a, lda)
+        call blas_dger(m, n, -1.0_dp, x, 1, y, incy, a, lda)
     end subroutine
 
     ! Rank-4 SIMD update: a(1:m, 1:n) -= l(1:m, 1:4) * u(1:4, 1:n).
