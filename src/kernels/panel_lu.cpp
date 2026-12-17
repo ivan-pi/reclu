@@ -244,12 +244,12 @@ void panel_lu_blocked4(int m, int n, double * RECLU_RESTRICT A, int lda,
 
         // 2. Apply the 4 micro-panel row swaps inline to left & right cols.
         if (k0 > 0) {
-            laswp_panel4_inline(piv0, piv1, piv2, piv3, A + k0, ld, k0);
+            reclu::laswp_panel4(piv0, piv1, piv2, piv3, A + k0, ld, k0);
         }
         const int nr = n - (k0 + 4);
         if (nr > 0) {
             double *A12 = A + k0 + (k0 + 4) * ld;
-            laswp_panel4_inline(piv0, piv1, piv2, piv3, A12, ld, nr);
+            reclu::laswp_panel4(piv0, piv1, piv2, piv3, A12, ld, nr);
 
             // 3. Solve 4 x nr upper block U12 = L11 \ A12 in registers.
             ltri_small_panel_inline(4, nr, p0c, ld, A12, ld);
@@ -330,12 +330,12 @@ void panel_lu_blocked4(int m, int n, double * RECLU_RESTRICT A, int lda,
         }
 
         if (k0 > 0) {
-            laswp_panel_rem_inline(jb, piv0, piv1, piv2, A + k0, ld, k0);
+            reclu::laswp_panel_rem(jb, piv0, piv1, piv2, A + k0, ld, k0);
         }
         const int nr = n - (k0 + jb);
         if (nr > 0) {
             double *A12 = A + k0 + (k0 + jb) * ld;
-            laswp_panel_rem_inline(jb, piv0, piv1, piv2, A12, ld, nr);
+            reclu::laswp_panel_rem(jb, piv0, piv1, piv2, A12, ld, nr);
             ltri_small_panel_inline(jb, nr, panel, ld, A12, ld);
         }
     }

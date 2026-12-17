@@ -50,12 +50,14 @@ RECLU_ALWAYS_INLINE void for_each_strip_421(int n, Fn &&fn) {
     if (j < n)      { fn(RecluStripW<1>{}, j); }
 }
 
+namespace reclu {
+
 enum class LaswpDir { Forward, Reverse };
 
 // Cache-blocked row interchanges (DLASWP-equivalent, JB = 32 columns).
 template <LaswpDir Dir>
-inline void laswp_inline(int np, const int * RECLU_RESTRICT ipiv,
-                         double * RECLU_RESTRICT A, std::ptrdiff_t lda, int ncol)
+inline void laswp(int np, const int * RECLU_RESTRICT ipiv,
+                  double * RECLU_RESTRICT A, std::ptrdiff_t lda, int ncol)
 {
     if (np <= 0 || ncol <= 0) return;
 
@@ -84,8 +86,8 @@ inline void laswp_inline(int np, const int * RECLU_RESTRICT ipiv,
 // Register-only 4-row swap helper for panel_lu (0-based swap targets p0..p3).
 // Taking p0..p3 by value avoids any address-taken stack array / stack canary
 // and eliminates cross-TU calls to reclu_laswp inside the micro-panel loop.
-inline void laswp_panel4_inline(int p0, int p1, int p2, int p3,
-                                double * RECLU_RESTRICT A, std::ptrdiff_t lda, int ncol)
+inline void laswp_panel4(int p0, int p1, int p2, int p3,
+                         double * RECLU_RESTRICT A, std::ptrdiff_t lda, int ncol)
 {
     if (ncol <= 0) return;
     constexpr int JB = 32;
@@ -120,8 +122,8 @@ inline void laswp_panel4_inline(int p0, int p1, int p2, int p3,
 }
 
 // Register-only 1..3-row swap helper for the panel_lu remainder (jb < 4).
-inline void laswp_panel_rem_inline(int jb, int p0, int p1, int p2,
-                                   double * RECLU_RESTRICT A, std::ptrdiff_t lda, int ncol)
+inline void laswp_panel_rem(int jb, int p0, int p1, int p2,
+                            double * RECLU_RESTRICT A, std::ptrdiff_t lda, int ncol)
 {
     if (ncol <= 0 || jb <= 0) return;
     constexpr int JB = 32;
@@ -148,5 +150,7 @@ inline void laswp_panel_rem_inline(int jb, int p0, int p1, int p2,
         }
     }
 }
+
+} // namespace reclu
 
 #endif // RECLU_KERNELS_COMMON_HPP

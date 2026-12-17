@@ -287,11 +287,11 @@ extern "C" void reclu_rlu(int m, int n, double *A, int lda, int *ipiv, int *info
 extern "C" void reclu_laswp(int np, const int * RECLU_RESTRICT ipiv,
                             double * RECLU_RESTRICT A, int lda, int ncol)
 {
-    laswp_inline<LaswpDir::Forward>(np, ipiv, A, lda, ncol);
+    reclu::laswp<reclu::LaswpDir::Forward>(np, ipiv, A, lda, ncol);
 }
 
 extern "C" void reclu_laswp_rev(int np, const int * RECLU_RESTRICT ipiv,
                                 double * RECLU_RESTRICT A, int lda, int ncol)
 {
-    laswp_inline<LaswpDir::Reverse>(np, ipiv, A, lda, ncol);
+    reclu::laswp<reclu::LaswpDir::Reverse>(np, ipiv, A, lda, ncol);
 }
