@@ -131,10 +131,13 @@ void lookahead_omp(int m, int n, double *A, int lda, int *ipiv, int *info,
         64, std::min(192, ((static_cast<int>(2.5 * std::sqrt(static_cast<double>(minmn))) + 8) / 16) * 16));
     const int raw_nb = minmn / std::max(6, 3 * max_threads);
     int nb = std::max(ai_floor, std::min(352, ((raw_nb + 15) / 16) * 16));
-    if (const char *env_nb = std::getenv("RECLU_OMP_NB")) {
-        const int req = std::atoi(env_nb);
-        if (req > 0) nb = req;
-    }
+    static const int env_nb = []() {
+        const char *val = std::getenv("RECLU_OMP_NB");
+        if (!val) return 0;
+        const int req = std::atoi(val);
+        return req > 0 ? req : 0;
+    }();
+    if (RECLU_UNLIKELY(env_nb > 0)) nb = env_nb;
 
     const int nblocks = (minmn + nb - 1) / nb;
     const int nslabs  = nblocks + (n > minmn ? 1 : 0);
