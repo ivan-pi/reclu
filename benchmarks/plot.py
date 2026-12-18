@@ -1018,6 +1018,144 @@ def render_benchmark(
     return generated
 
 
+def plot_vendor_summary(
+    data_dir, out_png, openmp=False, threads=1, subtitle="", meta=None
+):
+    """Render a clean vendor-comparison overview (reclu_rlu, dgetrf, dgemm, dgetrs).
+
+    Shows only the headline production routines without study variants:
+      - Small/mid LU (1T) from bench_lu.dat (if present)
+      - Large-scale LU (OpenMP / 1T) with DGEMM ceiling from bench_lu_large.dat (if present)
+      - LU triangular solve (TRANS='N', nrhs=1 and nrhs=8) from bench_dgetrs.dat (if present)
+    """
+    plt, _, _, _ = _import_pyplot()
+    lu_dat = data_dir / "bench_lu.dat"
+    large_dat = data_dir / "bench_lu_large.dat"
+    dgetrs_dat = data_dir / "bench_dgetrs.dat"
+
+    has_lu = lu_dat.is_file() and lu_dat.stat().st_size > 0
+    has_large = large_dat.is_file() and large_dat.stat().st_size > 0
+    has_dgetrs = dgetrs_dat.is_file() and dgetrs_dat.stat().st_size > 0
+
+    panels = []
+    if has_lu:
+        panels.append("lu")
+    if has_large:
+        panels.append("lu_large")
+    if has_dgetrs:
+        panels.append("dgetrs")
+    if not panels:
+        return False
+
+    ncols = len(panels)
+    width = 6.2 if ncols == 1 else (11.8 if ncols == 2 else 14.8)
+    fig, axes = plt.subplots(1, ncols, figsize=(width, 5.4), dpi=150)
+    if ncols == 1:
+        axes = [axes]
+
+    lapack_vendor = _short_lib_name(
+        (meta or {}).get("lapack_libraries", ""), prefer_lapack=True
+    )
+
+    any_plotted = False
+    for ax, pkind in zip(axes, panels):
+        if pkind == "lu":
+            series = parse_keyed_table(lu_dat, kcol=2, ycol=3)
+            keys = ["reclu_rlu", "dgetrf"] if has_large else ["reclu_rlu", "dgetrf", "dgemm"]
+            pal_map = {"reclu_rlu": 0, "dgetrf": 1, "dgemm": 3}
+            for key in keys:
+                if key not in series:
+                    continue
+                xs = [p[0] for p in series[key]]
+                ys = [p[1] for p in series[key]]
+                label, ls, filled = _series_presentation(key, meta=meta, compact=False)
+                _plot_series(
+                    ax, pal_map[key], xs, ys, label=label, linestyle=ls, filled=filled
+                )
+                any_plotted = True
+            ax.set_title("LU Factorization (1T)", fontsize=11.2, fontweight="bold")
+            ax.set_xlabel("n (matrix size)", fontsize=10.0)
+            ax.set_ylabel("throughput (GFLOP/s)", fontsize=10.0)
+            _style_axes(ax, logx=True, headroom=0.26)
+            ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=8.8)
+
+        elif pkind == "lu_large":
+            series = parse_keyed_table(large_dat, kcol=2, ycol=3)
+            pal_map = {"reclu_rlu": 0, "dgetrf": 1, "dgemm": 3}
+            for key in ("reclu_rlu", "dgetrf", "dgemm"):
+                if key not in series:
+                    continue
+                xs = [p[0] for p in series[key]]
+                ys = [p[1] for p in series[key]]
+                label, ls, filled = _series_presentation(key, meta=meta, compact=False)
+                _plot_series(
+                    ax, pal_map[key], xs, ys, label=label, linestyle=ls, filled=filled
+                )
+                any_plotted = True
+            mode = f"OpenMP {threads}T" if openmp else "1T"
+            ax.set_title(f"Large-Scale LU ({mode})", fontsize=11.2, fontweight="bold")
+            ax.set_xlabel("n (matrix size)", fontsize=10.0)
+            if ncols == 1 or pkind == panels[0]:
+                ax.set_ylabel("throughput (GFLOP/s)", fontsize=10.0)
+            _style_axes(ax, logx=True, headroom=0.26)
+            ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=8.8)
+
+        elif pkind == "dgetrs":
+            parsed = parse_dgetrs(dgetrs_dat)
+            sec = parsed.get("N", {})
+            chosen = [r for r in (1, 8) if r in sec]
+            if not chosen:
+                chosen = sorted(sec.keys())[:2]
+            vtag = lapack_vendor or "LAPACK"
+            for r_idx, r in enumerate(chosen):
+                rows = sorted(sec[r], key=lambda row: row[0])
+                xs = [row[0] for row in rows]
+                ys_reclu = [row[1] for row in rows]
+                ys_lap = [row[4] for row in rows]
+                pal_i = 0 if r_idx == 0 else 1
+                _plot_series(
+                    ax,
+                    pal_i,
+                    xs,
+                    ys_reclu,
+                    label=f"reclu_dgetrs (nrhs={r})",
+                    linestyle="-",
+                    filled=True,
+                )
+                any_plotted = True
+                if any(y > 0.0 for y in ys_lap):
+                    _plot_series(
+                        ax,
+                        pal_i,
+                        xs,
+                        ys_lap,
+                        label=f"dgetrs {vtag} (nrhs={r})",
+                        linestyle="--",
+                        filled=False,
+                    )
+            ax.set_title("LU Solve — DGETRS (1T, TRANS='N')", fontsize=11.2, fontweight="bold")
+            ax.set_xlabel("n (matrix order)", fontsize=10.0)
+            if ncols == 1 or pkind == panels[0]:
+                ax.set_ylabel("throughput (GFLOP/s)", fontsize=10.0)
+            _style_axes(ax, logx=True, headroom=0.28)
+            ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=8.5)
+
+    if not any_plotted:
+        plt.close(fig)
+        return False
+
+    _apply_titles_and_layout(
+        fig,
+        "reclu vs. Vendor BLAS/LAPACK — Main Kernels",
+        subtitle,
+        title_size=13.5,
+    )
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_png, dpi=150)
+    plt.close(fig)
+    return True
+
+
 def render_all(selected, data_dir, plot_dir, openmp=False, threads=1, meta=None):
     """Render plots for every selected benchmark in data_dir into plot_dir."""
     _import_pyplot()  # fail fast if matplotlib is missing
@@ -1044,6 +1182,20 @@ def render_all(selected, data_dir, plot_dir, openmp=False, threads=1, meta=None)
             generated.extend(outs)
         except Exception as exc:  # noqa: BLE001
             warnings.append(f"{dat.name}: {exc}")
+    if any(n in selected for n in ("bench_lu", "bench_lu_large", "bench_dgetrs")):
+        vendor_png = plot_dir / "bench_vendor.png"
+        try:
+            if plot_vendor_summary(
+                data_dir,
+                vendor_png,
+                openmp=openmp,
+                threads=threads,
+                subtitle=subtitle,
+                meta=meta,
+            ):
+                generated.append(vendor_png)
+        except Exception as exc:  # noqa: BLE001
+            warnings.append(f"bench_vendor.png: {exc}")
     return generated, warnings
 
 
@@ -1134,6 +1286,16 @@ def main(argv=None):
             )
             for p in outs:
                 print(p)
+        vendor_png = plot_dir / "bench_vendor.png"
+        if plot_vendor_summary(
+            data_dir,
+            vendor_png,
+            openmp=openmp,
+            threads=threads,
+            subtitle=subtitle,
+            meta=meta,
+        ):
+            print(vendor_png)
         return 0
 
     kind = args.kind or infer_kind(target)
