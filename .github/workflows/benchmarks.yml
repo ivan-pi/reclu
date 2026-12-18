@@ -1,53 +1,55 @@
 name: Benchmarks (Fortran / C++)
 
 # Manual-dispatch only: micro-benchmarks are too slow/noisy for every push.
-# Builds reclu, runs the collection script, and uploads the numeric tables
-# (and, optionally, the rendered gnuplot plots) as artifacts. The Julia
+# Builds reclu, runs benchmarks/collect.py, and uploads the numeric tables
+# (and, optionally, the rendered matplotlib PNG plots) as artifacts. The Julia
 # (perf_*.jl) benchmarks live in their own workflow, benchmarks-julia.yml.
 on:
   workflow_dispatch:
     inputs:
-      quick:
-        description: 'Quick smoke-test sweeps instead of the full ranges'
+      all:
+        description: 'Run all benchmarks, including large-scale and internal micro-benchmarks (--all)'
         type: boolean
         default: false
+      quick:
+        description: 'Quick smoke-test sweeps instead of the full ranges (--quick)'
+        type: boolean
+        default: false
+      openmp:
+        description: 'Enable OpenMP task-DAG parallelism and include bench_lu_large (--openmp)'
+        type: boolean
+        default: false
+      grid:
+        description: 'Matrix-size grid (decimal avoids 2^k cache-aliasing spikes)'
+        type: choice
+        default: decimal
+        options:
+          - decimal
+          - pow2
       min_time:
         description: 'Per-point timing budget in seconds (blank = collect.py default)'
         type: string
         required: false
-      fflags:
-        description: 'Extra Fortran flags, e.g. "-O3 -march=native" (blank = Release defaults)'
-        type: string
-        required: false
-      cxxflags:
-        description: 'Extra C++ flags (blank = Release defaults)'
-        type: string
-        required: false
-      rank1_kernel:
-        description: 'Fortran rank-1 update kernel for the reclu line in bench_lu (dger_ispc needs use_ispc)'
-        type: choice
-        default: default
-        options:
-          - default
-          - dger_c
-          - dger_blas
-          - dger_dc
-          - dger_nested
-          - dger_col
-          - dger_forall
-          - dger_ispc
-      use_ispc:
-        description: 'Build the experimental ISPC update kernels (ispc autodetects the target ISA)'
-        type: boolean
-        default: false
-      ispc_jbs:
-        description: 'ISPC column block width (JBS); blank = CMake default. Only used with use_ispc'
+      max_n:
+        description: 'Maximum matrix size for bench_lu_large (implies --large; blank = default)'
         type: string
         required: false
       make_plots:
-        description: 'Render the gnuplot plots (PNG) from the collected tables'
+        description: 'Render matplotlib PNG plots from the collected tables (--plot)'
         type: boolean
         default: true
+      fflags:
+        description: 'Custom Fortran flags, e.g. "-O3 -march=native" (blank = Release defaults)'
+        type: string
+        required: false
+      cxxflags:
+        description: 'Custom C++ flags (blank = Release defaults)'
+        type: string
+        required: false
+      use_ispc:
+        description: 'Build the experimental ISPC update kernels (--use-ispc)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -62,65 +64,45 @@ jobs:
 
       - name: Install build dependencies
         env:
+          MAKE_PLOTS: ${{ inputs.make_plots }}
           USE_ISPC: ${{ inputs.use_ispc }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y gfortran g++ cmake ninja-build libopenblas-dev gnuplot
+          pkgs=(gfortran g++ cmake ninja-build libopenblas-dev)
+          [ "$MAKE_PLOTS" = "true" ] && pkgs+=(python3-matplotlib)
           # ispc is only needed for the experimental update kernels; skip the
           # extra package otherwise. The build target ISA is left to ispc's
           # autodetection (the most capable ISA for the x86-64 runner).
-          [ "$USE_ISPC" = "true" ] && sudo apt-get install -y ispc
-          true
+          [ "$USE_ISPC" = "true" ] && pkgs+=(ispc)
+          sudo apt-get install -y "${pkgs[@]}"
 
       # Inputs go through the environment, never interpolated into the script
       # text, so flag values with spaces (e.g. --fflags "-O3 -march=native")
       # can't break out of the command.
       - name: Collect benchmarks
         env:
-          # Pin OpenBLAS to a single thread so the LU factorization benchmark
-          # measures serial performance only. (A multi-threaded sweep may be
-          # added later, but for now we only care about serial numbers.)
-          OPENBLAS_NUM_THREADS: 1
+          RUN_ALL: ${{ inputs.all }}
           QUICK: ${{ inputs.quick }}
+          OPENMP: ${{ inputs.openmp }}
+          GRID: ${{ inputs.grid }}
           MIN_TIME: ${{ inputs.min_time }}
+          MAX_N: ${{ inputs.max_n }}
+          MAKE_PLOTS: ${{ inputs.make_plots }}
           FFLAGS: ${{ inputs.fflags }}
           CXXFLAGS: ${{ inputs.cxxflags }}
-          RANK1_KERNEL: ${{ inputs.rank1_kernel }}
           USE_ISPC: ${{ inputs.use_ispc }}
-          ISPC_JBS: ${{ inputs.ispc_jbs }}
         run: |
-          args=(--no-archive --output reclu-results)
+          args=(--no-archive --output reclu-results --grid "$GRID")
+          [ "$RUN_ALL" = "true" ] && args+=(--all)
           [ "$QUICK" = "true" ] && args+=(--quick)
+          [ "$OPENMP" = "true" ] && args+=(--openmp)
           [ -n "$MIN_TIME" ] && args+=(--min-time "$MIN_TIME")
+          [ -n "$MAX_N" ] && args+=(--max-n "$MAX_N")
+          [ "$MAKE_PLOTS" = "true" ] && args+=(--plot)
           [ -n "$FFLAGS" ] && args+=(--fflags "$FFLAGS")
           [ -n "$CXXFLAGS" ] && args+=(--cxxflags "$CXXFLAGS")
-          # 'default' is the sentinel for "leave RECLU_RANK1_KERNEL unset".
-          [ -n "$RANK1_KERNEL" ] && [ "$RANK1_KERNEL" != "default" ] \
-            && args+=(--rank1-kernel "$RANK1_KERNEL")
-          if [ "$USE_ISPC" = "true" ]; then
-            args+=(--use-ispc)
-            [ -n "$ISPC_JBS" ] && args+=(--ispc-jbs "$ISPC_JBS")
-          fi
+          [ "$USE_ISPC" = "true" ] && args+=(--use-ispc)
           python3 benchmarks/collect.py "${args[@]}"
-
-      # Each plot_bench_<name>.gp turns reclu-results/data/<name>.dat into a PNG
-      # next to it, so the artifact upload below picks the images up too.
-      - name: Render plots
-        if: ${{ inputs.make_plots }}
-        # The plot scripts `load "palette.gp"`; GNUPLOT_LIB puts benchmarks/ on
-        # gnuplot's load path so the bare filename resolves from the repo root.
-        env:
-          GNUPLOT_LIB: benchmarks
-        run: |
-          for base in bench_lu bench_dger bench_idamax bench_idamax_tri; do
-            dat="reclu-results/data/${base}.dat"
-            if [ -s "$dat" ]; then
-              gnuplot -c "benchmarks/plot_${base}.gp" "$dat" \
-                || echo "::warning::gnuplot failed for ${base}"
-            else
-              echo "::notice::no data for ${base}, skipping plot"
-            fi
-          done
 
       - name: Upload benchmark results
         if: always()

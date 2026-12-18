@@ -2,8 +2,8 @@ name: Benchmarks (Julia)
 
 # Manual-dispatch only. Builds a shared libreclu and runs the Julia
 # (perf_*.jl) benchmarks, uploading the numeric tables and (optionally) the
-# rendered gnuplot plots as artifacts. The Fortran/C++ benchmarks live in
-# their own workflow, benchmarks.yml.
+# rendered matplotlib PNG plots as artifacts. The Fortran/C++ benchmarks live
+# in their own workflow, benchmarks.yml.
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +12,7 @@ on:
         type: string
         default: '1'
       make_plots:
-        description: 'Render the gnuplot plots (PNG) from the collected tables'
+        description: 'Render matplotlib PNG plots from the collected tables'
         type: boolean
         default: true
       march_native:
@@ -61,14 +61,16 @@ jobs:
 
       - name: Install build dependencies
         env:
+          MAKE_PLOTS: ${{ inputs.make_plots }}
           USE_ISPC: ${{ inputs.use_ispc }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y gfortran g++ cmake ninja-build libopenblas-dev gnuplot
+          pkgs=(gfortran g++ cmake ninja-build libopenblas-dev)
+          [ "$MAKE_PLOTS" = "true" ] && pkgs+=(python3-matplotlib)
           # ispc is only needed for the experimental update kernels; skip it
           # otherwise. The build target ISA is left to ispc's autodetection.
-          [ "$USE_ISPC" = "true" ] && sudo apt-get install -y ispc
-          true
+          [ "$USE_ISPC" = "true" ] && pkgs+=(ispc)
+          sudo apt-get install -y "${pkgs[@]}"
 
       - uses: julia-actions/setup-julia@v2
         with:
@@ -137,23 +139,19 @@ jobs:
           julia benchmarks/perf_idamax.jl > reclu-results-julia/perf_idamax.dat
           IDAMAX_MODE=tri julia benchmarks/perf_idamax.jl > reclu-results-julia/perf_idamax_tri.dat
 
-      # The Julia tables reuse the Fortran gnuplot scripts; the idamax plots need
-      # the strategy list pointed at the Julia/reclu kernel names.
+      # Render the Julia benchmark tables with benchmarks/plot.py.
       - name: Render plots
         if: ${{ inputs.make_plots }}
-        # The plot scripts `load "palette.gp"`; GNUPLOT_LIB puts benchmarks/ on
-        # gnuplot's load path so the bare filename resolves from the repo root.
-        env:
-          GNUPLOT_LIB: benchmarks
         run: |
-          gnuplot -c benchmarks/plot_bench_lu.gp reclu-results-julia/perf_lu.dat \
-            || echo "::warning::gnuplot failed for perf_lu"
-          gnuplot -e 'strategies="findmax blas turbo find_pivot_c"' \
-            -c benchmarks/plot_bench_idamax.gp reclu-results-julia/perf_idamax.dat \
-            || echo "::warning::gnuplot failed for perf_idamax"
-          gnuplot -e 'strategies="findmax blas turbo find_pivot_c"' \
-            -c benchmarks/plot_bench_idamax_tri.gp reclu-results-julia/perf_idamax_tri.dat \
-            || echo "::warning::gnuplot failed for perf_idamax_tri"
+          python3 benchmarks/plot.py reclu-results-julia/perf_lu.dat \
+            --kind bench_lu -o reclu-results-julia/perf_lu.png \
+            || echo "::warning::plot.py failed for perf_lu"
+          python3 benchmarks/plot.py reclu-results-julia/perf_idamax.dat \
+            --kind bench_idamax -o reclu-results-julia/perf_idamax.png \
+            || echo "::warning::plot.py failed for perf_idamax"
+          python3 benchmarks/plot.py reclu-results-julia/perf_idamax_tri.dat \
+            --kind bench_idamax_tri -o reclu-results-julia/perf_idamax_tri.png \
+            || echo "::warning::plot.py failed for perf_idamax_tri"
 
       - name: Upload Julia benchmark results
         if: always()
