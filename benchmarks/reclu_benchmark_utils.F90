@@ -71,8 +71,7 @@ contains
 #endif
 
     !! Pin the vendor BLAS threading mode so a vendor kernel is timed fairly.
-    !! Controlled by RECLU_BENCH_BLAS_THREADING (or legacy alias
-    !! RECLU_BENCH_ACCELERATE_THREADING):
+    !! Controlled by RECLU_BENCH_BLAS_THREADING:
     !!   - single (default): single-threaded vendor BLAS everywhere
     !!   - multi           : multi-threaded vendor BLAS everywhere
     !!   - auto            : single-threaded during reclu calls (avoiding
@@ -83,7 +82,6 @@ contains
     subroutine configure_blas_threading()
 #if defined(RECLU_BENCH_HAS_ACCELERATE) || defined(RECLU_BENCH_HAS_MKL) || defined(RECLU_BENCH_HAS_OPENBLAS)
         character(len=*), parameter :: var = "RECLU_BENCH_BLAS_THREADING"
-        character(len=*), parameter :: legacy_var = "RECLU_BENCH_ACCELERATE_THREADING"
         character(len=64) :: val, label
         integer :: length, status
         logical :: want_multi
@@ -98,9 +96,6 @@ contains
         label = "single-threaded"
 
         call get_environment_variable(var, val, length, status)
-        if (status /= 0 .or. length == 0) then
-            call get_environment_variable(legacy_var, val, length, status)
-        end if
         if (status == 0 .and. length > 0) then
             select case (trim(adjustl(val)))
             case ("single", "single-threaded")
