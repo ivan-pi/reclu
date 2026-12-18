@@ -771,14 +771,19 @@ def main(argv=None):
         output_dir / "cmake-build.log",
     )
 
-    # Build two execution environments:
-    #   - single_env: pins BLAS and OpenMP to 1 thread for single-core micro-
-    #     benchmarks and ctest.
-    #   - large_env : used for bench_lu_large in --openmp mode; sets
-    #     OMP_NUM_THREADS=<T>,1 and OMP_MAX_ACTIVE_LEVELS=1 so nested OpenMP
-    #     BLAS never oversubscribes, and sets RECLU_BENCH_BLAS_THREADING=auto
-    #     so bench_lu pins Accelerate/MKL/OpenBLAS to 1T during reclu_rlu and
-    #     restores T threads for vendor dgetrf/dgemm reference rows.
+    # Build execution environments:
+    #   - single_env       : pins BLAS and OpenMP to 1 thread for single-core
+    #                        micro-benchmarks and ctest.
+    #   - large_env        : used for bench_lu_large in --openmp mode; sets
+    #                        OMP_NUM_THREADS=<T>,1 and OMP_MAX_ACTIVE_LEVELS=1
+    #                        so nested OpenMP BLAS never oversubscribes, keeps
+    #                        BLAS_THREAD_VARS=1 at startup for safety, and sets
+    #                        RECLU_BENCH_BLAS_THREADING=auto so bench_lu pins
+    #                        Accelerate/MKL/OpenBLAS to 1T during reclu_rlu and
+    #                        switches to T threads for vendor dgetrf/dgemm rows.
+    #   - large_dgetrs_env : used for bench_dgetrs_large in --openmp mode; sets
+    #                        both BLAS_THREAD_VARS and OMP_NUM_THREADS to T and
+    #                        RECLU_BENCH_BLAS_THREADING=multi.
     single_env = os.environ.copy()
     for var in BLAS_THREAD_VARS:
         single_env[var] = "1"
@@ -794,13 +799,39 @@ def main(argv=None):
         large_env["OMP_MAX_ACTIVE_LEVELS"] = "1"
         large_env["RECLU_BENCH_BLAS_THREADING"] = "auto"
 
-        # bench_dgetrs delegates large nrhs >= 8 directly to vendor BLAS DTRSM
+        # bench_dgetrs delegates large nrhs directly to vendor BLAS DTRSM
         # (no nested OpenMP tasks inside reclu_dgetrs), so enable multi-threaded
         # BLAS for both reclu_dgetrs and vendor dgetrs in OpenMP mode.
+        for var in BLAS_THREAD_VARS:
+            large_dgetrs_env[var] = str(omp_threads)
         large_dgetrs_env.pop("VECLIB_MAXIMUM_THREADS", None)
         large_dgetrs_env["OMP_NUM_THREADS"] = str(omp_threads)
         large_dgetrs_env["OMP_MAX_ACTIVE_LEVELS"] = "1"
         large_dgetrs_env["RECLU_BENCH_BLAS_THREADING"] = "multi"
+
+    thread_env_keys = (
+        "OMP_NUM_THREADS",
+        "OMP_MAX_ACTIVE_LEVELS",
+        "RECLU_BENCH_BLAS_THREADING",
+    ) + BLAS_THREAD_VARS
+
+    def format_thread_env(env):
+        return " ".join(f"{k}={env[k]}" for k in thread_env_keys if k in env)
+
+    meta["env_single"] = format_thread_env(single_env)
+    if args.openmp:
+        meta["env_lu_large"] = format_thread_env(large_env)
+        meta["env_dgetrs_large"] = format_thread_env(large_dgetrs_env)
+    override_keys = sorted(
+        k
+        for k in os.environ
+        if (
+            (k.startswith("RECLU_") and k != "RECLU_BENCH_BLAS_THREADING")
+            or k in ("BENCH_LU_PAD", "OPENBLAS_CORETYPE", "MKL_DYNAMIC", "MKL_THREADING_LAYER")
+        )
+    )
+    if override_keys:
+        meta["env_overrides"] = " ".join(f"{k}={os.environ[k]}" for k in override_keys)
 
     if args.run_tests:
         run_logged(

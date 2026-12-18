@@ -25,26 +25,29 @@ module reclu_benchmark_utils
 #endif
 
 #ifdef RECLU_BENCH_HAS_ACCELERATE
+    character(len=*), parameter :: blas_backend = "Accelerate"
     ! Apple Accelerate's threading-control API (BLASSetThreading).
 #include "accelerate_thread_api.inc"
 #elif defined(RECLU_BENCH_HAS_MKL)
+    character(len=*), parameter :: blas_backend = "MKL"
     interface
-        subroutine MKL_Set_Num_Threads(nt) bind(c, name="MKL_Set_Num_Threads")
+        subroutine blas_set_num_threads(nt) bind(c, name="MKL_Set_Num_Threads")
             use, intrinsic :: iso_c_binding, only: c_int
             integer(c_int), value :: nt
         end subroutine
-        function MKL_Get_Max_Threads() result(nt) bind(c, name="MKL_Get_Max_Threads")
+        function blas_get_num_threads() result(nt) bind(c, name="MKL_Get_Max_Threads")
             use, intrinsic :: iso_c_binding, only: c_int
             integer(c_int) :: nt
         end function
     end interface
 #elif defined(RECLU_BENCH_HAS_OPENBLAS)
+    character(len=*), parameter :: blas_backend = "OpenBLAS"
     interface
-        subroutine openblas_set_num_threads(nt) bind(c, name="openblas_set_num_threads")
+        subroutine blas_set_num_threads(nt) bind(c, name="openblas_set_num_threads")
             use, intrinsic :: iso_c_binding, only: c_int
             integer(c_int), value :: nt
         end subroutine
-        function openblas_get_num_threads() result(nt) bind(c, name="openblas_get_num_threads")
+        function blas_get_num_threads() result(nt) bind(c, name="openblas_get_num_threads")
             use, intrinsic :: iso_c_binding, only: c_int
             integer(c_int) :: nt
         end function
@@ -80,14 +83,11 @@ contains
     !! Active whenever CMake detects Accelerate, Intel MKL, or OpenBLAS runtime
     !! thread-control symbols; a no-op on backends without a runtime toggle.
     subroutine configure_blas_threading()
-#if defined(RECLU_BENCH_HAS_ACCELERATE) || defined(RECLU_BENCH_HAS_MKL) || defined(RECLU_BENCH_HAS_OPENBLAS)
         character(len=*), parameter :: var = "RECLU_BENCH_BLAS_THREADING"
         character(len=64) :: val, label
         integer :: length, status
         logical :: want_multi
-#ifdef RECLU_BENCH_HAS_ACCELERATE
-        integer(c_int) :: rc
-#else
+#if defined(RECLU_BENCH_HAS_MKL) || defined(RECLU_BENCH_HAS_OPENBLAS)
         integer :: omp_nt
 #endif
 
@@ -105,7 +105,6 @@ contains
                 label = "multi-threaded"
             case ("auto")
                 auto_threading_mode = .true.
-                want_multi = .false.
                 label = "auto (reclu=1T BLAS, vendor=multi)"
             case default
                 write(*, '(A)') "ERROR: "//var//" must be 'single', 'multi', or 'auto'"
@@ -114,36 +113,25 @@ contains
         end if
 
 #ifdef RECLU_BENCH_HAS_ACCELERATE
-        rc = BLASSetThreading(merge(BLAS_THREADING_MULTI_THREADED, &
-                                    BLAS_THREADING_SINGLE_THREADED, want_multi))
-        if (rc /= 0) then
-            write(*, '(A,I0)') "ERROR: BLASSetThreading failed with status ", rc
-            error stop 1
-        end if
-        write(*, '(A)') "# vendor BLAS threading (Accelerate) = "//trim(label)
-#elif defined(RECLU_BENCH_HAS_MKL)
-        vendor_multi_threads = max(1, int(MKL_Get_Max_Threads()))
+        call set_blas_threading(want_multi)
+        write(*, '(A)') "# vendor BLAS threading ("//blas_backend//") = "//trim(label)
+#elif defined(RECLU_BENCH_HAS_MKL) || defined(RECLU_BENCH_HAS_OPENBLAS)
+        vendor_multi_threads = max(1, int(blas_get_num_threads()))
         omp_nt = read_omp_outer_threads()
-        if (auto_threading_mode .and. omp_nt > 0) vendor_multi_threads = omp_nt
-        if (.not. want_multi) then
-            call MKL_Set_Num_Threads(1_c_int)
-        else
-            call MKL_Set_Num_Threads(int(vendor_multi_threads, c_int))
+        if ((auto_threading_mode .or. want_multi) .and. omp_nt > 0) then
+            vendor_multi_threads = omp_nt
         end if
-        write(*, '(A,A,I0,A)') "# vendor BLAS threading (MKL) = "//trim(label), &
-            " [multi=", vendor_multi_threads, "T]"
-#elif defined(RECLU_BENCH_HAS_OPENBLAS)
-        vendor_multi_threads = max(1, int(openblas_get_num_threads()))
-        omp_nt = read_omp_outer_threads()
-        if (auto_threading_mode .and. omp_nt > 0) vendor_multi_threads = omp_nt
-        if (.not. want_multi) then
-            call openblas_set_num_threads(1_c_int)
+        call set_blas_threading(want_multi)
+        if (auto_threading_mode) then
+            write(*, '(A,I0,A)') "# vendor BLAS threading ("//blas_backend// &
+                ") = auto (reclu=1T BLAS, vendor=", vendor_multi_threads, "T)"
         else
-            call openblas_set_num_threads(int(vendor_multi_threads, c_int))
+            write(*, '(A,I0,A)') "# vendor BLAS threading ("//blas_backend// &
+                ") = "//trim(label)//" (", int(blas_get_num_threads()), "T)"
         end if
-        write(*, '(A,A,I0,A)') "# vendor BLAS threading (OpenBLAS) = "//trim(label), &
-            " [multi=", vendor_multi_threads, "T]"
-#endif
+#else
+        if (.false. .and. want_multi) continue
+        write(*, '(A)') "# vendor BLAS threading (env only) = "//trim(label)
 #endif
     end subroutine
 
@@ -157,29 +145,15 @@ contains
     subroutine set_blas_threading(multi)
         logical, intent(in) :: multi
 #ifdef RECLU_BENCH_HAS_ACCELERATE
-        integer(c_int) :: rc, mode
-        if (multi) then
-            mode = BLAS_THREADING_MULTI_THREADED
-        else
-            mode = BLAS_THREADING_SINGLE_THREADED
-        end if
-        rc = BLASSetThreading(mode)
+        integer(c_int) :: rc
+        rc = BLASSetThreading(merge(BLAS_THREADING_MULTI_THREADED, &
+                                    BLAS_THREADING_SINGLE_THREADED, multi))
         if (rc /= 0) then
             write(*, '(A,I0)') "ERROR: BLASSetThreading failed with status ", rc
             error stop 1
         end if
-#elif defined(RECLU_BENCH_HAS_MKL)
-        if (multi) then
-            call MKL_Set_Num_Threads(int(vendor_multi_threads, c_int))
-        else
-            call MKL_Set_Num_Threads(1_c_int)
-        end if
-#elif defined(RECLU_BENCH_HAS_OPENBLAS)
-        if (multi) then
-            call openblas_set_num_threads(int(vendor_multi_threads, c_int))
-        else
-            call openblas_set_num_threads(1_c_int)
-        end if
+#elif defined(RECLU_BENCH_HAS_MKL) || defined(RECLU_BENCH_HAS_OPENBLAS)
+        call blas_set_num_threads(int(merge(vendor_multi_threads, 1, multi), c_int))
 #else
         if (.false. .and. multi) continue
 #endif
