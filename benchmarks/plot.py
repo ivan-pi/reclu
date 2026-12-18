@@ -48,11 +48,9 @@ SINGLE_PANEL_SPECS = {
             "reclu_rlu_f",
             "reclu_f",
             "reclu_f4",
+            "reclu_cxx",
             "naive_cxx",
             "dgetrf",
-            "dgemm",
-            "dtrsm",
-            "ltri_solve",
             "LinearAlgebra",
             "RF_generic_lufact",
             "RecursiveFactorization",
@@ -397,11 +395,9 @@ def plot_single_panel(
 
     order = strategies if strategies is not None else spec["strategies"]
     plotted = [k for k in order if k in series]
-    # Include any extra keys not listed in defaults when no explicit filter was given
-    if strategies is None:
-        for k in series:
-            if k not in plotted:
-                plotted.append(k)
+    if not plotted:
+        # Fallback if a file uses custom kernel names not in the default list
+        plotted = list(series.keys())
     if not plotted:
         return False
 
