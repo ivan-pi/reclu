@@ -126,9 +126,9 @@ program lu_bench
         ! Level-3 BLAS upper bounds (square shapes the size of the problem).
         call setup_gemm(n, lda)
         call report(n, lda, "dgemm", bench(gemm_wrap, n, n, lda, gemm_flops))
+        call setup_trsm(n, lda)
+        call report(n, lda, "dtrsm", bench(trsm_wrap, n, n, lda, trsm_flops))
         if (.not. large_mode) then
-            call setup_trsm(n, lda)
-            call report(n, lda, "dtrsm", bench(trsm_wrap, n, n, lda, trsm_flops))
             if (auto_thr) call set_blas_threading(.false.)
             call report(n, lda, "ltri_solve", bench(ltri_solve_wrap, n, n, lda, trsm_flops))
         end if
@@ -215,14 +215,14 @@ contains
     end subroutine
 
     ! (Re)allocate and fill the fixed DTRSM operand. Only the strictly-lower part
-    ! is read (diag = 'U', unit diagonal), so random entries keep the solve
-    ! well-behaved without needing an explicit diagonal.
+    ! is read (diag = 'U', unit diagonal); scaling off-diagonals by 1/nn keeps
+    ! ||L^{-1}|| bounded by O(e) so large n (1000..8000) never overflows to Inf.
     subroutine setup_trsm(nn, ld)
         integer, intent(in) :: nn, ld
         if (allocated(trsm_a)) deallocate(trsm_a)
         allocate(trsm_a(ld, nn))
         call random_number(trsm_a)
-        trsm_a = 2.0_dp * trsm_a - 1.0_dp
+        trsm_a = (2.0_dp * trsm_a - 1.0_dp) / real(max(nn, 1), dp)
     end subroutine
 
     ! Leading-dimension alignment from BENCH_LU_PAD: unset/empty -> 0 (lda = n);

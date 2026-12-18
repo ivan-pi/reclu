@@ -988,6 +988,23 @@ def render_benchmark(
             meta=meta,
         ):
             generated.append(dst)
+        if strategies is None:
+            blas_dst = (
+                out_png.with_name(f"{out_png.stem}_blas{out_png.suffix}")
+                if out_png is not None
+                else plot_dir / "bench_lu_large_blas.png"
+            )
+            blas_title = f"Large-scale Level-3 BLAS throughput ({mode})"
+            if plot_single_panel(
+                dat_path,
+                blas_dst,
+                "bench_lu_blas",
+                title=blas_title,
+                subtitle=subtitle,
+                meta=meta,
+                allow_fallback=False,
+            ):
+                generated.append(blas_dst)
     elif name == "bench_lu":
         dst = out_png or plot_dir / "bench_lu.png"
         if plot_single_panel(
