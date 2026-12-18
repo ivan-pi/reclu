@@ -124,14 +124,19 @@ program lu_bench
         call report(n, lda, "dgetrf", bench(dgetrf, n, n, lda, lu_flops))
 #endif
         ! Level-3 BLAS upper bounds (square shapes the size of the problem).
+        ! Free operands immediately after each benchmark so large sweeps (e.g.
+        ! n = 16000, ~2 GB per matrix) do not keep gemm_a/b and trsm_a live at
+        ! the same time.
         call setup_gemm(n, lda)
         call report(n, lda, "dgemm", bench(gemm_wrap, n, n, lda, gemm_flops))
+        deallocate(gemm_a, gemm_b)
         call setup_trsm(n, lda)
         call report(n, lda, "dtrsm", bench(trsm_wrap, n, n, lda, trsm_flops))
         if (.not. large_mode) then
             if (auto_thr) call set_blas_threading(.false.)
             call report(n, lda, "ltri_solve", bench(ltri_solve_wrap, n, n, lda, trsm_flops))
         end if
+        deallocate(trsm_a)
         print '()'
     end do
 
