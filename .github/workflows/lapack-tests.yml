@@ -1,0 +1,136 @@
+name: LAPACK Test Suite (xlintstd)
+
+# Builds upstream Reference-LAPACK's double-precision linear-equation test
+# suite (xlintstd) with reclu's dgetf2 / dgetrf / dgetrs injected ahead of
+# liblapack.a (RECLU_EXPORT_LAPACK_SYMBOLS=ON), verifies symbol resolution via
+# the linker map, and runs:
+#   1. Full unmodified upstream TESTING/dtest.in
+#   2. Extended DGE sweep (M, N <= 132, NRHS = 1..16)
+#   3. Cross-library interop: Reference DGETRF + reclu DGETRS
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'test/run_lapack_xlintstd.sh'
+      - '.github/workflows/lapack-tests.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'test/run_lapack_xlintstd.sh'
+      - '.github/workflows/lapack-tests.yml'
+  workflow_dispatch:
+    inputs:
+      lapack_version:
+        description: 'Reference-LAPACK release tag without leading v (e.g. 3.12.1)'
+        type: string
+        default: '3.12.1'
+      run_macos:
+        description: 'Also run the AArch64 NEON macOS job (10x CI minutes)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: ubuntu-latest / xlintstd (OpenMP=${{ matrix.openmp }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        openmp: ['OFF', 'ON']
+    env:
+      LAPACK_VERSION: ${{ inputs.lapack_version || '3.12.1' }}
+      RECLU_ENABLE_OPENMP: ${{ matrix.openmp }}
+      OMP_NUM_THREADS: '4'
+      FC: gfortran
+      CXX: g++
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gfortran g++ cmake ninja-build libopenblas-dev curl
+
+      - name: Cache Reference-LAPACK source and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-lapack-test/lapack-${{ env.LAPACK_VERSION }}
+            build-lapack-test/lapack-build
+          key: lapack-xlintstd-${{ runner.os }}-v${{ env.LAPACK_VERSION }}-gfortran-v1
+
+      - name: Run Reference-LAPACK xlintstd suite
+        run: ./test/run_lapack_xlintstd.sh
+
+      - name: Upload test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lapack-xlintstd-linux-omp-${{ matrix.openmp }}
+          path: |
+            build-lapack-test/*.out
+            build-lapack-test/*.map
+          retention-days: 7
+
+  macos:
+    name: macos-latest / xlintstd (OpenMP=${{ matrix.openmp }})
+    runs-on: macos-latest
+    timeout-minutes: 30
+    if: github.event_name == 'workflow_dispatch' && inputs.run_macos
+    strategy:
+      fail-fast: false
+      matrix:
+        openmp: ['OFF', 'ON']
+    env:
+      LAPACK_VERSION: ${{ inputs.lapack_version || '3.12.1' }}
+      RECLU_ENABLE_OPENMP: ${{ matrix.openmp }}
+      OMP_NUM_THREADS: '4'
+      FC: gfortran-15
+      CXX: clang++
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          pkgs=(ninja)
+          command -v gfortran-15 >/dev/null 2>&1 || pkgs+=(gcc@15)
+          [ "$RECLU_ENABLE_OPENMP" = "ON" ] && pkgs+=(libomp)
+          brew install "${pkgs[@]}"
+
+      - name: Cache Reference-LAPACK source and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-lapack-test/lapack-${{ env.LAPACK_VERSION }}
+            build-lapack-test/lapack-build
+          key: lapack-xlintstd-${{ runner.os }}-v${{ env.LAPACK_VERSION }}-gfortran-15-v1
+
+      - name: Run Reference-LAPACK xlintstd suite
+        run: ./test/run_lapack_xlintstd.sh
+
+      - name: Upload test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lapack-xlintstd-macos-omp-${{ matrix.openmp }}
+          path: |
+            build-lapack-test/*.out
+            build-lapack-test/*.map
+          retention-days: 7
