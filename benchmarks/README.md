@@ -100,10 +100,22 @@ Notes:
   non-Efficiency cores on macOS (e.g., Super + Performance tiers via
   `sysctl hw.perflevel*`) and all logical CPUs elsewhere. For OpenMP slab-width
   studies, `RECLU_OMP_NB=<width>` overrides the automatic block size.
-- **Triangular-solve tuning**: `RECLU_LTRI_XOVER` (default `32`, set `0` to
-  disable BLAS `dtrsm` delegation), `RECLU_LTRI_KERNEL` (default
-  `ltri_solve_c`), and `RECLU_LTRI_BLK` (default `16`) can be passed at CMake
-  configure time to study `ltri_solve` strategies (see `docs/ltri_solve.md`).
+- **Triangular-solve tuning**: `RECLU_LTRI_XOVER` (default `32`, `0` disables
+  BLAS `dtrsm` delegation in `ltri_solve`) and `RECLU_DGETRS_BLAS_WORK`
+  (default `1536`, `0` disables BLAS `dtrsm` delegation in `reclu_dgetrs`) can
+  be set at CMake configure time or overridden at runtime via environment
+  variables. Use `benchmarks/tune_trsm.py` to measure the optimal crossovers
+  for your CPU/BLAS without rebuilding, or to diagnose an existing `collect.py`
+  directory:
+
+  ```sh
+  python3 benchmarks/tune_trsm.py -b build-bench     # live probe (~15 s)
+  python3 benchmarks/tune_trsm.py reclu-results/     # offline diagnosis
+  ```
+
+  `RECLU_LTRI_KERNEL` (default `ltri_solve_c`) and `RECLU_LTRI_BLK` (default
+  `16`) remain available at configure time for Fortran reference studies
+  (see `docs/ltri_solve.md`).
 
 ## Julia comparison (`perf_lu.jl`, `perf_idamax.jl`)
 
