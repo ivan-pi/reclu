@@ -137,7 +137,7 @@ On return, `info == 0` indicates success, `info < 0` flags an illegal argument (
 | `src/fortran/` | Fortran API (`reclu.F90`, `reclu_recursive.F90`, `reclu_dgetf2/rf/rs.F90`), portable BLAS bridge (`reclu_blas_bridge.F90`), and pure-Fortran comparison suite (`reclu_fortran.F90`, `reclu_pivot_kernels.F90`, `reclu_rank1_update_kernels.F90`, `reclu_blas.F90`). |
 | `test/` | Unit tests (`test_pivot`, `test_dger`, `test_ltri`, `test_laswp`), exhaustive LU + solve invariant suites (`test_lu_invariants.F90`, `test/cxx/test_reclu_lu.cpp`), and upstream LAPACK `xlintstd` runner (`run_lapack_xlintstd.sh`). |
 | `examples/` | Unblocked-vs-recursive crossover drivers (`crossover_demo.cpp`, `crossover_demo.F90`). |
-| `benchmarks/` | Fortran, C++, and Julia benchmarks + gnuplot scripts (see [benchmarks/README.md](benchmarks/README.md)). |
+| `benchmarks/` | Fortran, C++, and Julia benchmarks + matplotlib plotting (`plot.py`, see [benchmarks/README.md](benchmarks/README.md)). |
 | `cmake/` | Build options, compiler/ISA flags, and package config template. |
 | `experiments/` | Optional experimental kernels and codegen studies (ISPC, VectorClass, Julia assembly inspection). |
 

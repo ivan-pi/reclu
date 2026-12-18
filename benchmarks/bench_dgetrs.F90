@@ -7,18 +7,25 @@
 !!   * scalar_dgetrs  : plain scalar Fortran reference solve
 !!   * lapack_dgetrs  : vendor LAPACK DGETRS (when RECLU_BENCH_HAS_LAPACK=1)
 !!
-!! Usage: bench_dgetrs [--min-time SECONDS] [START STOP STRIDE]
+!! Usage: bench_dgetrs [--large] [--min-time SECONDS] [--sizes N1,N2,... | START STOP STRIDE]
 program bench_dgetrs
     use iso_fortran_env, only: dp => real64, int64
-    use reclu,         only: reclu_lu, reclu_solve
-    use reclu_fortran, only: reclu_dgetrs_f
-    use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps, &
-        configure_accelerate_threading
+    use reclu,           only: reclu_solve
+    use reclu_recursive, only: reclu_rlu
+    use reclu_fortran,   only: reclu_dgetrs_f
+    use reclu_benchmark_utils, only: parse_args, next_reps, sample_stats, &
+        configure_blas_threading
     implicit none
 
-    integer, allocatable :: sizes(:), default_sizes(:)
-    integer, parameter   :: nrhs_list(*) = [1, 2, 4, 8, 16, 32]
+    integer, parameter   :: default_sizes(*) = [10, 15, 20, 30, 50, 75, &
+                                                100, 150, 200, 300, 500]
+    integer, parameter   :: large_sizes(*)   = [100, 150, 200, 300, 500, 750, &
+                                                1000, 1500, 2000, 3000, 4000]
+    integer, parameter   :: default_nrhs(*)  = [1, 2, 4, 8, 16, 32]
+    integer, parameter   :: large_nrhs(*)    = [1, 4, 8, 16, 32, 64]
+    integer, allocatable :: sizes(:), nrhs_list(:)
     real(dp) :: min_time
+    logical  :: large_mode
 
     integer :: i, r, n, nrhs
     real(dp) :: gf_reclu, gf_fortran, gf_scalar, gf_lapack, flops
@@ -52,9 +59,14 @@ program bench_dgetrs
         end subroutine solve_proc
     end interface
 
-    default_sizes = [8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256]
-    call parse_args(default_sizes, sizes, min_time)
-    call configure_accelerate_threading()
+    call parse_args(default_sizes, sizes, min_time, &
+        large=large_mode, large_sizes=large_sizes)
+    if (large_mode) then
+        nrhs_list = large_nrhs
+    else
+        nrhs_list = default_nrhs
+    end if
+    call configure_blas_threading()
 
     write(*, '(A)') "=== TRANS='N' (A * X = B) ==="
     call run_sweep('N')
@@ -77,40 +89,50 @@ contains
         write(*, '(A)') repeat('-', 66)
 #endif
 
-        do r = 1, size(nrhs_list)
-            nrhs = nrhs_list(r)
-            do i = 1, size(sizes)
-                n = sizes(i)
-                allocate(A(n, n), B0(n, nrhs), ipiv(n))
-                call random_number(A)
-                A = 2.0_dp * A - 1.0_dp
-                block
-                    integer :: d
-                    do d = 1, n
-                        A(d, d) = A(d, d) + 2.0_dp
-                    end do
-                end block
+        ! Factor A once per matrix order n using Level-3 reclu_rlu, then sweep
+        ! all nrhs counts on the same LU factors.
+        do i = 1, size(sizes)
+            n = sizes(i)
+            allocate(A(n, n), ipiv(n))
+            call random_number(A)
+            A = 2.0_dp * A - 1.0_dp
+            block
+                integer :: d
+                do d = 1, n
+                    A(d, d) = A(d, d) + 2.0_dp
+                end do
+            end block
+            call reclu_rlu(n, n, A, n, ipiv, info)
+            if (info /= 0) error stop 1
+
+            do r = 1, size(nrhs_list)
+                nrhs = nrhs_list(r)
+                allocate(B0(n, nrhs))
                 call random_number(B0)
                 B0 = 2.0_dp * B0 - 1.0_dp
-
-                call reclu_lu(n, n, A, n, ipiv, info)
-                if (info /= 0) error stop 1
 
                 flops = 2.0_dp * real(n, dp) * real(n, dp) * real(nrhs, dp)
                 gf_reclu   = bench_one(reclu_solve,    trans, n, nrhs, A, ipiv, B0, flops)
                 gf_fortran = bench_one(reclu_dgetrs_f, trans, n, nrhs, A, ipiv, B0, flops)
-                gf_scalar  = bench_one(scalar_dgetrs,  trans, n, nrhs, A, ipiv, B0, flops)
+                if (large_mode) then
+                    gf_scalar = 0.0_dp
+                else
+                    gf_scalar = bench_one(scalar_dgetrs, trans, n, nrhs, A, ipiv, B0, flops)
+                end if
 #ifdef RECLU_BENCH_HAS_LAPACK
                 gf_lapack = bench_one(dgetrs, trans, n, nrhs, A, ipiv, B0, flops)
                 write(*, '(I6, 2X, I5, 2X, F12.3, 2X, F12.3, 2X, F12.3, 2X, F12.3, 2X, F8.2, A, 2X, F8.2, A)') &
                     n, nrhs, gf_reclu, gf_fortran, gf_scalar, gf_lapack, &
-                    gf_reclu / gf_lapack, "x", gf_reclu / gf_fortran, "x"
+                    gf_reclu / max(gf_lapack, 1.0e-30_dp), "x", &
+                    gf_reclu / max(gf_fortran, 1.0e-30_dp), "x"
 #else
                 write(*, '(I6, 2X, I5, 2X, F12.3, 2X, F12.3, 2X, F12.3, 2X, F8.2, A)') &
-                    n, nrhs, gf_reclu, gf_fortran, gf_scalar, gf_reclu / gf_fortran, "x"
+                    n, nrhs, gf_reclu, gf_fortran, gf_scalar, &
+                    gf_reclu / max(gf_fortran, 1.0e-30_dp), "x"
 #endif
-                deallocate(A, B0, ipiv)
+                deallocate(B0)
             end do
+            deallocate(A, ipiv)
             write(*, '()')
         end do
     end subroutine run_sweep
@@ -122,10 +144,11 @@ contains
         real(dp), intent(in) :: A(n, n), B0(n, nrhs), flops
         integer,  intent(in) :: ipiv(n)
 
+        integer, parameter :: NSAMP = 5
         real(dp), allocatable :: Bbuf(:,:,:)
         integer(int64) :: t0, t1, rate
-        integer :: ring, batches, b, k, inf
-        real(dp) :: elapsed, total_s
+        integer :: ring, batches, b, k, s, inf
+        real(dp) :: elapsed, total_s, sample_target, samples(NSAMP), med_t, iqr_pct
         integer(int64) :: bytes_per_b
 
         bytes_per_b = int(n, int64) * int(nrhs, int64) * 8_int64
@@ -138,6 +161,7 @@ contains
         call routine(trans, n, nrhs, A, n, ipiv, Bbuf(:, :, 1), n, inf)
         if (inf /= 0) error stop 2
 
+        sample_target = min_time / real(NSAMP, dp)
         batches = 1
         do
             total_s = 0.0_dp
@@ -153,11 +177,33 @@ contains
                 total_s = total_s + real(t1 - t0, dp) / real(rate, dp)
             end do
             elapsed = total_s
-            if (elapsed >= min_time .or. batches >= 100000) exit
-            batches = next_reps(batches, elapsed, min_time)
+            if (elapsed >= sample_target .or. batches >= 100000) exit
+            batches = next_reps(batches, elapsed, sample_target)
         end do
 
-        bench_one = flops * real(batches, dp) * real(ring, dp) / (elapsed * 1.0e9_dp)
+        samples(1) = elapsed / (real(batches, dp) * real(ring, dp))
+        do s = 2, NSAMP
+            total_s = 0.0_dp
+            do b = 1, batches
+                do k = 1, ring
+                    Bbuf(:, :, k) = B0
+                end do
+                call system_clock(t0, rate)
+                do k = 1, ring
+                    call routine(trans, n, nrhs, A, n, ipiv, Bbuf(:, :, k), n, inf)
+                end do
+                call system_clock(t1)
+                total_s = total_s + real(t1 - t0, dp) / real(rate, dp)
+            end do
+            samples(s) = total_s / (real(batches, dp) * real(ring, dp))
+        end do
+
+        call sample_stats(samples, NSAMP, med_t, iqr_pct)
+        if (med_t > 0.0_dp) then
+            bench_one = flops / (med_t * 1.0e9_dp)
+        else
+            bench_one = 0.0_dp
+        end if
         deallocate(Bbuf)
     end function bench_one
 

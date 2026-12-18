@@ -3,12 +3,13 @@
 
 One-shot cross-platform benchmark harness: configures and builds reclu with
 CMake, pins BLAS threading for fair comparisons, runs the selected benchmarks
-on a consistent half-octave geometric size grid (~1 minute with default
-settings), records machine/toolchain metadata, optionally renders unified PNG
-plots with gnuplot (`--plot`), and bundles everything into a tar.gz archive.
+on a consistent decimal geometric size grid (~1 minute with default settings,
+avoiding 2^k cache-aliasing spikes), records machine/toolchain metadata,
+optionally renders unified PNG plots with matplotlib (`--plot`), and bundles
+everything into a tar.gz archive.
 
 Prerequisites: Python 3, CMake (>= 3.15), a Fortran compiler, a C++17 compiler,
-and BLAS. gnuplot is optional (only needed with `--plot`).
+and BLAS. matplotlib is optional (only needed with `--plot`).
 
 Examples:
   python3 benchmarks/collect.py --plot
@@ -42,19 +43,20 @@ FORTRAN_CANDIDATES = (
     "nvfortran",
     "lfortran",
 )
-CXX_CANDIDATES = ("c++", "g++", "clang++", "icpx", "clang-cl")
+CXX_CANDIDATES = ("c++", "g++", "clang++", "icpx", "icx", "clang-cl")
 
 DEFAULT_BENCHMARKS = (
     "bench_lu",
     "bench_dgetrs",
+)
+EXTRA_BENCHMARKS = (
+    "bench_lu_large",
+    "bench_dgetrs_large",
     "bench_ltri_solve",
     "bench_dger",
     "bench_idamax",
     "bench_idamax_tri",
     "bench_microkernels",
-)
-EXTRA_BENCHMARKS = (
-    "bench_lu_large",
     "bench_crossover",
     "bench_register_tiles",
 )
@@ -69,7 +71,7 @@ BLAS_THREAD_VARS = (
 )
 
 
-def geometric_sizes(min_n, max_n, half_octaves=True):
+def pow2_sizes(min_n, max_n, half_octaves=True):
     """Build a power-of-2 (or half-octave 2^k, 1.5*2^k) size list in [min_n, max_n]."""
     sizes = []
     p = 1
@@ -84,6 +86,38 @@ def geometric_sizes(min_n, max_n, half_octaves=True):
     if not sizes or sizes[-1] < max_n:
         sizes.append(max_n)
     return sizes
+
+
+def decimal_sizes(min_n, max_n, fine=True):
+    """Build a 1-1.5-2-3-5-7.5 (or 1-2-5) decimal geometric size list in [min_n, max_n].
+
+    Avoids exact powers of two >= 16 so L1/L2 set-associativity and 4K-aliasing
+    cliffs do not distort throughput curves, while exercising odd and
+    non-SIMD-multiple tail sizes.
+    """
+    mults = (10, 15, 20, 30, 50, 75) if fine else (10, 20, 50)
+    sizes = []
+    decade = 1
+    while decade <= max_n:
+        for m in mults:
+            val = (m * decade) // 10
+            if val < min_n:
+                continue
+            if val > max_n:
+                break
+            if not sizes or sizes[-1] != val:
+                sizes.append(val)
+        decade *= 10
+    if not sizes or sizes[-1] < max_n:
+        sizes.append(max_n)
+    return sizes
+
+
+def make_sizes(min_n, max_n, grid="decimal", fine=True):
+    """Dispatch size-grid generation for decimal or pow2 grids."""
+    if grid == "pow2":
+        return pow2_sizes(min_n, max_n, half_octaves=fine)
+    return decimal_sizes(min_n, max_n, fine=fine)
 
 
 def is_tty():
@@ -337,35 +371,63 @@ def find_benchmark(build_dir, name):
 
 def build_benchmark_cmd(name, binary, args):
     """Build the argv for a single benchmark executable using consistent geometric grids."""
-    half = not args.quick
+    fine = not args.quick
+    grid = args.grid
     if name == "bench_register_tiles":
         return [str(binary)]
     if name == "bench_microkernels":
         mt = min(args.min_time, 0.015 if args.quick else 0.03)
         return [str(binary), "--min-time", str(mt)]
     if name == "bench_crossover":
-        return [str(binary), "--min-time", str(args.min_time), "64", "512", "64"]
+        return [str(binary), "--min-time", str(args.min_time), "60", "500", "60"]
     if name == "bench_lu_large":
-        sizes = geometric_sizes(128, args.max_n, half_octaves=half)
+        lo = 128 if grid == "pow2" else 100
+        sizes = make_sizes(lo, args.max_n, grid=grid, fine=fine)
+        # Large multi-threaded sweeps need O(100 ms) per sample (5 samples ->
+        # ~0.5 s) to reject OS/thread-pool jitter unless overridden via --min-time.
+        large_mt = (
+            args.min_time
+            if args.explicit_min_time
+            else (0.15 if args.quick else 0.5)
+        )
         return [
             str(binary),
             "--large",
             "--min-time",
-            str(args.min_time),
+            str(large_mt),
+            "--sizes",
+            ",".join(map(str, sizes)),
+        ]
+    if name == "bench_dgetrs_large":
+        lo = 128 if grid == "pow2" else 100
+        sizes = make_sizes(lo, args.max_n, grid=grid, fine=fine)
+        mt = (
+            args.min_time
+            if args.explicit_min_time
+            else (0.025 if args.quick else 0.05)
+        )
+        return [
+            str(binary),
+            "--large",
+            "--min-time",
+            str(mt),
             "--sizes",
             ",".join(map(str, sizes)),
         ]
     if name == "bench_dgetrs":
         # 2 trans x 6 nrhs = 12 sub-sweeps per size: cap per-point budget so
-        # bench_dgetrs stays balanced with the rest of the ~1-minute collection.
+        # bench_dgetrs stays balanced with the rest of the collection.
         mt = min(args.min_time, 0.015 if args.quick else 0.025)
-        sizes = geometric_sizes(8, 256, half_octaves=half)
+        lo, hi = (8, 512) if grid == "pow2" else (10, 500)
+        sizes = make_sizes(lo, hi, grid=grid, fine=fine)
         return [str(binary), "--min-time", str(mt), "--sizes", ",".join(map(str, sizes))]
     if name == "bench_ltri_solve":
-        sizes = geometric_sizes(8, 256, half_octaves=half)
+        lo, hi = (8, 256) if grid == "pow2" else (10, 250)
+        sizes = make_sizes(lo, hi, grid=grid, fine=fine)
         return [str(binary), "--min-time", str(args.min_time), "--sizes", ",".join(map(str, sizes))]
-    # bench_lu, bench_dger, bench_idamax, bench_idamax_tri share the canonical 8..512 grid
-    sizes = geometric_sizes(8, 512, half_octaves=half)
+    # bench_lu, bench_dger, bench_idamax, bench_idamax_tri share the canonical grid
+    lo, hi = (8, 512) if grid == "pow2" else (10, 500)
+    sizes = make_sizes(lo, hi, grid=grid, fine=fine)
     extra = ["--tri"] if name == "bench_idamax_tri" else []
     return [
         str(binary),
@@ -377,69 +439,32 @@ def build_benchmark_cmd(name, binary, args):
     ]
 
 
-def render_plots(selected, data_dir, plot_dir, openmp=False, threads=1):
-    """Render unified gnuplot PNGs for each collected .dat file."""
-    if not have("gnuplot"):
-        log("WARNING: --plot requested but gnuplot was not found on PATH; skipping plots")
+def render_plots(selected, data_dir, plot_dir, openmp=False, threads=1, meta=None):
+    """Render unified matplotlib PNGs for each collected .dat file."""
+    sys.path.insert(0, str(BENCH_DIR))
+    try:
+        import plot as bench_plot
+    finally:
+        if sys.path and sys.path[0] == str(BENCH_DIR):
+            sys.path.pop(0)
+
+    try:
+        with Spinner(f"Rendering plots into {plot_dir.name}/") as sp:
+            _, warnings = bench_plot.render_all(
+                selected,
+                data_dir,
+                plot_dir,
+                openmp=openmp,
+                threads=threads,
+                meta=meta,
+            )
+            if warnings:
+                sp.fail(f"{len(warnings)} plot warning(s)")
+    except RuntimeError as exc:
+        log(f"WARNING: --plot requested: {exc}; skipping plots")
         return
-    plot_dir.mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
-    env["GNUPLOT_LIB"] = str(BENCH_DIR)
-    warnings = []
-
-    def invoke(script, dat, extra_expr=None, out_png=None):
-        gp = BENCH_DIR / script
-        if not gp.is_file() or not dat.is_file() or dat.stat().st_size == 0:
-            return
-        exprs = []
-        if extra_expr:
-            exprs.append(extra_expr)
-        if out_png is not None:
-            exprs.append(f"outfile='{out_png.as_posix()}'")
-        cmd = ["gnuplot"]
-        if exprs:
-            cmd += ["-e", "; ".join(exprs)]
-        cmd += ["-c", str(gp), str(dat)]
-        res = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace")
-        if res.returncode != 0:
-            warnings.append(f"{dat.name}: {res.stderr.strip()}")
-        elif out_png is not None and not out_png.is_file():
-            detail = (res.stderr or res.stdout).strip()
-            warnings.append(f"did not produce {out_png.name}: {detail}")
-
-    with Spinner(f"Rendering plots into {plot_dir.name}/"):
-        for name in selected:
-            dat = data_dir / f"{name}.dat"
-            if name == "bench_dgetrs":
-                invoke("plot_bench_dgetrs.gp", dat, "trans='N'", plot_dir / "bench_dgetrs_N.png")
-                invoke("plot_bench_dgetrs.gp", dat, "trans='T'", plot_dir / "bench_dgetrs_T.png")
-            elif name == "bench_microkernels":
-                invoke(
-                    "plot_bench_microkernels.gp",
-                    dat,
-                    "section='ALL'",
-                    plot_dir / "bench_microkernels_ALL.png",
-                )
-            elif name == "bench_lu_large":
-                mode = f"OpenMP, {threads} threads" if openmp else "single-threaded"
-                title = f"Large-scale LU factorization throughput ({mode})"
-                invoke(
-                    "plot_bench_lu.gp",
-                    dat,
-                    f"large=1; ptitle='{title}'",
-                    plot_dir / "bench_lu_large.png",
-                )
-            elif name == "bench_crossover":
-                invoke(
-                    "plot_bench_crossover.gp",
-                    dat,
-                    "cvals='8 12 16 20 24 32 48'; kindex=0",
-                    plot_dir / "bench_crossover.png",
-                )
-            else:
-                invoke(f"plot_{name}.gp", dat, out_png=plot_dir / f"{name}.png")
     for w in warnings:
-        log(f"WARNING: gnuplot: {w}")
+        log(f"WARNING: plot: {w}")
 
 
 def parse_args(argv=None):
@@ -466,12 +491,18 @@ def parse_args(argv=None):
         "-j", "--jobs", type=int, help="parallel build jobs (default: all CPUs)"
     )
     parser.add_argument(
-        "--quick", action="store_true", help="fast smoke test (~20s, coarser power-of-2 grid)"
+        "--quick", action="store_true", help="fast smoke test (~20s, coarser 1-2-5 grid)"
+    )
+    parser.add_argument(
+        "--grid",
+        choices=("decimal", "pow2"),
+        default="decimal",
+        help="matrix-size grid: decimal 1-1.5-2-3-5-7.5 (default, avoids 2^k cache-aliasing spikes) or pow2 half-octaves",
     )
     parser.add_argument(
         "--min-time",
         type=float,
-        help="per-point timing budget in seconds (default: 0.05, or 0.02 with --quick)",
+        help="per-point timing budget in seconds (default: 0.05, 0.02 with --quick; bench_lu_large defaults to 0.5 / 0.15)",
     )
     parser.add_argument(
         "--only",
@@ -481,7 +512,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--all",
         action="store_true",
-        help="run all benchmarks, including bench_lu_large, bench_crossover, bench_register_tiles",
+        help="run all benchmarks, including bench_lu_large and internal micro-benchmarks",
     )
     parser.add_argument(
         "--large",
@@ -491,7 +522,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--max-n",
         type=int,
-        help="maximum matrix size for bench_lu_large (default: 4096; implies --large)",
+        help="maximum matrix size for bench_lu_large (default: 4000 for decimal, 4096 for pow2; implies --large)",
     )
     parser.add_argument(
         "--arch",
@@ -512,7 +543,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--plot",
         action="store_true",
-        help="render unified PNG plots into <output>/plots/ via gnuplot",
+        help="render unified PNG plots into <output>/plots/ via matplotlib",
     )
     parser.add_argument(
         "--fflags",
@@ -551,14 +582,17 @@ def parse_args(argv=None):
         help="leave results in place, skip the tar.gz archive",
     )
     args = parser.parse_args(argv)
+    args.explicit_min_time = args.min_time is not None
     if args.min_time is None:
         args.min_time = 0.02 if args.quick else 0.05
     if args.max_n is not None:
-        if args.max_n < 128:
-            parser.error("--max-n must be >= 128")
+        if args.max_n < 100:
+            parser.error("--max-n must be >= 100")
         args.large = True
-    else:
+    elif args.grid == "pow2":
         args.max_n = 2048 if args.quick else 4096
+    else:
+        args.max_n = 2000 if args.quick else 4000
     if args.threads is not None:
         if args.threads < 1:
             parser.error("--threads must be a positive integer")
@@ -583,7 +617,7 @@ def parse_args(argv=None):
     else:
         selected = list(DEFAULT_BENCHMARKS)
         if args.large or args.openmp:
-            selected.append("bench_lu_large")
+            selected.extend(["bench_lu_large", "bench_dgetrs_large"])
         args.selected = tuple(selected)
     return args
 
@@ -630,7 +664,7 @@ def main(argv=None):
     os_tag = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(
         system, system.lower()
     )
-    tag = f"{arch}-{os_tag}-{now:%Y%m%d}"
+    tag = f"{arch}-{os_tag}-{now:%Y%m%d-%H%M%S}"
     omp_threads = args.threads or (default_omp_threads(system) if args.openmp else 1)
 
     meta = {
@@ -653,8 +687,18 @@ def main(argv=None):
             "openmp": "1" if args.openmp else "0",
             "omp_threads": str(omp_threads),
             "bench_min_time": str(args.min_time),
+            "bench_lu_large_min_time": str(
+                args.min_time
+                if args.explicit_min_time
+                else (0.15 if args.quick else 0.5)
+            ),
             "quick_mode": "1" if args.quick else "0",
-            "max_n": str(args.max_n) if "bench_lu_large" in args.selected else "512",
+            "size_grid": args.grid,
+            "max_n": (
+                str(args.max_n)
+                if any(b in args.selected for b in ("bench_lu_large", "bench_dgetrs_large"))
+                else ("512" if args.grid == "pow2" else "500")
+            ),
             "benchmarks": ",".join(args.selected),
         }
     )
@@ -727,21 +771,36 @@ def main(argv=None):
         output_dir / "cmake-build.log",
     )
 
-    # Pin BLAS threading to 1 so vendor BLAS rows stay comparable to single-core
-    # reclu and OpenMP tasks never oversubscribe nested BLAS calls. In OpenMP
-    # mode on Apple Accelerate, leave VECLIB_MAXIMUM_THREADS unset and use
-    # `auto` so bench_lu pins Accelerate to 1T inside reclu_rlu and switches it
-    # to multi-threaded for vendor dgetrf/dgemm reference rows.
-    bench_env = os.environ.copy()
+    # Build two execution environments:
+    #   - single_env: pins BLAS and OpenMP to 1 thread for single-core micro-
+    #     benchmarks and ctest.
+    #   - large_env : used for bench_lu_large in --openmp mode; sets
+    #     OMP_NUM_THREADS=<T>,1 and OMP_MAX_ACTIVE_LEVELS=1 so nested OpenMP
+    #     BLAS never oversubscribes, and sets RECLU_BENCH_BLAS_THREADING=auto
+    #     so bench_lu pins Accelerate/MKL/OpenBLAS to 1T during reclu_rlu and
+    #     restores T threads for vendor dgetrf/dgemm reference rows.
+    single_env = os.environ.copy()
     for var in BLAS_THREAD_VARS:
-        if args.openmp and var == "VECLIB_MAXIMUM_THREADS":
-            continue
-        bench_env.setdefault(var, "1")
+        single_env[var] = "1"
+    single_env["OMP_NUM_THREADS"] = "1"
+    single_env["OMP_MAX_ACTIVE_LEVELS"] = "1"
+    single_env["RECLU_BENCH_BLAS_THREADING"] = "single"
+
+    large_env = single_env.copy()
+    large_dgetrs_env = single_env.copy()
     if args.openmp:
-        bench_env["OMP_NUM_THREADS"] = str(omp_threads)
-        bench_env.setdefault("RECLU_BENCH_ACCELERATE_THREADING", "auto")
-    else:
-        bench_env.setdefault("OMP_NUM_THREADS", "1")
+        large_env.pop("VECLIB_MAXIMUM_THREADS", None)
+        large_env["OMP_NUM_THREADS"] = f"{omp_threads},1"
+        large_env["OMP_MAX_ACTIVE_LEVELS"] = "1"
+        large_env["RECLU_BENCH_BLAS_THREADING"] = "auto"
+
+        # bench_dgetrs delegates large nrhs >= 8 directly to vendor BLAS DTRSM
+        # (no nested OpenMP tasks inside reclu_dgetrs), so enable multi-threaded
+        # BLAS for both reclu_dgetrs and vendor dgetrs in OpenMP mode.
+        large_dgetrs_env.pop("VECLIB_MAXIMUM_THREADS", None)
+        large_dgetrs_env["OMP_NUM_THREADS"] = str(omp_threads)
+        large_dgetrs_env["OMP_MAX_ACTIVE_LEVELS"] = "1"
+        large_dgetrs_env["RECLU_BENCH_BLAS_THREADING"] = "multi"
 
     if args.run_tests:
         run_logged(
@@ -755,7 +814,7 @@ def main(argv=None):
                 "--output-on-failure",
             ],
             output_dir / "ctest.log",
-            env=bench_env,
+            env=single_env,
         )
 
     total_benches = len(args.selected)
@@ -763,12 +822,19 @@ def main(argv=None):
         exe_name = {
             "bench_idamax_tri": "bench_idamax",
             "bench_lu_large": "bench_lu",
+            "bench_dgetrs_large": "bench_dgetrs",
         }.get(name, name)
         binary = find_benchmark(build_dir, exe_name)
         if binary is None:
             log(f"skip {name} (binary not built)")
             continue
         command = build_benchmark_cmd(name, binary, args)
+        if name == "bench_lu_large" and args.openmp:
+            run_env = large_env
+        elif name == "bench_dgetrs_large" and args.openmp:
+            run_env = large_dgetrs_env
+        else:
+            run_env = single_env
         with Spinner(f"[{idx}/{total_benches}] {name}") as sp:
             with (data_dir / f"{name}.dat").open("w", encoding="utf-8") as out:
                 result = subprocess.run(
@@ -777,7 +843,7 @@ def main(argv=None):
                     stderr=subprocess.PIPE,
                     text=True,
                     errors="replace",
-                    env=bench_env,
+                    env=run_env,
                 )
             if result.returncode != 0:
                 (data_dir / f"{name}.err").write_text(result.stderr, encoding="utf-8")
@@ -790,6 +856,7 @@ def main(argv=None):
             output_dir / "plots",
             openmp=args.openmp,
             threads=omp_threads,
+            meta=meta,
         )
 
     meta["wall_time_s"] = f"{time.monotonic() - t_total:.1f}"

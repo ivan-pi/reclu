@@ -7,7 +7,7 @@ program bench_ltri_solve
     !! recursive-vs-blocked question, and the crossover against the vendor DTRSM
     !! can all be located on the target machine.
     !!
-    !! The vendor DTRSM row is timed on one core (configure_accelerate_threading,
+    !! The vendor DTRSM row is timed on one core (configure_blas_threading,
     !! shared with bench_lu) so it matches reclu's single-threaded kernels rather
     !! than a multi-threaded vendor default.
     !!
@@ -30,14 +30,14 @@ program bench_ltri_solve
         ltri_solve_rank1, ltri_solve_dot, ltri_solve_proc
     use reclu_fortran, only: reclu_ltri_solve_f
     use reclu_benchmark_utils, only: parse_args, fill_tiled, &
-        configure_accelerate_threading, print_bench_header, report_bench_row
+        configure_blas_threading, print_bench_header, report_bench_row
     implicit none
 
     ! Default size sweep: the solve runs on the recursion's small triangles
     ! (orders 16, 32, 64, ...) most of the time, so concentrate there, with
     ! larger points to show the recursion-into-DGEMM regime.
-    integer, parameter :: default_sizes(*) = [8, 12, 16, 24, 32, 48, 64, 96, &
-                                              128, 192, 256]
+    integer, parameter :: default_sizes(*) = [10, 15, 20, 30, 50, 75, &
+                                              100, 150, 200, 250]
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
     real(dp), parameter :: check_tol = 1.0e-12_dp
@@ -51,7 +51,7 @@ program bench_ltri_solve
     real(dp)       :: last_time
 
     call parse_args(default_sizes, sizes, min_time)
-    call configure_accelerate_threading()   ! no-op off the vendor with a switch
+    call configure_blas_threading()   ! no-op when no vendor toggle is present
 
     ! --- Correctness checks ---
     ! All variants against an independent forward substitution, on a size that
