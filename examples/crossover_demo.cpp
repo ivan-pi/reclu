@@ -20,7 +20,6 @@ double lu_flops(int n) {
 
 template <class Fn>
 double measure_gflops(int n, const std::vector<double> &A0, Fn fn, double min_sec = 0.08) {
-    constexpr int kTiles = 8;
     std::vector<double> work(static_cast<std::size_t>(n) * n);
     std::vector<int> ipiv(n);
 
@@ -45,7 +44,6 @@ double measure_gflops(int n, const std::vector<double> &A0, Fn fn, double min_se
         if (elapsed >= min_sec || reps >= (1 << 20)) break;
         const int next = static_cast<int>(reps * std::max(2.0, min_sec / std::max(elapsed, 1e-9)));
         reps = std::min(std::max(next, reps * 2), 1 << 20);
-        (void)kTiles;
     }
     return lu_flops(n) * static_cast<double>(reps) / (elapsed * 1e9);
 }

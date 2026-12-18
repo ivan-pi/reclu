@@ -9,8 +9,9 @@
 // When compiled with OpenMP (RECLU_ENABLE_OPENMP=ON), reclu_rlu enters a
 // single barrier-free OpenMP 5.1 lookahead task-DAG for min(m,n) >= kOmpMinN,
 // overlapping panel factorizations and background left-swaps directly with
-// trailing Schur DGEMM updates. Callers should pin the underlying BLAS to
-// single-threaded execution to avoid oversubscription.
+// trailing Schur DGEMM updates. When built with CMake against OpenBLAS, MKL,
+// or Apple Accelerate, lookahead_omp automatically guards and restores 1T
+// inner BLAS execution via RAII (opt out via RECLU_OMP_BLAS_GUARD=0).
 
 #include "reclu_kernels.h"
 #include "kernels_common.hpp"
@@ -23,6 +24,18 @@
 #  include <cstdlib>
 #  include <omp.h>
 #  include <vector>
+#  if defined(__APPLE__)
+#    include <dlfcn.h>
+#  else
+#    if defined(RECLU_HAS_MKL_THREADING)
+extern "C" int MKL_Set_Num_Threads_Local(int) __attribute__((weak));
+#    elif defined(RECLU_HAS_OPENBLAS_THREADING)
+extern "C" {
+int  openblas_get_num_threads(void) __attribute__((weak));
+void openblas_set_num_threads(int)  __attribute__((weak));
+}
+#    endif
+#  endif
 #endif
 
 namespace {
@@ -122,6 +135,105 @@ void reckernel(int m, int n, double *A, int lda, int *ipiv, int *info,
 // OpenMP task-graph setup overhead on Apple Silicon.
 constexpr int kOmpMinN = 256;
 
+inline bool omp_blas_guard_enabled()
+{
+    static const bool enabled = []() {
+        const char *val = std::getenv("RECLU_OMP_BLAS_GUARD");
+        if (!val || !val[0]) return true;
+        return std::atoi(val) != 0;
+    }();
+    return enabled;
+}
+
+// Process-global RAII guard (OpenBLAS / Apple Accelerate): pins vendor BLAS to
+// 1 thread on the entering thread before `#pragma omp parallel` and restores
+// the previous setting on exit. Weak / dlsym symbol resolution keeps libreclu.a
+// linkable against other BLAS libraries (e.g. Netlib libblas.a in xlintstd).
+struct BlasGlobalSingleThreadGuard {
+    int  prev_   = 0;
+    bool active_ = false;
+#  if defined(__APPLE__)
+    void (*restore_void_)(int) = nullptr;
+    int  (*restore_int_)(int)  = nullptr;
+#  endif
+
+    explicit BlasGlobalSingleThreadGuard([[maybe_unused]] bool enable)
+    {
+#  if defined(__APPLE__) && defined(RECLU_HAS_ACCELERATE_THREADING)
+        if (!enable) return;
+        static auto get_fn = reinterpret_cast<int (*)(void)>(dlsym(RTLD_DEFAULT, "BLASGetThreading"));
+        static auto set_fn = reinterpret_cast<int (*)(int)>(dlsym(RTLD_DEFAULT, "BLASSetThreading"));
+        if (!get_fn || !set_fn) return;
+        constexpr int kSingleThreaded = 1; // BLAS_THREADING_SINGLE_THREADED
+        prev_ = get_fn();
+        if (prev_ != kSingleThreaded) {
+            set_fn(kSingleThreaded);
+            restore_int_ = set_fn;
+            active_ = true;
+        }
+#  elif defined(__APPLE__) && defined(RECLU_HAS_OPENBLAS_THREADING)
+        if (!enable) return;
+        static auto get_fn = reinterpret_cast<int (*)(void)>(dlsym(RTLD_DEFAULT, "openblas_get_num_threads"));
+        static auto set_fn = reinterpret_cast<void (*)(int)>(dlsym(RTLD_DEFAULT, "openblas_set_num_threads"));
+        if (!get_fn || !set_fn) return;
+        prev_ = get_fn();
+        if (prev_ > 1) {
+            set_fn(1);
+            restore_void_ = set_fn;
+            active_ = true;
+        }
+#  elif defined(RECLU_HAS_OPENBLAS_THREADING)
+        if (!enable || !openblas_get_num_threads || !openblas_set_num_threads) return;
+        prev_ = openblas_get_num_threads();
+        if (prev_ > 1) {
+            openblas_set_num_threads(1);
+            active_ = true;
+        }
+#  endif
+    }
+
+    ~BlasGlobalSingleThreadGuard()
+    {
+        if (!active_) return;
+#  if defined(__APPLE__)
+        if (restore_int_)  restore_int_(prev_);
+        if (restore_void_) restore_void_(prev_);
+#  elif defined(RECLU_HAS_OPENBLAS_THREADING)
+        openblas_set_num_threads(prev_);
+#  endif
+    }
+
+    BlasGlobalSingleThreadGuard(const BlasGlobalSingleThreadGuard&) = delete;
+    BlasGlobalSingleThreadGuard& operator=(const BlasGlobalSingleThreadGuard&) = delete;
+};
+
+// Per-thread RAII guard (Intel MKL): pins each OpenMP worker thread's local
+// MKL thread count to 1 without disturbing unrelated threads in the process.
+struct BlasThreadLocalSingleThreadGuard {
+    int  prev_   = 0;
+    bool active_ = false;
+
+    explicit BlasThreadLocalSingleThreadGuard([[maybe_unused]] bool enable)
+    {
+#  if !defined(__APPLE__) && defined(RECLU_HAS_MKL_THREADING)
+        if (!enable || !MKL_Set_Num_Threads_Local) return;
+        prev_   = MKL_Set_Num_Threads_Local(1);
+        active_ = true;
+#  endif
+    }
+
+    ~BlasThreadLocalSingleThreadGuard()
+    {
+        if (!active_) return;
+#  if !defined(__APPLE__) && defined(RECLU_HAS_MKL_THREADING)
+        MKL_Set_Num_Threads_Local(prev_);
+#  endif
+    }
+
+    BlasThreadLocalSingleThreadGuard(const BlasThreadLocalSingleThreadGuard&) = delete;
+    BlasThreadLocalSingleThreadGuard& operator=(const BlasThreadLocalSingleThreadGuard&) = delete;
+};
+
 // OpenMP 5.1 barrier-free Lookahead Task-DAG for min(m,n) >= kOmpMinN:
 //   - Panel k       : depend(inout: cs[k]) priority(100)
 //   - Trailing j>k  : depend(in: cs[k]) depend(inout: cs[j]) priority(90/50/10)
@@ -154,12 +266,19 @@ void lookahead_omp(int m, int n, double *A, int lda, int *ipiv, int *info,
     const std::ptrdiff_t ld = lda;
 
     std::vector<char> col_state(static_cast<std::size_t>(nslabs) + 1, 0);
-    char *cs = col_state.data();
+    [[maybe_unused]] char *cs = col_state.data();
     int first_zero = 0;
 
+    const bool guard_enabled = omp_blas_guard_enabled();
+    BlasGlobalSingleThreadGuard global_blas_guard(guard_enabled);
+
+    // Note: `#pragma omp single` (without `nowait`) ensures every worker thread
+    // completes all lookahead tasks before destroying `local_blas_guard`.
     #pragma omp parallel num_threads(max_threads)
     {
-        #pragma omp single nowait
+        BlasThreadLocalSingleThreadGuard local_blas_guard(guard_enabled);
+
+        #pragma omp single
         {
             for (int k = 0; k < nblocks; ++k) {
                 const int k0 = k * nb;

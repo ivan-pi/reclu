@@ -12,6 +12,7 @@ include(RecluCompilerFlags)
 
 # BLAS is a mandatory dependency (required by the recursive LU kernel).
 find_package(BLAS REQUIRED)
+include(RecluBlasThreading)
 
 # LAPACK is optional: when found and RECLU_HAS_LAPACK=ON, reclu_relapack uses
 # vendor DLASWP and LAPACK comparison/drop-in tests are enabled.
