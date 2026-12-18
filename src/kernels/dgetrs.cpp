@@ -15,7 +15,11 @@
 #include <cstdlib>
 
 #ifndef RECLU_DGETRS_BLAS_WORK
-#  define RECLU_DGETRS_BLAS_WORK 1536
+#  if defined(__APPLE__)
+#    define RECLU_DGETRS_BLAS_WORK 1536
+#  else
+#    define RECLU_DGETRS_BLAS_WORK 0
+#  endif
 #endif
 
 #if defined(RECLU_ISA_NEON)

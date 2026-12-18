@@ -7,44 +7,17 @@ set_target_properties(reclu_benchmark_utils PROPERTIES
 target_include_directories(reclu_benchmark_utils
     PUBLIC $<BUILD_INTERFACE:${bench_mod_dir}>)
 
-# Probe the resolved BLAS library for vendor runtime thread-control symbols so
-# benchmarks can toggle 1T/multi-threaded vendor BLAS automatically without
-# requiring BLA_VENDOR to be set explicitly.
-include(CMakePushCheckState)
-include(CheckCXXSourceCompiles)
-
-cmake_push_check_state(RESET)
-if(TARGET BLAS::BLAS)
-    set(CMAKE_REQUIRED_LIBRARIES BLAS::BLAS)
-else()
-    set(CMAKE_REQUIRED_LIBRARIES ${BLAS_LIBRARIES})
-endif()
-
-check_cxx_source_compiles(
-    "extern \"C\" int BLASSetThreading(int);
-     int main() { return BLASSetThreading(0); }"
-    RECLU_BENCH_HAS_ACCELERATE)
-check_cxx_source_compiles(
-    "extern \"C\" void openblas_set_num_threads(int);
-     extern \"C\" int openblas_get_num_threads(void);
-     int main() { openblas_set_num_threads(openblas_get_num_threads()); return 0; }"
-    RECLU_BENCH_HAS_OPENBLAS)
-check_cxx_source_compiles(
-    "extern \"C\" void MKL_Set_Num_Threads(int);
-     extern \"C\" int MKL_Get_Max_Threads(void);
-     int main() { MKL_Set_Num_Threads(MKL_Get_Max_Threads()); return 0; }"
-    RECLU_BENCH_HAS_MKL)
-cmake_pop_check_state()
-
-if(RECLU_BENCH_HAS_ACCELERATE)
+# Reuse the top-level BLAS threading-symbol probes (cmake/RecluBlasThreading.cmake)
+# so benchmarks can toggle 1T/multi-threaded vendor BLAS automatically.
+if(RECLU_HAS_ACCELERATE_THREADING)
     target_compile_definitions(reclu_benchmark_utils
         PRIVATE RECLU_BENCH_HAS_ACCELERATE=1)
     message(STATUS "reclu_benchmark_utils: Accelerate threading control enabled")
-elseif(RECLU_BENCH_HAS_MKL)
+elseif(RECLU_HAS_MKL_THREADING)
     target_compile_definitions(reclu_benchmark_utils
         PRIVATE RECLU_BENCH_HAS_MKL=1)
     message(STATUS "reclu_benchmark_utils: MKL threading control enabled")
-elseif(RECLU_BENCH_HAS_OPENBLAS)
+elseif(RECLU_HAS_OPENBLAS_THREADING)
     target_compile_definitions(reclu_benchmark_utils
         PRIVATE RECLU_BENCH_HAS_OPENBLAS=1)
     message(STATUS "reclu_benchmark_utils: OpenBLAS threading control enabled")

@@ -40,12 +40,28 @@ set(RECLU_LTRI_KERNEL "ltri_solve_c" CACHE STRING
 
 # Triangle order at/above which ltri_solve delegates multi-RHS solves
 # (r >= 16, t * r >= 768) to vendor Level-3 DTRSM (0 disables delegation).
-set(RECLU_LTRI_XOVER "32" CACHE STRING
+# Apple Accelerate's AMX DTRSM beats recursive ltri_base+DGEMM above 32;
+# on x86-64/Linux (OpenBLAS, MKL, BLIS), recursive ltri_base+DGEMM matches or
+# beats vendor DTRSM without a dispatch cliff, so default to 0.
+if(APPLE)
+    set(_reclu_default_ltri_xover "32")
+else()
+    set(_reclu_default_ltri_xover "0")
+endif()
+set(RECLU_LTRI_XOVER "${_reclu_default_ltri_xover}" CACHE STRING
     "Order at/above which ltri_solve delegates multi-RHS solves to vendor DTRSM (0 = never)")
 
 # Minimum (n * nrhs) work product at/above which reclu_dgetrs delegates
 # multi-RHS solves (nrhs >= 8) to vendor Level-3 DTRSM (0 disables delegation).
-set(RECLU_DGETRS_BLAS_WORK "1536" CACHE STRING
+# Apple Accelerate's AMX DTRSM takes over around 1536; on x86-64/Linux
+# (OpenBLAS, MKL), the AVX2 packed-lane solver beats vendor DTRSM across
+# small/medium solves without a dispatch cliff, so default to 0.
+if(APPLE)
+    set(_reclu_default_dgetrs_blas_work "1536")
+else()
+    set(_reclu_default_dgetrs_blas_work "0")
+endif()
+set(RECLU_DGETRS_BLAS_WORK "${_reclu_default_dgetrs_blas_work}" CACHE STRING
     "Work product n*nrhs at/above which reclu_dgetrs delegates nrhs>=8 solves to vendor DTRSM (0 = never)")
 
 # Block-row width for the iterative blocked solve ltri_solve_blk.

@@ -96,15 +96,12 @@ inline int update_col_and_find_pivot_scalar(int len,
     return best_idx;
 }
 
-inline int dger4_first_strip_pivot_scalar(int m, int n,
+inline int dger4_first_strip_pivot_scalar(int m, [[maybe_unused]] int n,
     const double * RECLU_RESTRICT L, std::ptrdiff_t ldl,
-    const double * RECLU_RESTRICT U, std::ptrdiff_t ldu,
-    double * RECLU_RESTRICT A, std::ptrdiff_t lda,
+    const double * RECLU_RESTRICT U, [[maybe_unused]] std::ptrdiff_t ldu,
+    double * RECLU_RESTRICT A, [[maybe_unused]] std::ptrdiff_t lda,
     int * RECLU_RESTRICT kp_out)
 {
-    (void)n;
-    (void)ldu;
-    (void)lda;
     const double * RECLU_RESTRICT L0 = L;
     const double * RECLU_RESTRICT L1 = L + ldl;
     const double * RECLU_RESTRICT L2 = L + 2 * ldl;
