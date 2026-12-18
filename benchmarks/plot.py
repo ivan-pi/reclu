@@ -249,8 +249,86 @@ def _plot_series(ax, idx, xs, ys, label, lw=1.9, ms=5.0, linestyle="-"):
     )
 
 
+def _short_lib_name(spec, prefer_lapack=False):
+    """Condense a CMake BLAS/LAPACK library list into a short vendor name."""
+    if not spec:
+        return ""
+    low_spec = spec.strip().lower()
+    if not low_spec or low_spec in ("unknown", "(not found)"):
+        return ""
+
+    noise = {"-lm", "-ldl", "-lpthread", "-lrt", "-lgomp", "-liomp5", "m", "dl", "pthread"}
+    # CMake separates library lists with ';'; only split on whitespace when no
+    # ';' is present and the string does not look like a path containing spaces.
+    raw = spec.strip()
+    if ";" in raw:
+        parts = raw.split(";")
+    elif re.search(r"[\\/]", raw) and re.search(r"\.(framework|lib|dll|so|dylib|a|tbd)\b", raw, re.I):
+        parts = [raw]
+    else:
+        parts = raw.split()
+    tokens = [t.strip() for t in parts if t.strip() and t.strip().lower() not in noise]
+    if not tokens:
+        return ""
+
+    def _basename(tok):
+        return re.split(r"[/\\]", tok)[-1]
+
+    # Check the primary (first) library token first so e.g. "liblapack.so;libblis.so"
+    # identifies LAPACK as Netlib LAPACK rather than BLIS.
+    first_low = _basename(tokens[0]).lower()
+    joined_low = " ".join(_basename(t).lower() for t in tokens)
+
+    if prefer_lapack:
+        if "flame" in first_low:
+            return "libFLAME"
+        if re.search(r"(^|lib)lapack", first_low):
+            return "Netlib LAPACK"
+
+    vendor_rules = [
+        ("accelerate", "Accelerate"),
+        ("mkl", "Intel MKL"),
+        ("openblas", "OpenBLAS"),
+        ("armpl", "ArmPL"),
+        ("flexiblas", "FlexiBLAS"),
+        ("blis", "BLIS"),
+        ("flame", "libFLAME"),
+        ("nvpl", "NVPL"),
+        ("atlas", "ATLAS"),
+    ]
+    for needle, label in vendor_rules:
+        if needle in joined_low:
+            return label
+
+    if re.search(r"(^|lib)lapack", joined_low):
+        return "Netlib LAPACK"
+    if re.search(r"(^|lib)blas", joined_low):
+        return "Netlib BLAS"
+
+    stem = _basename(tokens[0])
+    stem = re.sub(r"\.(so(\.\d+)*|dylib|framework|a|lib|dll|tbd)$", "", stem, flags=re.I)
+    if stem.startswith("lib") and len(stem) > 3:
+        stem = stem[3:]
+    return stem
+
+
+def _format_blas_lapack(meta):
+    """Format a compact BLAS/LAPACK label from metadata.txt fields."""
+    blas = _short_lib_name(meta.get("blas_libraries", ""), prefer_lapack=False)
+    lapack = _short_lib_name(meta.get("lapack_libraries", ""), prefer_lapack=True)
+    if blas and lapack:
+        if blas == lapack:
+            return f"BLAS/LAPACK: {blas}"
+        return f"BLAS: {blas}, LAPACK: {lapack}"
+    if blas:
+        return f"BLAS: {blas}"
+    if lapack:
+        return f"LAPACK: {lapack}"
+    return ""
+
+
 def _format_subtitle(meta):
-    """Build a compact one-line machine/toolchain subtitle from metadata dict."""
+    """Build a compact one-line machine/toolchain/BLAS subtitle from metadata dict."""
     if not meta:
         return ""
     parts = []
@@ -263,6 +341,9 @@ def _format_subtitle(meta):
         parts.append(f"{fc} + {cxx}")
     elif fc:
         parts.append(fc)
+    blas_label = _format_blas_lapack(meta)
+    if blas_label:
+        parts.append(blas_label)
     return "  |  ".join(parts)
 
 
