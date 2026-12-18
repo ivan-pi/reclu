@@ -43,6 +43,11 @@ set(RECLU_LTRI_KERNEL "ltri_solve_c" CACHE STRING
 set(RECLU_LTRI_XOVER "32" CACHE STRING
     "Order at/above which ltri_solve delegates multi-RHS solves to vendor DTRSM (0 = never)")
 
+# Minimum (n * nrhs) work product at/above which reclu_dgetrs delegates
+# multi-RHS solves (nrhs >= 8) to vendor Level-3 DTRSM (0 disables delegation).
+set(RECLU_DGETRS_BLAS_WORK "1536" CACHE STRING
+    "Work product n*nrhs at/above which reclu_dgetrs delegates nrhs>=8 solves to vendor DTRSM (0 = never)")
+
 # Block-row width for the iterative blocked solve ltri_solve_blk.
 set(RECLU_LTRI_BLK "16" CACHE STRING
     "Block-row width for the iterative blocked ltri_solve_blk")

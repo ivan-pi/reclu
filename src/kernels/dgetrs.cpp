@@ -12,12 +12,34 @@
 #include "kernels_scalar.hpp"
 
 #include <cstddef>
+#include <cstdlib>
+
+#ifndef RECLU_DGETRS_BLAS_WORK
+#  define RECLU_DGETRS_BLAS_WORK 1536
+#endif
 
 #if defined(RECLU_ISA_NEON)
 #  include "dgetrs_neon.hpp"
 #elif defined(RECLU_ISA_AVX2)
 #  include "dgetrs_avx2.hpp"
 #endif
+
+namespace {
+
+// Optional runtime override via RECLU_DGETRS_BLAS_WORK (0 disables vendor
+// DTRSM delegation so reclu_dgetrs stays on its SIMD path for all sizes).
+std::size_t read_dgetrs_blas_work() {
+    if (const char *s = std::getenv("RECLU_DGETRS_BLAS_WORK")) {
+        char *end = nullptr;
+        long long val = std::strtoll(s, &end, 10);
+        if (end != s && *end == '\0' && val >= 0) {
+            return static_cast<std::size_t>(val);
+        }
+    }
+    return static_cast<std::size_t>(RECLU_DGETRS_BLAS_WORK);
+}
+
+} // namespace
 
 extern "C" void reclu_dgetrs(char trans, int n, int nrhs,
                              const double *A, int lda, const int *ipiv,
@@ -42,9 +64,11 @@ extern "C" void reclu_dgetrs(char trans, int n, int nrhs,
     if (n == 0 || nrhs == 0) return;
 
     // For large multi-RHS solves, vendor Level-3 BLAS DTRSM (e.g., AMX on
-    // Apple Silicon or packed AVX2/AVX-512 GEMM-backed TRSM) dominates.
-    constexpr std::size_t kBlasWorkThreshold = 1536;
-    if (nrhs >= 8 && static_cast<std::size_t>(n) * static_cast<std::size_t>(nrhs) >= kBlasWorkThreshold) {
+    // Apple Silicon or packed AVX2/AVX-512 GEMM-backed TRSM) dominates once
+    // n * nrhs exceeds the BLAS-specific crossover (tunable via tune_trsm.py).
+    static const std::size_t blas_work = read_dgetrs_blas_work();
+    if (blas_work > 0 && nrhs >= 8
+        && static_cast<std::size_t>(n) * static_cast<std::size_t>(nrhs) >= blas_work) {
         if (notran) {
             reclu_laswp(n, ipiv, B, ldb, nrhs);
             reclu_dtrsm_l_f(0, 0, 1, n, nrhs, A, lda, B, ldb); // L * X = P^T * B
