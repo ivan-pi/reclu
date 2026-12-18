@@ -9,14 +9,17 @@ cache-aliasing spikes; ~1 minute with default settings), records
 machine/toolchain metadata, and optionally renders consistent PNG plots:
 
 ```sh
-# Full default collection (~1 min) + unified PNG plots (requires matplotlib)
+# Default public-API collection (bench_lu + bench_dgetrs, ~30 s) + PNG plots
 python3 benchmarks/collect.py --plot
 
-# Fast smoke test (~20 s, coarser 1-2-5 grid)
+# Fast smoke test (~15 s, coarser 1-2-5 grid)
 python3 benchmarks/collect.py --quick --plot
 
-# OpenMP multi-threaded collection (automatically includes large-scale LU up to 4000)
+# OpenMP multi-threaded collection (adds bench_lu_large up to n = 4000)
 python3 benchmarks/collect.py --openmp --threads 6 --plot
+
+# Full suite including internal micro-benchmarks (ltri, dger, idamax, microkernels, ...)
+python3 benchmarks/collect.py --all --plot
 
 # Large-scale OpenMP LU sweep only, up to n = 8000
 python3 benchmarks/collect.py --openmp --threads 6 --only bench_lu_large --max-n 8000 --plot
@@ -38,15 +41,15 @@ Output layout inside `reclu-results/` (and the timestamped `.tar.gz` archive):
 
 ## Available benchmarks
 
-| Target | Default in `collect.py` | What it measures |
+| Target | Included in `collect.py` | What it measures |
 |---|:-:|---|
-| `bench_lu` | yes | `reclu_lu`, `reclu_rlu`, pure-Fortran `reclu_{lu,rlu}_f`, naive C++, LAPACK `dgetrf` (`n = 10..500`, median + IQR% spread) |
+| `bench_lu` | default | `reclu_lu`, `reclu_rlu`, pure-Fortran `reclu_{lu,rlu}_f`, naive C++, LAPACK `dgetrf` (`n = 10..500`, median + IQR% spread) |
+| `bench_dgetrs` | default | `reclu_dgetrs`, pure-Fortran `reclu_dgetrs_f`, scalar, and LAPACK `dgetrs` across `TRANS='N'/'T'` and `nrhs = 1..32` |
 | `bench_lu_large` | `--large` / `--openmp` | Large-scale Level-3 LU (`reclu_rlu`, `reclu_rlu_f`, LAPACK `dgetrf`, `dgemm` ceiling) from `n = 100..4000` (customizable via `--max-n`, default `--min-time 0.5`) |
-| `bench_dgetrs` | yes | `reclu_dgetrs`, pure-Fortran `reclu_dgetrs_f`, scalar, and LAPACK `dgetrs` across `TRANS='N'/'T'` and `nrhs = 1..32` |
-| `bench_ltri_solve` | yes | Unit-lower `L \ B`: `ltri_solve`, `ltri_solve_c`, `ltri_solve_f`, `ltri_solve_blk`, rank-1/dot, and vendor `dtrsm` |
-| `bench_dger` | yes | Rank-1 trailing-update kernels (`dger_c`, Fortran variants, BLAS `dger`, optional ISPC) |
-| `bench_idamax` (`--tri`) | yes | Pivot search on flat vectors and shrinking LU lower-triangle columns (`find_pivot_c`, Fortran variants, BLAS `idamax`) |
-| `bench_microkernels` | yes | All 6 production `dgetrf` steps (`PIVOT_TRI`, `LASWP`, `UPDATE_WALK`, `LTRI`, `PANEL`, `SCHUR_GEMM`) vs BLAS/LAPACK |
+| `bench_ltri_solve` | `--all` | Unit-lower `L \ B`: `ltri_solve`, `ltri_solve_c`, `ltri_solve_f`, `ltri_solve_blk`, rank-1/dot, and vendor `dtrsm` |
+| `bench_dger` | `--all` | Rank-1 trailing-update kernels (`dger_c`, Fortran variants, BLAS `dger`, optional ISPC) |
+| `bench_idamax` (`--tri`) | `--all` | Pivot search on flat vectors and shrinking LU lower-triangle columns (`find_pivot_c`, Fortran variants, BLAS `idamax`) |
+| `bench_microkernels` | `--all` | Internal `dgetrf` micro-kernel study (`PIVOT_TRI`, `LASWP`, `UPDATE_WALK`, `LTRI`, `PANEL`, `SCHUR_GEMM`) vs BLAS/LAPACK |
 | `bench_crossover` | `--all` | Sweeps recursive `blocksize` (`reclu_rlu`) and `crossover` (`reclu_relapack_dgetrf`) vs `dgetrf` |
 | `bench_register_tiles` | `--all` | Sweeps `(RB x NB)` register tiles for rank-1 `DGER` and rank-4 `DGER4` |
 | `perf_lu.jl` / `perf_idamax.jl` | Julia | Standalone Julia comparison against `RecursiveFactorization.jl` and `LoopVectorization.jl` |

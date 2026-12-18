@@ -48,14 +48,14 @@ CXX_CANDIDATES = ("c++", "g++", "clang++", "icpx", "icx", "clang-cl")
 DEFAULT_BENCHMARKS = (
     "bench_lu",
     "bench_dgetrs",
+)
+EXTRA_BENCHMARKS = (
+    "bench_lu_large",
     "bench_ltri_solve",
     "bench_dger",
     "bench_idamax",
     "bench_idamax_tri",
     "bench_microkernels",
-)
-EXTRA_BENCHMARKS = (
-    "bench_lu_large",
     "bench_crossover",
     "bench_register_tiles",
 )
@@ -495,7 +495,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--all",
         action="store_true",
-        help="run all benchmarks, including bench_lu_large, bench_crossover, bench_register_tiles",
+        help="run all benchmarks, including bench_lu_large and internal micro-benchmarks",
     )
     parser.add_argument(
         "--large",
