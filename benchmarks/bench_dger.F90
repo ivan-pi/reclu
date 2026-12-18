@@ -7,8 +7,8 @@ program bench_dger
     use iso_fortran_env, only: dp => real64, int64
     use reclu_rank1_update_kernels, only: rank1_update_kernel, &
         dger_nested, dger_dc, dger_col, dger_forall, dger_blas, dger_c
-    use reclu_benchmark_utils, only: parse_args, next_reps, &
-        print_bench_header, report_bench_row
+    use reclu_benchmark_utils, only: parse_args, next_reps, sample_stats, &
+        configure_blas_threading, print_bench_header, report_bench_row
     implicit none
 
     ! Default size sweep: the rank-1 update is on the unblocked path most for
@@ -44,6 +44,7 @@ program bench_dger
 #endif
 
     call parse_args(default_sizes, sizes, min_time)
+    call configure_blas_threading()
 
     ! --- Correctness checks ---
     ! Reference A_ref(i,j) = -x(i)*y(j) (all kernels start from a zeroed block).
@@ -119,10 +120,16 @@ contains
         procedure(rank1_update_kernel) :: routine
         integer, intent(in)     :: lda
         real(dp), intent(inout) :: amat(lda,*)
+        integer, parameter :: NSAMP = 5
         integer(int64) :: t0, t1, rate
-        integer        :: reps, i, nb
-        real(dp)       :: elapsed
+        integer        :: reps, i, s, nb
+        real(dp)       :: elapsed, sample_target, samples(NSAMP), med_t, iqr_pct
         nb = lda - 1
+        ! Unmeasured warmup
+        amat(2:lda, 2:lda) = 0.0_dp
+        call routine(nb, nb, amat(2,2), lda, amat(2,1), amat(1,2), lda)
+
+        sample_target = min_time / real(NSAMP, dp)
         reps = 1
         do
             amat(2:lda, 2:lda) = 0.0_dp   ! reset the block; pivot row/col persist
@@ -132,12 +139,29 @@ contains
             end do
             call system_clock(t1)
             elapsed = real(t1 - t0, dp) / real(rate, dp)
-            if (elapsed >= min_time .or. reps >= huge(reps)) exit
-            reps = next_reps(reps, elapsed, min_time)
+            if (elapsed >= sample_target .or. reps >= huge(reps)) exit
+            reps = next_reps(reps, elapsed, sample_target)
         end do
-        last_reps = reps
-        last_time = elapsed
-        bench = 2.0_dp * nb * nb * reps / (elapsed * 1.0e9_dp)
+
+        samples(1) = elapsed / real(reps, dp)
+        do s = 2, NSAMP
+            amat(2:lda, 2:lda) = 0.0_dp
+            call system_clock(t0, rate)
+            do i = 1, reps
+                call routine(nb, nb, amat(2,2), lda, amat(2,1), amat(1,2), lda)
+            end do
+            call system_clock(t1)
+            samples(s) = real(t1 - t0, dp) / (real(rate, dp) * real(reps, dp))
+        end do
+
+        call sample_stats(samples, NSAMP, med_t, iqr_pct)
+        last_reps = reps * NSAMP
+        last_time = med_t * real(reps * NSAMP, dp)
+        if (med_t > 0.0_dp) then
+            bench = 2.0_dp * real(nb, dp) * real(nb, dp) / (med_t * 1.0e9_dp)
+        else
+            bench = 0.0_dp
+        end if
     end function
 
     subroutine check(name, kernel, a, expected, x, y)

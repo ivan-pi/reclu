@@ -849,59 +849,195 @@ def parse_register_tiles(dat_path):
     return sections
 
 
+def parse_microkernels_parity(dat_path):
+    """Parse SECTION: PARITY -> [(kernel, even_aln, odd_size, even_mis8, odd_mis8)]."""
+    rows = []
+    in_sec = False
+    sec_re = re.compile(r"=== SECTION:\s*(\S+)")
+    for raw in dat_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        m = sec_re.search(line)
+        if m:
+            in_sec = m.group(1) == "PARITY"
+            continue
+        if not in_sec or not line or line.startswith(("#", "-", "=", "kernel")):
+            continue
+        cols = line.split()
+        if len(cols) != 5:
+            continue
+        try:
+            rows.append(
+                (
+                    cols[0],
+                    float(cols[1]),
+                    float(cols[2]),
+                    float(cols[3]),
+                    float(cols[4]),
+                )
+            )
+        except ValueError:
+            continue
+    return rows
+
+
+def plot_microkernels_parity(dat_path, out_png, subtitle=""):
+    """Render relative throughput (% of even_aln) grouped bar chart for SECTION: PARITY."""
+    plt, _, _, _ = _import_pyplot()
+    rows = parse_microkernels_parity(dat_path)
+    if not rows:
+        return False
+
+    labels = [r[0] for r in rows]
+    xs = list(range(len(labels)))
+    variants = [
+        (2, "#1f77b4", "odd size (lda=m+1, off=0)"),
+        (3, "#ff7f0e", "even size, 8B misaligned (off=1)"),
+        (4, "#d62728", "odd size, 8B misaligned (off=1)"),
+    ]
+    width = 0.25
+
+    fig, ax = plt.subplots(figsize=(11.2, 5.4), dpi=150)
+    ax.axhline(100.0, color="#333333", linestyle="--", linewidth=1.2, label="even aligned baseline (100%)")
+    for offset_i, (col_i, color, lbl) in enumerate(variants):
+        pos = [x + (offset_i - 1) * width for x in xs]
+        pcts = [100.0 * r[col_i] / r[1] if r[1] > 0 else 0.0 for r in rows]
+        bars = ax.bar(
+            pos,
+            pcts,
+            width=width,
+            color=color,
+            edgecolor="#333333",
+            linewidth=0.6,
+            alpha=0.88,
+            label=lbl,
+        )
+        for bar, p in zip(bars, pcts):
+            if p < 92.0:
+                ax.text(
+                    bar.get_x() + bar.get_width() / 2.0,
+                    p + 1.2,
+                    f"{p:.0f}%",
+                    ha="center",
+                    va="bottom",
+                    fontsize=7.5,
+                    color="#222222",
+                )
+
+    ax.set_xticks(xs)
+    ax.set_xticklabels(labels, rotation=-20, ha="left", fontsize=9.5)
+    ax.set_xlabel("micro-kernel", fontsize=10.2)
+    ax.set_ylabel("throughput relative to even aligned (%)", fontsize=10.2)
+    _style_axes(ax, logx=False, headroom=0.16)
+    ax.set_ylim(0.0, max(130.0, ax.get_ylim()[1]))
+    ax.xaxis.grid(False)
+    ax.legend(loc="upper center", ncol=2, frameon=True, framealpha=0.92, fontsize=8.8)
+
+    _apply_titles_and_layout(
+        fig,
+        "SIMD Micro-Kernel Parity & 8-Byte Alignment Sensitivity",
+        subtitle,
+        title_size=13.0,
+    )
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_png, dpi=150)
+    plt.close(fig)
+    return True
+
+
 def plot_register_tiles(dat_path, out_png, subtitle=""):
-    """Render 1x2 grouped bar chart for DGER1 and DGER4 register-tiling sweeps."""
+    """Render 1x2 2D (RB x NB) heatmaps for DGER1 and DGER4 register-tiling sweeps."""
+    import numpy as np
+
     plt, _, _, _ = _import_pyplot()
     sections = parse_register_tiles(dat_path)
     panels = [
-        ("DGER1_TILES", "Rank-1 DGER (dger_kernel<RB, NB>)"),
-        ("DGER4_TILES", "Rank-4 DGER4 (production panel_lu update)"),
+        ("DGER1_TILES", "Rank-1 DGER (n = 120, GFLOP/s)"),
+        ("DGER4_TILES", "Rank-4 DGER4 (n = 120, GFLOP/s)"),
     ]
     if not any(sections.get(k) for k, _ in panels):
         return False
 
-    fig, axes = plt.subplots(1, 2, figsize=(12.2, 5.4), dpi=150)
-    bar_specs = [
-        (1, "#1f77b4", "n = 40"),
-        (2, "#2ca02c", "n = 48"),
-        (3, "#d62728", "n = 120"),
-    ]
-    width = 0.25
+    fig, axes = plt.subplots(1, 2, figsize=(11.8, 5.3), dpi=150)
 
     for ax, (sec_key, title) in zip(axes, panels):
         rows = sections.get(sec_key, [])
         if not rows:
             ax.set_visible(False)
             continue
-        labels = [r[0] for r in rows]
-        xs = list(range(len(labels)))
-        for offset_i, (col_i, color, lbl) in enumerate(bar_specs):
-            pos = [x + (offset_i - 1) * width for x in xs]
-            vals = [r[col_i] for r in rows]
-            ax.bar(
-                pos,
-                vals,
-                width=width,
-                color=color,
-                edgecolor="#333333",
-                linewidth=0.6,
-                alpha=0.88,
-                label=lbl,
+        parsed = []
+        for tile, _n40, _n48, n120, regs in rows:
+            is_def = tile.endswith("*")
+            parts = tile.rstrip("*").lower().split("x")
+            if len(parts) != 2:
+                continue
+            parsed.append((int(parts[0]), int(parts[1]), n120, regs, is_def))
+        if not parsed:
+            ax.set_visible(False)
+            continue
+
+        rbs = sorted({p[0] for p in parsed})
+        nbs = sorted({p[1] for p in parsed})
+        grid = np.full((len(rbs), len(nbs)), np.nan)
+        reg_grid = np.full((len(rbs), len(nbs)), -1, dtype=int)
+        def_pos = None
+        for rb, nb, val, regs, is_def in parsed:
+            ri, ci = rbs.index(rb), nbs.index(nb)
+            grid[ri, ci] = val
+            reg_grid[ri, ci] = regs
+            if is_def:
+                def_pos = (ri, ci)
+
+        cmap = plt.cm.viridis.copy()
+        cmap.set_bad(color="#f0f0f0")
+        vmin, vmax = float(np.nanmin(grid)), float(np.nanmax(grid))
+        lo = vmin * 0.92
+        im = ax.imshow(grid, cmap=cmap, aspect="auto", vmin=lo, vmax=vmax)
+        ax.set_xticks(range(len(nbs)))
+        ax.set_xticklabels([f"NB={c}" for c in nbs], fontsize=9.5)
+        ax.set_yticks(range(len(rbs)))
+        ax.set_yticklabels([f"RB={r}" for r in rbs], fontsize=9.5)
+        ax.set_title(title, fontsize=11.2, fontweight="bold")
+        ax.set_xlabel("column unroll (NB)", fontsize=9.8)
+        ax.set_ylabel("row unroll (RB)", fontsize=9.8)
+
+        mid = 0.5 * (lo + vmax)
+        for ri in range(len(rbs)):
+            for ci in range(len(nbs)):
+                val = grid[ri, ci]
+                if np.isnan(val):
+                    ax.text(ci, ri, "—", ha="center", va="center", color="#aaaaaa", fontsize=10)
+                else:
+                    txt_col = "black" if val > mid else "white"
+                    star = "*" if def_pos == (ri, ci) else ""
+                    ax.text(
+                        ci,
+                        ri,
+                        f"{val:.1f}{star}\n({reg_grid[ri, ci]}r)",
+                        ha="center",
+                        va="center",
+                        color=txt_col,
+                        fontsize=9.2,
+                        fontweight="bold" if star else "normal",
+                    )
+        if def_pos is not None:
+            ri, ci = def_pos
+            rect = plt.Rectangle(
+                (ci - 0.48, ri - 0.48),
+                0.96,
+                0.96,
+                fill=False,
+                edgecolor="#ff3b30",
+                linewidth=2.4,
             )
-        ax.set_xticks(xs)
-        ax.set_xticklabels(labels, rotation=-30, ha="left", fontsize=9)
-        ax.set_title(title, fontsize=11, fontweight="bold")
-        ax.set_xlabel("register tile (RB x NB)", fontsize=9.8)
-        ax.set_ylabel("throughput (GFLOP/s)", fontsize=9.8)
-        _style_axes(ax, logx=False, headroom=0.20)
-        ax.xaxis.grid(False)
-        ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=9)
+            ax.add_patch(rect)
+        cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+        cbar.set_label("GFLOP/s", fontsize=9)
 
     _apply_titles_and_layout(
         fig,
-        "Register-Tiling Sweep (RB rows x NB cols, LU walk; * = shipped default)",
+        "Register-Tiling 2D Heatmap (RB x NB; * = shipped default, r = vector regs)",
         subtitle,
-        title_size=13.0,
+        title_size=12.5,
     )
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
@@ -978,9 +1114,22 @@ def render_benchmark(
             ):
                 generated.append(dst)
     elif name == "bench_microkernels":
-        dst = out_png or plot_dir / f"bench_microkernels_{section}.png"
-        if plot_microkernels(dat_path, dst, section=section, subtitle=subtitle, meta=meta):
-            generated.append(dst)
+        if section == "PARITY":
+            dst = out_png or plot_dir / "bench_microkernels_PARITY.png"
+            if plot_microkernels_parity(dat_path, dst, subtitle=subtitle):
+                generated.append(dst)
+        else:
+            dst = out_png or plot_dir / f"bench_microkernels_{section}.png"
+            if plot_microkernels(dat_path, dst, section=section, subtitle=subtitle, meta=meta):
+                generated.append(dst)
+            if section == "ALL":
+                par_dst = (
+                    out_png.with_name(f"{out_png.stem}_PARITY{out_png.suffix}")
+                    if out_png is not None
+                    else plot_dir / "bench_microkernels_PARITY.png"
+                )
+                if plot_microkernels_parity(dat_path, par_dst, subtitle=subtitle):
+                    generated.append(par_dst)
     elif name == "bench_crossover":
         dst = out_png or plot_dir / "bench_crossover.png"
         if plot_crossover(dat_path, dst, subtitle=subtitle, meta=meta):

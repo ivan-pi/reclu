@@ -14,6 +14,8 @@
 //                    reclu_lu vs LAPACK dgetf2 & dgetrf (GFLOP/s)
 //   6. SCHUR_GEMM  : Recursive LU Schur-complement DGEMM (n/2 x n/2 x n/2 and
 //                    square n x n via reclu_dgemm_nn_f; GFLOP/s)
+//   7. PARITY      : Even/odd dimension & 8-byte pointer alignment audit across
+//                    all key production SIMD micro-kernels
 //
 // Usage: bench_microkernels [--min-time SECONDS]
 
@@ -27,6 +29,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -510,6 +513,168 @@ void bench_schur_gemm_section(double min_time) {
     }
 }
 
+// ----------------------------------------------------------------------------
+// 7. PARITY: Even/odd dimension & 8-byte pointer alignment audit across all
+//    key production SIMD micro-kernels.
+//    Columns: kernel  even_aln  odd_size  even_mis8  odd_mis8
+//      even_aln  : m = M,   lda = M,   ptr offset = 0 (16-byte aligned)
+//      odd_size  : m = M+1, lda = M+1, ptr offset = 0 (odd dimension & stride)
+//      even_mis8 : m = M,   lda = M+2, ptr offset = 1 (all cols 8B misaligned)
+//      odd_mis8  : m = M+1, lda = M+2, ptr offset = 1 (odd size + 8B misaligned)
+// ----------------------------------------------------------------------------
+void bench_parity_section(double min_time) {
+    std::printf("=== SECTION: PARITY (GFLOP/s or Gelem/s) ===\n");
+    std::printf("%-16s  %10s  %10s  %10s  %10s\n",
+        "kernel", "even_aln", "odd_size", "even_mis8", "odd_mis8");
+    std::printf("----------------------------------------------------------------\n");
+
+    std::mt19937 rng(777);
+    std::uniform_real_distribution<double> U(-0.05, 0.05);
+
+    struct Layout { int m; int lda; int off; };
+    auto make_layouts = [](int base) {
+        return std::array<Layout, 4>{{
+            {base,     base,     0},
+            {base + 1, base + 1, 0},
+            {base,     base + 2, 1},
+            {base + 1, base + 2, 1},
+        }};
+    };
+
+    auto emit = [](const char *name, const double r[4]) {
+        std::printf("%-16s  %10.3f  %10.3f  %10.3f  %10.3f\n",
+            name, r[0], r[1], r[2], r[3]);
+    };
+
+    // dger_c (m x m, base = 120)
+    {
+        auto ls = make_layouts(120);
+        double r[4];
+        for (int i = 0; i < 4; ++i) {
+            const auto &c = ls[i];
+            std::vector<double> A(static_cast<std::size_t>(c.lda + 4) * (c.m + 4), 0.0);
+            std::vector<double> x(c.m + 4), y(static_cast<std::size_t>(c.lda) * (c.m + 4));
+            for (double &v : x) v = U(rng);
+            for (double &v : y) v = U(rng);
+            r[i] = measure_rate(2.0 * c.m * c.m, min_time, [&]() {
+                dger_c(c.m, c.m, x.data() + c.off, y.data() + c.off, c.lda,
+                       A.data() + c.off + c.lda, c.lda);
+            });
+        }
+        emit("dger_c", r);
+    }
+
+    // dger4_c (m x m, base = 120)
+    {
+        auto ls = make_layouts(120);
+        double r[4];
+        for (int i = 0; i < 4; ++i) {
+            const auto &c = ls[i];
+            std::vector<double> L(static_cast<std::size_t>(c.lda + 4) * 8);
+            std::vector<double> Umat(static_cast<std::size_t>(c.lda + 4) * (c.m + 4));
+            std::vector<double> C(static_cast<std::size_t>(c.lda + 4) * (c.m + 4), 0.0);
+            for (double &v : L) v = U(rng);
+            for (double &v : Umat) v = U(rng);
+            r[i] = measure_rate(8.0 * c.m * c.m, min_time, [&]() {
+                dger4_c(c.m, c.m, L.data() + c.off, c.lda,
+                        Umat.data() + c.off, c.lda, C.data() + c.off, c.lda);
+            });
+        }
+        emit("dger4_c", r);
+    }
+
+    // ltri_base_c (t x t, base = 40)
+    {
+        auto ls = make_layouts(40);
+        double r[4];
+        for (int i = 0; i < 4; ++i) {
+            const auto &c = ls[i];
+            std::vector<double> L(static_cast<std::size_t>(c.lda + 4) * (c.m + 4));
+            std::vector<double> B0(static_cast<std::size_t>(c.lda + 4) * (c.m + 4));
+            std::vector<double> B(B0.size());
+            for (double &v : L) v = U(rng) / c.m;
+            for (double &v : B0) v = U(rng);
+            const double flops = static_cast<double>(c.m) * (c.m - 1) * c.m;
+            r[i] = measure_rate(flops, min_time, [&]() {
+                std::memcpy(B.data(), B0.data(), B.size() * sizeof(double));
+                reclu_ltri_base_c(c.m, c.m, L.data() + c.off, c.lda, B.data() + c.off, c.lda);
+            });
+        }
+        emit("ltri_base", r);
+    }
+
+    // panel_lu (m x 24, base = 240)
+    {
+        auto ls = make_layouts(240);
+        double r[4];
+        const int n = 24;
+        for (int i = 0; i < 4; ++i) {
+            const auto &c = ls[i];
+            std::vector<double> A0(static_cast<std::size_t>(c.lda + 4) * (n + 4));
+            std::vector<double> A(A0.size());
+            for (double &v : A0) v = U(rng);
+            for (int k = 0; k < n; ++k) A0[c.off + k + static_cast<std::size_t>(k) * c.lda] += 2.0;
+            std::vector<int> ipiv(n);
+            int info = 0;
+            const double flops = lu_flops(c.m, n);
+            r[i] = measure_rate(flops, min_time, [&]() {
+                std::memcpy(A.data(), A0.data(), A.size() * sizeof(double));
+                reclu_panel_lu_nocheck(c.m, n, A.data() + c.off, c.lda, ipiv.data(), &info);
+            });
+        }
+        emit("panel_lu_24", r);
+    }
+
+    // reclu_dgetrs (N/T, nrhs = 1 and 4, base = 120)
+    struct SolveCase { const char *name; char tr; int nrhs; };
+    const SolveCase scases[] = {
+        {"dgetrs_N1", 'N', 1},
+        {"dgetrs_T1", 'T', 1},
+        {"dgetrs_N4", 'N', 4},
+        {"dgetrs_T4", 'T', 4},
+    };
+    auto dls = make_layouts(120);
+    for (const auto &sc : scases) {
+        double r[4];
+        for (int i = 0; i < 4; ++i) {
+            const auto &c = dls[i];
+            std::vector<double> A(static_cast<std::size_t>(c.lda + 4) * (c.m + 4));
+            std::vector<double> B0(static_cast<std::size_t>(c.lda + 4) * (sc.nrhs + 4));
+            std::vector<double> B(B0.size());
+            for (double &v : A) v = U(rng);
+            for (int k = 0; k < c.m; ++k) A[c.off + k + static_cast<std::size_t>(k) * c.lda] += 2.0;
+            for (double &v : B0) v = U(rng);
+            std::vector<int> ipiv(c.m);
+            int info = 0;
+            reclu_rlu(c.m, c.m, A.data() + c.off, c.lda, ipiv.data(), &info);
+            const double flops = 2.0 * c.m * c.m * sc.nrhs;
+            r[i] = measure_rate(flops, min_time, [&]() {
+                std::memcpy(B.data(), B0.data(), B.size() * sizeof(double));
+                reclu_dgetrs(sc.tr, c.m, sc.nrhs, A.data() + c.off, c.lda,
+                             ipiv.data(), B.data() + c.off, c.lda, &info);
+            });
+        }
+        emit(sc.name, r);
+    }
+
+    // find_pivot_c (n = 120/121, offset 0/1)
+    {
+        auto pls = make_layouts(120);
+        double r[4];
+        for (int i = 0; i < 4; ++i) {
+            const auto &c = pls[i];
+            std::vector<double> a(c.m + 8);
+            for (double &v : a) v = U(rng);
+            r[i] = measure_rate(static_cast<double>(c.m), min_time, [&]() {
+                g_sink += find_pivot_c(a.data() + c.off, c.m);
+            });
+        }
+        emit("find_pivot_c", r);
+    }
+
+    std::printf("\n");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -541,5 +706,6 @@ int main(int argc, char **argv) {
     bench_ltri_section(min_time);
     bench_panel_section(min_time);
     bench_schur_gemm_section(min_time);
+    bench_parity_section(min_time);
     return (g_sink == -123456789LL) ? 1 : 0;
 }
