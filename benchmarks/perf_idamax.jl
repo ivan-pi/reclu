@@ -39,7 +39,9 @@ function find_lib(names, envvar)
         isfile(explicit) || error("$envvar='$explicit' does not exist")
         return explicit
     end
-    dirs = [joinpath(@__DIR__, "..", "build", sub) for sub in ("", "Release", "Debug")]
+    dirs = [joinpath(@__DIR__, "..", "build", sub)
+            for sub in ("src", joinpath("src", "Release"), joinpath("src", "Debug"),
+                        "", "Release", "Debug")]
     lib = Libdl.find_library(names, dirs)
     return isempty(lib) ? nothing : lib
 end
