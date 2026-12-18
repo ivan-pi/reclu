@@ -43,9 +43,10 @@ Output layout inside `reclu-results/` (and the timestamped `.tar.gz` archive):
 
 | Target | Included in `collect.py` | What it measures |
 |---|:-:|---|
-| `bench_lu` | default | `reclu_lu`, `reclu_rlu`, pure-Fortran `reclu_{lu,rlu}_f`, naive C++, LAPACK `dgetrf` (`n = 10..500`, median + IQR% spread) |
-| `bench_dgetrs` | default | `reclu_dgetrs`, pure-Fortran `reclu_dgetrs_f`, scalar, and LAPACK `dgetrs` across `TRANS='N'/'T'` and `nrhs = 1..32` |
-| `bench_lu_large` | `--large` / `--openmp` | Large-scale Level-3 LU (`reclu_rlu`, `reclu_rlu_f`, LAPACK `dgetrf`, `dgemm` ceiling) from `n = 100..4000` (customizable via `--max-n`, default `--min-time 0.5`) |
+| `bench_lu` | default | `reclu_lu`, `reclu_rlu`, pure-Fortran `reclu_{lu,rlu}_f`, naive C++, LAPACK `dgetrf`, plus `dgemm`/`dtrsm`/`ltri_solve` (`n = 10..500`, median + IQR% spread) |
+| `bench_dgetrs` | default | `reclu_dgetrs`, pure-Fortran `reclu_dgetrs_f`, scalar, and LAPACK `dgetrs` across `TRANS='N'/'T'` and `nrhs = 1..32` (`n = 10..500`) |
+| `bench_lu_large` | `--large` / `--openmp` | Large-scale Level-3 LU (`reclu_rlu`, `reclu_rlu_f`, LAPACK `dgetrf`) and Level-3 BLAS (`dgemm`, `dtrsm`) from `n = 100..4000` (customizable via `--max-n`, default `--min-time 0.5`) |
+| `bench_dgetrs_large` | `--large` / `--openmp` | Large-scale LU solve (`reclu_dgetrs`, `reclu_dgetrs_f`, LAPACK `dgetrs`) across `TRANS='N'/'T'` and `nrhs = 1..64` from `n = 100..4000` |
 | `bench_ltri_solve` | `--all` | Unit-lower `L \ B`: `ltri_solve`, `ltri_solve_c`, `ltri_solve_f`, `ltri_solve_blk`, rank-1/dot, and vendor `dtrsm` |
 | `bench_dger` | `--all` | Rank-1 trailing-update kernels (`dger_c`, Fortran variants, BLAS `dger`, optional ISPC) |
 | `bench_idamax` (`--tri`) | `--all` | Pivot search on flat vectors and shrinking LU lower-triangle columns (`find_pivot_c`, Fortran variants, BLAS `idamax`) |

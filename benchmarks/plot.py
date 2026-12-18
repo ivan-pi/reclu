@@ -573,7 +573,7 @@ def parse_dgetrs(dat_path):
     return data
 
 
-def plot_dgetrs(dat_path, out_png, trans="N", subtitle="", meta=None):
+def plot_dgetrs(dat_path, out_png, trans="N", subtitle="", meta=None, title_prefix=None):
     """Render 2x3 multi-panel bench_dgetrs plot for TRANS='N' or 'T'."""
     plt, _, _, _ = _import_pyplot()
     parsed = parse_dgetrs(dat_path)
@@ -620,10 +620,11 @@ def plot_dgetrs(dat_path, out_png, trans="N", subtitle="", meta=None):
         _style_axes(ax, logx=True, headroom=0.26)
         ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=8.2)
 
+    prefix = title_prefix or "LU triangular solve"
     if trans == "N":
-        maintitle = "LU triangular solve: A X = B  (TRANS='N')"
+        maintitle = f"{prefix}: A X = B  (TRANS='N')"
     else:
-        maintitle = "LU triangular solve: A^T X = B  (TRANS='T')"
+        maintitle = f"{prefix}: A^T X = B  (TRANS='T')"
     _apply_titles_and_layout(fig, maintitle, subtitle, title_size=14.0)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
@@ -916,6 +917,8 @@ def infer_kind(dat_path):
         return stem
     if "lu_large" in stem:
         return "bench_lu_large"
+    if "dgetrs_large" in stem:
+        return "bench_dgetrs_large"
     if "dgetrs" in stem:
         return "bench_dgetrs"
     if "microkernel" in stem:
@@ -961,6 +964,18 @@ def render_benchmark(
             else:
                 dst = plot_dir / f"bench_dgetrs_{tr}.png"
             if plot_dgetrs(dat_path, dst, trans=tr, subtitle=subtitle, meta=meta):
+                generated.append(dst)
+    elif name == "bench_dgetrs_large":
+        mode = f"OpenMP, {threads} threads" if openmp else "single-threaded"
+        prefix = f"Large-scale LU triangular solve ({mode})"
+        for tr in ("N", "T"):
+            if out_png is not None:
+                dst = out_png.with_name(f"{out_png.stem}_{tr}{out_png.suffix}")
+            else:
+                dst = plot_dir / f"bench_dgetrs_large_{tr}.png"
+            if plot_dgetrs(
+                dat_path, dst, trans=tr, subtitle=subtitle, meta=meta, title_prefix=prefix
+            ):
                 generated.append(dst)
     elif name == "bench_microkernels":
         dst = out_png or plot_dir / f"bench_microkernels_{section}.png"
@@ -1043,16 +1058,20 @@ def plot_vendor_summary(
     Shows only the headline production routines without study variants:
       - Small/mid LU (1T) from bench_lu.dat (if present)
       - Large-scale LU (OpenMP / 1T) with DGEMM ceiling from bench_lu_large.dat (if present)
-      - LU triangular solve (TRANS='N', nrhs=1 and nrhs=8) from bench_dgetrs.dat (if present)
+      - Small/mid DGETRS (1T, TRANS='N', nrhs=1 and 8) from bench_dgetrs.dat (if present)
+      - Large-scale DGETRS (OpenMP / 1T, TRANS='N', nrhs=1 and 32) from bench_dgetrs_large.dat (if present)
+    Uses a 2x2 grid when all four are present, else a single row.
     """
     plt, _, _, _ = _import_pyplot()
     lu_dat = data_dir / "bench_lu.dat"
     large_dat = data_dir / "bench_lu_large.dat"
     dgetrs_dat = data_dir / "bench_dgetrs.dat"
+    dgetrs_large_dat = data_dir / "bench_dgetrs_large.dat"
 
     has_lu = lu_dat.is_file() and lu_dat.stat().st_size > 0
     has_large = large_dat.is_file() and large_dat.stat().st_size > 0
     has_dgetrs = dgetrs_dat.is_file() and dgetrs_dat.stat().st_size > 0
+    has_dgetrs_large = dgetrs_large_dat.is_file() and dgetrs_large_dat.stat().st_size > 0
 
     panels = []
     if has_lu:
@@ -1061,21 +1080,71 @@ def plot_vendor_summary(
         panels.append("lu_large")
     if has_dgetrs:
         panels.append("dgetrs")
+    if has_dgetrs_large:
+        panels.append("dgetrs_large")
     if not panels:
         return False
 
-    ncols = len(panels)
-    width = 6.2 if ncols == 1 else (11.8 if ncols == 2 else 14.8)
-    fig, axes = plt.subplots(1, ncols, figsize=(width, 5.4), dpi=150)
-    if ncols == 1:
-        axes = [axes]
+    n_panels = len(panels)
+    if n_panels == 4:
+        nrows, ncols = 2, 2
+        fig, axes_arr = plt.subplots(nrows, ncols, figsize=(12.6, 8.6), dpi=150)
+        axes = list(axes_arr.flat)
+    else:
+        nrows, ncols = 1, n_panels
+        width = 6.2 if ncols == 1 else (11.8 if ncols == 2 else 14.8)
+        fig, axes_arr = plt.subplots(nrows, ncols, figsize=(width, 5.4), dpi=150)
+        axes = [axes_arr] if ncols == 1 else list(axes_arr.flat)
 
     lapack_vendor = _short_lib_name(
         (meta or {}).get("lapack_libraries", ""), prefer_lapack=True
     )
 
+    def _draw_dgetrs_panel(ax, dat, pref_nrhs, title_text, show_ylabel):
+        parsed = parse_dgetrs(dat)
+        sec = parsed.get("N", {})
+        chosen = [r for r in pref_nrhs if r in sec]
+        if not chosen:
+            chosen = sorted(sec.keys())[:2]
+        vtag = lapack_vendor or "LAPACK"
+        drawn = False
+        for r_idx, r in enumerate(chosen):
+            rows = sorted(sec[r], key=lambda row: row[0])
+            xs = [row[0] for row in rows]
+            ys_reclu = [row[1] for row in rows]
+            ys_lap = [row[4] for row in rows]
+            pal_i = 0 if r_idx == 0 else 1
+            _plot_series(
+                ax,
+                pal_i,
+                xs,
+                ys_reclu,
+                label=f"reclu_dgetrs (nrhs={r})",
+                linestyle="-",
+                filled=True,
+            )
+            drawn = True
+            if any(y > 0.0 for y in ys_lap):
+                _plot_series(
+                    ax,
+                    pal_i,
+                    xs,
+                    ys_lap,
+                    label=f"dgetrs {vtag} (nrhs={r})",
+                    linestyle="--",
+                    filled=False,
+                )
+        ax.set_title(title_text, fontsize=11.2, fontweight="bold")
+        ax.set_xlabel("n (matrix order)", fontsize=10.0)
+        if show_ylabel:
+            ax.set_ylabel("throughput (GFLOP/s)", fontsize=10.0)
+        _style_axes(ax, logx=True, headroom=0.28)
+        ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=8.5)
+        return drawn
+
     any_plotted = False
-    for ax, pkind in zip(axes, panels):
+    for idx, (ax, pkind) in enumerate(zip(axes, panels)):
+        is_left_col = (idx % ncols) == 0
         if pkind == "lu":
             series = parse_keyed_table(lu_dat, kcol=2, ycol=3)
             keys = ["reclu_rlu", "dgetrf"] if has_large else ["reclu_rlu", "dgetrf", "dgemm"]
@@ -1092,7 +1161,8 @@ def plot_vendor_summary(
                 any_plotted = True
             ax.set_title("LU Factorization (1T)", fontsize=11.2, fontweight="bold")
             ax.set_xlabel("n (matrix size)", fontsize=10.0)
-            ax.set_ylabel("throughput (GFLOP/s)", fontsize=10.0)
+            if is_left_col:
+                ax.set_ylabel("throughput (GFLOP/s)", fontsize=10.0)
             _style_axes(ax, logx=True, headroom=0.26)
             ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=8.8)
 
@@ -1112,50 +1182,27 @@ def plot_vendor_summary(
             mode = f"OpenMP {threads}T" if openmp else "1T"
             ax.set_title(f"Large-Scale LU ({mode})", fontsize=11.2, fontweight="bold")
             ax.set_xlabel("n (matrix size)", fontsize=10.0)
-            if ncols == 1 or pkind == panels[0]:
+            if is_left_col:
                 ax.set_ylabel("throughput (GFLOP/s)", fontsize=10.0)
             _style_axes(ax, logx=True, headroom=0.26)
             ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=8.8)
 
         elif pkind == "dgetrs":
-            parsed = parse_dgetrs(dgetrs_dat)
-            sec = parsed.get("N", {})
-            chosen = [r for r in (1, 8) if r in sec]
-            if not chosen:
-                chosen = sorted(sec.keys())[:2]
-            vtag = lapack_vendor or "LAPACK"
-            for r_idx, r in enumerate(chosen):
-                rows = sorted(sec[r], key=lambda row: row[0])
-                xs = [row[0] for row in rows]
-                ys_reclu = [row[1] for row in rows]
-                ys_lap = [row[4] for row in rows]
-                pal_i = 0 if r_idx == 0 else 1
-                _plot_series(
-                    ax,
-                    pal_i,
-                    xs,
-                    ys_reclu,
-                    label=f"reclu_dgetrs (nrhs={r})",
-                    linestyle="-",
-                    filled=True,
-                )
+            if _draw_dgetrs_panel(
+                ax, dgetrs_dat, (1, 8), "LU Solve — DGETRS (1T, TRANS='N')", is_left_col
+            ):
                 any_plotted = True
-                if any(y > 0.0 for y in ys_lap):
-                    _plot_series(
-                        ax,
-                        pal_i,
-                        xs,
-                        ys_lap,
-                        label=f"dgetrs {vtag} (nrhs={r})",
-                        linestyle="--",
-                        filled=False,
-                    )
-            ax.set_title("LU Solve — DGETRS (1T, TRANS='N')", fontsize=11.2, fontweight="bold")
-            ax.set_xlabel("n (matrix order)", fontsize=10.0)
-            if ncols == 1 or pkind == panels[0]:
-                ax.set_ylabel("throughput (GFLOP/s)", fontsize=10.0)
-            _style_axes(ax, logx=True, headroom=0.28)
-            ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=8.5)
+
+        elif pkind == "dgetrs_large":
+            mode = f"OpenMP {threads}T" if openmp else "1T"
+            if _draw_dgetrs_panel(
+                ax,
+                dgetrs_large_dat,
+                (1, 32),
+                f"Large-Scale DGETRS ({mode}, TRANS='N')",
+                is_left_col,
+            ):
+                any_plotted = True
 
     if not any_plotted:
         plt.close(fig)
@@ -1199,7 +1246,10 @@ def render_all(selected, data_dir, plot_dir, openmp=False, threads=1, meta=None)
             generated.extend(outs)
         except Exception as exc:  # noqa: BLE001
             warnings.append(f"{dat.name}: {exc}")
-    if any(n in selected for n in ("bench_lu", "bench_lu_large", "bench_dgetrs")):
+    if any(
+        n in selected
+        for n in ("bench_lu", "bench_lu_large", "bench_dgetrs", "bench_dgetrs_large")
+    ):
         vendor_png = plot_dir / "bench_vendor.png"
         try:
             if plot_vendor_summary(
@@ -1238,6 +1288,7 @@ def main(argv=None):
             list(SINGLE_PANEL_SPECS.keys())
             + [
                 "bench_dgetrs",
+                "bench_dgetrs_large",
                 "bench_microkernels",
                 "bench_crossover",
                 "bench_register_tiles",

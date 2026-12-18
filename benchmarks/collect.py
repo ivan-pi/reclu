@@ -51,6 +51,7 @@ DEFAULT_BENCHMARKS = (
 )
 EXTRA_BENCHMARKS = (
     "bench_lu_large",
+    "bench_dgetrs_large",
     "bench_ltri_solve",
     "bench_dger",
     "bench_idamax",
@@ -397,11 +398,27 @@ def build_benchmark_cmd(name, binary, args):
             "--sizes",
             ",".join(map(str, sizes)),
         ]
+    if name == "bench_dgetrs_large":
+        lo = 128 if grid == "pow2" else 100
+        sizes = make_sizes(lo, args.max_n, grid=grid, fine=fine)
+        mt = (
+            args.min_time
+            if args.explicit_min_time
+            else (0.025 if args.quick else 0.05)
+        )
+        return [
+            str(binary),
+            "--large",
+            "--min-time",
+            str(mt),
+            "--sizes",
+            ",".join(map(str, sizes)),
+        ]
     if name == "bench_dgetrs":
         # 2 trans x 6 nrhs = 12 sub-sweeps per size: cap per-point budget so
-        # bench_dgetrs stays balanced with the rest of the ~1-minute collection.
+        # bench_dgetrs stays balanced with the rest of the collection.
         mt = min(args.min_time, 0.015 if args.quick else 0.025)
-        lo, hi = (8, 256) if grid == "pow2" else (10, 250)
+        lo, hi = (8, 512) if grid == "pow2" else (10, 500)
         sizes = make_sizes(lo, hi, grid=grid, fine=fine)
         return [str(binary), "--min-time", str(mt), "--sizes", ",".join(map(str, sizes))]
     if name == "bench_ltri_solve":
@@ -600,7 +617,7 @@ def parse_args(argv=None):
     else:
         selected = list(DEFAULT_BENCHMARKS)
         if args.large or args.openmp:
-            selected.append("bench_lu_large")
+            selected.extend(["bench_lu_large", "bench_dgetrs_large"])
         args.selected = tuple(selected)
     return args
 
@@ -679,7 +696,7 @@ def main(argv=None):
             "size_grid": args.grid,
             "max_n": (
                 str(args.max_n)
-                if "bench_lu_large" in args.selected
+                if any(b in args.selected for b in ("bench_lu_large", "bench_dgetrs_large"))
                 else ("512" if args.grid == "pow2" else "500")
             ),
             "benchmarks": ",".join(args.selected),
@@ -770,11 +787,20 @@ def main(argv=None):
     single_env["RECLU_BENCH_BLAS_THREADING"] = "single"
 
     large_env = single_env.copy()
+    large_dgetrs_env = single_env.copy()
     if args.openmp:
         large_env.pop("VECLIB_MAXIMUM_THREADS", None)
         large_env["OMP_NUM_THREADS"] = f"{omp_threads},1"
         large_env["OMP_MAX_ACTIVE_LEVELS"] = "1"
         large_env["RECLU_BENCH_BLAS_THREADING"] = "auto"
+
+        # bench_dgetrs delegates large nrhs >= 8 directly to vendor BLAS DTRSM
+        # (no nested OpenMP tasks inside reclu_dgetrs), so enable multi-threaded
+        # BLAS for both reclu_dgetrs and vendor dgetrs in OpenMP mode.
+        large_dgetrs_env.pop("VECLIB_MAXIMUM_THREADS", None)
+        large_dgetrs_env["OMP_NUM_THREADS"] = str(omp_threads)
+        large_dgetrs_env["OMP_MAX_ACTIVE_LEVELS"] = "1"
+        large_dgetrs_env["RECLU_BENCH_BLAS_THREADING"] = "multi"
 
     if args.run_tests:
         run_logged(
@@ -796,13 +822,19 @@ def main(argv=None):
         exe_name = {
             "bench_idamax_tri": "bench_idamax",
             "bench_lu_large": "bench_lu",
+            "bench_dgetrs_large": "bench_dgetrs",
         }.get(name, name)
         binary = find_benchmark(build_dir, exe_name)
         if binary is None:
             log(f"skip {name} (binary not built)")
             continue
         command = build_benchmark_cmd(name, binary, args)
-        run_env = large_env if (name == "bench_lu_large" and args.openmp) else single_env
+        if name == "bench_lu_large" and args.openmp:
+            run_env = large_env
+        elif name == "bench_dgetrs_large" and args.openmp:
+            run_env = large_dgetrs_env
+        else:
+            run_env = single_env
         with Spinner(f"[{idx}/{total_benches}] {name}") as sp:
             with (data_dir / f"{name}.dat").open("w", encoding="utf-8") as out:
                 result = subprocess.run(
