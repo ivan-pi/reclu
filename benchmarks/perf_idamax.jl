@@ -9,11 +9,10 @@
 #
 #     julia benchmarks/perf_idamax.jl > idamax.dat          # linear scan
 #     IDAMAX_MODE=tri julia benchmarks/perf_idamax.jl > idamax.dat
-#     gnuplot -c benchmarks/plot_bench_idamax.gp idamax.dat
+#     python3 benchmarks/plot.py idamax.dat --kind bench_idamax
 #
 # The columns match the Fortran bench_idamax output (n, kernel, Gelem/s,
-# time(s)) so plot_bench_idamax.gp reuses the table directly -- just point its
-# `strategies` list at "findmax blas turbo find_pivot_c".
+# time(s)) so benchmarks/plot.py reuses the table directly.
 #
 # Environment overrides (all optional):
 #   IDAMAX_MODE   scan a single length-n vector ("linear", default) or the

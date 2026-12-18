@@ -3,16 +3,15 @@ module reclu_benchmark_utils
     !! bench_crossover, bench_dger, bench_ltri_solve, bench_idamax,
     !! bench_dgetrs): command-line parsing (`--min-time SECONDS`,
     !! `--sizes N1,N2,...`, optional `--tri` / `--large`, and optional positional
-    !! `START STOP STRIDE`), timing and table reporting helpers, and vendor-BLAS
-    !! threading control (configure_accelerate_threading /
-    !! set_accelerate_threading).
+    !! `START STOP STRIDE`), timing/statistics helpers, and vendor-BLAS
+    !! threading control (configure_blas_threading / set_blas_threading).
     use iso_fortran_env, only: dp => real64, int64
+    use, intrinsic :: iso_c_binding, only: c_int
     implicit none
     private
 
-    public :: parse_args, inclusive_range, next_reps, fill_tiled
-    public :: configure_accelerate_threading, set_accelerate_threading
-    public :: accelerate_auto_threading
+    public :: parse_args, inclusive_range, next_reps, fill_tiled, sample_stats
+    public :: configure_blas_threading, set_blas_threading, blas_auto_threading
     public :: print_bench_header, report_bench_row
 
     interface report_bench_row
@@ -21,45 +20,97 @@ module reclu_benchmark_utils
     end interface
 
     logical, save :: auto_threading_mode = .false.
+#if defined(RECLU_BENCH_HAS_MKL) || defined(RECLU_BENCH_HAS_OPENBLAS)
+    integer, save :: vendor_multi_threads = 1
+#endif
 
 #ifdef RECLU_BENCH_HAS_ACCELERATE
-    ! Apple Accelerate's threading-control API (BLASSetThreading), the vendor
-    ! this helper targets because it lacks a thread-count environment variable.
-    ! The self-contained interface lives in benchmarks/.
+    ! Apple Accelerate's threading-control API (BLASSetThreading).
 #include "accelerate_thread_api.inc"
+#elif defined(RECLU_BENCH_HAS_MKL)
+    interface
+        subroutine MKL_Set_Num_Threads(nt) bind(c, name="MKL_Set_Num_Threads")
+            use, intrinsic :: iso_c_binding, only: c_int
+            integer(c_int), value :: nt
+        end subroutine
+        function MKL_Get_Max_Threads() result(nt) bind(c, name="MKL_Get_Max_Threads")
+            use, intrinsic :: iso_c_binding, only: c_int
+            integer(c_int) :: nt
+        end function
+    end interface
+#elif defined(RECLU_BENCH_HAS_OPENBLAS)
+    interface
+        subroutine openblas_set_num_threads(nt) bind(c, name="openblas_set_num_threads")
+            use, intrinsic :: iso_c_binding, only: c_int
+            integer(c_int), value :: nt
+        end subroutine
+        function openblas_get_num_threads() result(nt) bind(c, name="openblas_get_num_threads")
+            use, intrinsic :: iso_c_binding, only: c_int
+            integer(c_int) :: nt
+        end function
+    end interface
 #endif
 
 contains
 
+#if defined(RECLU_BENCH_HAS_MKL) || defined(RECLU_BENCH_HAS_OPENBLAS)
+    !! Parse the leading positive integer from OMP_NUM_THREADS (which may be a
+    !! comma-separated list over nesting levels, e.g. "6,1"). Returns 0 if unset
+    !! or invalid.
+    integer function read_omp_outer_threads() result(nt)
+        character(len=64) :: val
+        integer :: length, status, comma, ios
+        nt = 0
+        call get_environment_variable("OMP_NUM_THREADS", val, length, status)
+        if (status /= 0 .or. length <= 0) return
+        comma = index(val(:length), ',')
+        if (comma > 1) length = comma - 1
+        read(val(:length), *, iostat=ios) nt
+        if (ios /= 0 .or. nt < 1) nt = 0
+    end function
+#endif
+
     !! Pin the vendor BLAS threading mode so a vendor kernel is timed fairly.
-    !! Controlled by RECLU_BENCH_ACCELERATE_THREADING:
-    !!   - single (default): single-threaded Accelerate everywhere
-    !!   - multi           : multi-threaded Accelerate everywhere
+    !! Controlled by RECLU_BENCH_BLAS_THREADING (or legacy alias
+    !! RECLU_BENCH_ACCELERATE_THREADING):
+    !!   - single (default): single-threaded vendor BLAS everywhere
+    !!   - multi           : multi-threaded vendor BLAS everywhere
     !!   - auto            : single-threaded during reclu calls (avoiding
     !!                       OpenMP oversubscription), multi-threaded during
     !!                       vendor BLAS/LAPACK reference calls (bench_lu)
-    !! Only Apple Accelerate is affected; on every other backend this is a no-op.
-    subroutine configure_accelerate_threading()
+    !! Active whenever CMake detects Accelerate, Intel MKL, or OpenBLAS runtime
+    !! thread-control symbols; a no-op on backends without a runtime toggle.
+    subroutine configure_blas_threading()
+#if defined(RECLU_BENCH_HAS_ACCELERATE) || defined(RECLU_BENCH_HAS_MKL) || defined(RECLU_BENCH_HAS_OPENBLAS)
+        character(len=*), parameter :: var = "RECLU_BENCH_BLAS_THREADING"
+        character(len=*), parameter :: legacy_var = "RECLU_BENCH_ACCELERATE_THREADING"
+        character(len=64) :: val, label
+        integer :: length, status
+        logical :: want_multi
 #ifdef RECLU_BENCH_HAS_ACCELERATE
-        character(len=*), parameter :: var = "RECLU_BENCH_ACCELERATE_THREADING"
-        character(len=64) :: val
-        character(len=48) :: label
-        integer :: length, status, rc, mode
+        integer(c_int) :: rc
+#else
+        integer :: omp_nt
+#endif
 
         auto_threading_mode = .false.
-        mode  = BLAS_THREADING_SINGLE_THREADED
+        want_multi = .false.
         label = "single-threaded"
+
         call get_environment_variable(var, val, length, status)
+        if (status /= 0 .or. length == 0) then
+            call get_environment_variable(legacy_var, val, length, status)
+        end if
         if (status == 0 .and. length > 0) then
             select case (trim(adjustl(val)))
             case ("single", "single-threaded")
-                mode = BLAS_THREADING_SINGLE_THREADED
+                want_multi = .false.
             case ("multi", "multi-threaded")
-                mode  = BLAS_THREADING_MULTI_THREADED
+                want_multi = .true.
                 label = "multi-threaded"
             case ("auto")
                 auto_threading_mode = .true.
-                mode  = BLAS_THREADING_SINGLE_THREADED
+                want_multi = .false.
                 label = "auto (reclu=1T BLAS, vendor=multi)"
             case default
                 write(*, '(A)') "ERROR: "//var//" must be 'single', 'multi', or 'auto'"
@@ -67,26 +118,51 @@ contains
             end select
         end if
 
-        rc = BLASSetThreading(mode)
+#ifdef RECLU_BENCH_HAS_ACCELERATE
+        rc = BLASSetThreading(merge(BLAS_THREADING_MULTI_THREADED, &
+                                    BLAS_THREADING_SINGLE_THREADED, want_multi))
         if (rc /= 0) then
             write(*, '(A,I0)') "ERROR: BLASSetThreading failed with status ", rc
             error stop 1
         end if
-        write(*, '(A)') "# vendor BLAS threading = "//trim(label)
+        write(*, '(A)') "# vendor BLAS threading (Accelerate) = "//trim(label)
+#elif defined(RECLU_BENCH_HAS_MKL)
+        vendor_multi_threads = max(1, int(MKL_Get_Max_Threads()))
+        omp_nt = read_omp_outer_threads()
+        if (auto_threading_mode .and. omp_nt > 0) vendor_multi_threads = omp_nt
+        if (.not. want_multi) then
+            call MKL_Set_Num_Threads(1_c_int)
+        else
+            call MKL_Set_Num_Threads(int(vendor_multi_threads, c_int))
+        end if
+        write(*, '(A,A,I0,A)') "# vendor BLAS threading (MKL) = "//trim(label), &
+            " [multi=", vendor_multi_threads, "T]"
+#elif defined(RECLU_BENCH_HAS_OPENBLAS)
+        vendor_multi_threads = max(1, int(openblas_get_num_threads()))
+        omp_nt = read_omp_outer_threads()
+        if (auto_threading_mode .and. omp_nt > 0) vendor_multi_threads = omp_nt
+        if (.not. want_multi) then
+            call openblas_set_num_threads(1_c_int)
+        else
+            call openblas_set_num_threads(int(vendor_multi_threads, c_int))
+        end if
+        write(*, '(A,A,I0,A)') "# vendor BLAS threading (OpenBLAS) = "//trim(label), &
+            " [multi=", vendor_multi_threads, "T]"
+#endif
 #endif
     end subroutine
 
-    !! True when RECLU_BENCH_ACCELERATE_THREADING=auto is active.
-    logical function accelerate_auto_threading()
-        accelerate_auto_threading = auto_threading_mode
+    !! True when RECLU_BENCH_BLAS_THREADING=auto is active.
+    logical function blas_auto_threading()
+        blas_auto_threading = auto_threading_mode
     end function
 
-    !! Switch Accelerate BLAS threading at runtime (used in `auto` mode).
-    !! No-op off Apple Accelerate.
-    subroutine set_accelerate_threading(multi)
+    !! Switch vendor BLAS threading at runtime (used in `auto` mode).
+    !! No-op when no runtime BLAS threading API was detected.
+    subroutine set_blas_threading(multi)
         logical, intent(in) :: multi
 #ifdef RECLU_BENCH_HAS_ACCELERATE
-        integer :: rc, mode
+        integer(c_int) :: rc, mode
         if (multi) then
             mode = BLAS_THREADING_MULTI_THREADED
         else
@@ -97,9 +173,71 @@ contains
             write(*, '(A,I0)') "ERROR: BLASSetThreading failed with status ", rc
             error stop 1
         end if
+#elif defined(RECLU_BENCH_HAS_MKL)
+        if (multi) then
+            call MKL_Set_Num_Threads(int(vendor_multi_threads, c_int))
+        else
+            call MKL_Set_Num_Threads(1_c_int)
+        end if
+#elif defined(RECLU_BENCH_HAS_OPENBLAS)
+        if (multi) then
+            call openblas_set_num_threads(int(vendor_multi_threads, c_int))
+        else
+            call openblas_set_num_threads(1_c_int)
+        end if
 #else
         if (.false. .and. multi) continue
 #endif
+    end subroutine
+
+    !! Compute the median and robust relative spread (IQR / median, in percent)
+    !! of `samples(1:n)` using insertion sort (fast for small sample counts).
+    pure subroutine sample_stats(samples, n, median_val, iqr_pct)
+        real(dp), intent(in)  :: samples(:)
+        integer,  intent(in)  :: n
+        real(dp), intent(out) :: median_val, iqr_pct
+        real(dp) :: s(n), key, q25, q75
+        integer  :: i, j, m
+
+        if (n <= 0) then
+            median_val = 0.0_dp
+            iqr_pct = 0.0_dp
+            return
+        end if
+
+        s = samples(1:n)
+        do i = 2, n
+            key = s(i)
+            j = i - 1
+            do while (j >= 1)
+                if (s(j) <= key) exit
+                s(j + 1) = s(j)
+                j = j - 1
+            end do
+            s(j + 1) = key
+        end do
+
+        if (mod(n, 2) == 1) then
+            median_val = s((n + 1) / 2)
+        else
+            median_val = 0.5_dp * (s(n / 2) + s(n / 2 + 1))
+        end if
+
+        if (n < 4 .or. median_val <= 0.0_dp) then
+            iqr_pct = 0.0_dp
+            return
+        end if
+
+        ! Tukey hinges: medians of the lower and upper halves of the sorted sample.
+        m = n / 2
+        if (mod(m, 2) == 1) then
+            q25 = s((m + 1) / 2)
+            q75 = s(n - (m - 1) / 2)
+        else
+            q25 = 0.5_dp * (s(m / 2) + s(m / 2 + 1))
+            q75 = 0.5_dp * (s(n - m / 2) + s(n - m / 2 + 1))
+        end if
+        iqr_pct = 100.0_dp * (q75 - q25) / median_val
     end subroutine
 
     !! Fill each rep-slice work(:,:,i) by cycling through the pre-drawn `tiles`.

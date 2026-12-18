@@ -1,0 +1,962 @@
+#!/usr/bin/env python3
+"""Render unified PNG plots for reclu benchmark outputs using matplotlib.
+
+Pure-Python parser + matplotlib renderer (no gnuplot, awk, or SciPy). Works
+identically across Linux, macOS, and Windows (including cmd.exe and Intel
+oneAPI prompts).
+
+Usage:
+  # Plot every .dat file in a collect.py results directory into <dir>/plots/
+  python3 benchmarks/plot.py reclu-results/
+
+  # Plot a single .dat file (benchmark kind inferred from filename or --kind)
+  python3 benchmarks/plot.py lu.dat
+  python3 benchmarks/plot.py lu_large.dat --kind bench_lu_large -o lu_large.png
+  python3 benchmarks/plot.py micro.dat --kind bench_microkernels --section PANEL
+"""
+
+import argparse
+import re
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+# Unified high-contrast, colorblind-friendly palette (matching former palette.gp)
+PALETTE = [
+    ("#1f77b4", "o", True),   # blue,   filled circle
+    ("#d62728", "s", True),   # red,    filled square
+    ("#2ca02c", "^", True),   # green,  filled triangle-up
+    ("#9467bd", "v", True),   # purple, filled triangle-down
+    ("#ff7f0e", "D", True),   # orange, filled diamond
+    ("#17becf", "o", False),  # teal,   open circle
+    ("#8c564b", "s", False),  # brown,  open square
+    ("#e377c2", "^", False),  # pink,   open triangle-up
+    ("#7f7f7f", "v", False),  # grey,   open triangle-down
+    ("#222222", "D", False),  # black,  open diamond
+]
+
+SINGLE_PANEL_SPECS = {
+    "bench_lu": {
+        "kcol": 2,
+        "ycol": 3,
+        "title": "LU factorization throughput",
+        "xlabel": "n (matrix size)",
+        "ylabel": "throughput (GFLOP/s)",
+        "strategies": [
+            "reclu_rlu",
+            "reclu",
+            "reclu_rlu_f",
+            "reclu_f",
+            "reclu_f4",
+            "naive_cxx",
+            "dgetrf",
+            "dgemm",
+            "dtrsm",
+            "ltri_solve",
+            "LinearAlgebra",
+            "RF_generic_lufact",
+            "RecursiveFactorization",
+        ],
+    },
+    "bench_lu_large": {
+        "kcol": 2,
+        "ycol": 3,
+        "title": "Large-scale LU factorization throughput",
+        "xlabel": "n (matrix size)",
+        "ylabel": "throughput (GFLOP/s)",
+        "strategies": [
+            "reclu_rlu",
+            "reclu_rlu_f",
+            "dgetrf",
+            "dgemm",
+        ],
+    },
+    "bench_ltri_solve": {
+        "kcol": 1,
+        "ycol": 2,
+        "title": "Unit-lower triangular solve: L X = B strategies",
+        "xlabel": "n (triangle order, r = n RHS)",
+        "ylabel": "throughput (GFLOP/s)",
+        "strategies": [
+            "dtrsm",
+            "ltri_solve",
+            "ltri_solve_c",
+            "ltri_solve_f",
+            "ltri_solve_blk",
+            "ltri_solve_rank1",
+            "ltri_solve_dot",
+        ],
+    },
+    "bench_dger": {
+        "kcol": 1,
+        "ycol": 2,
+        "title": "Rank-1 update: A = A + alpha*x*y^T strategies",
+        "xlabel": "n (panel size)",
+        "ylabel": "throughput (GFLOP/s)",
+        "strategies": [
+            "dger_blas",
+            "dger_c",
+            "dger_nested",
+            "dger_col",
+            "dger_dc",
+            "dger_forall",
+            "dger_ispc",
+        ],
+    },
+    "bench_idamax": {
+        "kcol": 1,
+        "ycol": 2,
+        "title": "Pivot search: maxloc(abs(a)) strategies",
+        "xlabel": "n (elements)",
+        "ylabel": "throughput (Gelem/s)",
+        "strategies": [
+            "idamax",
+            "maxloc",
+            "loop_runmax",
+            "reclu",
+            "loop_cmp",
+            "chunk8",
+            "chunk16",
+            "chunk32",
+            "find_pivot_c",
+            "findmax",
+            "blas",
+            "turbo",
+        ],
+    },
+    "bench_idamax_tri": {
+        "kcol": 1,
+        "ycol": 2,
+        "title": "Pivot search over the lower triangle (right-looking LU pass)",
+        "xlabel": "N (matrix order)",
+        "ylabel": "throughput (Gelem/s)",
+        "strategies": [
+            "idamax",
+            "maxloc",
+            "loop_runmax",
+            "reclu",
+            "loop_cmp",
+            "chunk8",
+            "chunk16",
+            "chunk32",
+            "find_pivot_c",
+            "findmax",
+            "blas",
+            "turbo",
+        ],
+    },
+}
+
+MICROKERNEL_SECTIONS = [
+    (
+        "PIVOT_TRI",
+        "1. Lower-Triangle Pivot Walk",
+        "n (matrix order)",
+        "Gelem/s",
+        ["find_pivot_c", "idamax", "fused_panel_walk"],
+    ),
+    (
+        "LASWP",
+        "2. Row Interchanges (LASWP)",
+        "n (matrix order)",
+        "GB/s",
+        ["reclu_laswp_p4", "reclu_laswp_half", "dlaswp_p4", "dlaswp_half"],
+    ),
+    (
+        "UPDATE_WALK",
+        "3. Trailing-Update Walk (panel_lu)",
+        "n (matrix order)",
+        "GFLOP/s",
+        ["dger4_fused_piv", "dger4_c", "dger_c", "dgemm_k4", "dger_blas"],
+    ),
+    (
+        "LTRI",
+        "4. Unit-Lower Triangular Solve",
+        "n (triangle order)",
+        "GFLOP/s",
+        ["ltri_solve", "ltri_solve_c", "ltri_panel4_walk", "dtrsm"],
+    ),
+    (
+        "PANEL",
+        "5. Tall Leaf Panel LU (m x 24)",
+        "m (panel height)",
+        "GFLOP/s",
+        ["reclu_panel_24", "dgetf2", "dgetrf"],
+    ),
+    (
+        "SCHUR_GEMM",
+        "6. Recursive Schur DGEMM",
+        "n (matrix order)",
+        "GFLOP/s",
+        ["dgemm_schur_half", "dgemm_schur_k24"],
+    ),
+]
+
+
+def _import_pyplot():
+    """Import matplotlib in headless Agg mode, returning (matplotlib, pyplot)."""
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        from matplotlib.ticker import FuncFormatter, NullLocator
+    except ImportError as exc:
+        raise RuntimeError(
+            "matplotlib is required for plotting (install with: pip install matplotlib)"
+        ) from exc
+    return plt, FuncFormatter, NullLocator
+
+
+def _style_axes(ax, logx=True, headroom=0.22):
+    """Apply clean publication-style framing matching all reclu figures."""
+    _, FuncFormatter, NullLocator = _import_pyplot()
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color("#333333")
+    ax.spines["bottom"].set_color("#333333")
+    ax.spines["left"].set_linewidth(1.1)
+    ax.spines["bottom"].set_linewidth(1.1)
+    ax.tick_params(direction="out", colors="#222222", labelsize=9.5)
+    ax.grid(True, which="major", color="#e0e0e0", linewidth=0.8)
+    ax.set_axisbelow(True)
+    if logx:
+        ax.set_xscale("log", base=2)
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}"))
+        ax.xaxis.set_minor_locator(NullLocator())
+    ymin, ymax = ax.get_ylim()
+    if ymax > 0:
+        ax.set_ylim(0.0, ymax * (1.0 + headroom))
+    else:
+        ax.set_ylim(bottom=0.0)
+
+
+def _plot_series(ax, idx, xs, ys, label, lw=1.9, ms=5.0, linestyle="-"):
+    """Plot one (x, y) line series with deterministic palette color and marker."""
+    color, marker, filled = PALETTE[idx % len(PALETTE)]
+    ax.plot(
+        xs,
+        ys,
+        label=label,
+        color=color,
+        marker=marker,
+        markersize=ms,
+        markerfacecolor=color if filled else "white",
+        markeredgecolor=color,
+        markeredgewidth=1.2,
+        linewidth=lw,
+        linestyle=linestyle,
+    )
+
+
+def _format_subtitle(meta):
+    """Build a compact one-line machine/toolchain subtitle from metadata dict."""
+    if not meta:
+        return ""
+    parts = []
+    cpu = meta.get("cpu")
+    if cpu:
+        parts.append(cpu)
+    fc = meta.get("fortran_compiler")
+    cxx = meta.get("cxx_compiler")
+    if fc and cxx:
+        parts.append(f"{fc} + {cxx}")
+    elif fc:
+        parts.append(fc)
+    return "  |  ".join(parts)
+
+
+def read_metadata(path):
+    """Parse key: value lines from a collect.py metadata.txt file."""
+    meta = {}
+    if not path or not path.is_file():
+        return meta
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            meta[k.strip()] = v.strip()
+    return meta
+
+
+def parse_keyed_table(dat_path, kcol, ycol, xcol=0):
+    """Parse whitespace tables with numeric xcol, string kcol, numeric ycol."""
+    series = defaultdict(list)
+    for raw in dat_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", "-", "=")):
+            continue
+        cols = line.split()
+        if len(cols) <= max(xcol, kcol, ycol):
+            continue
+        try:
+            x = float(cols[xcol])
+            y = float(cols[ycol])
+        except ValueError:
+            continue
+        series[cols[kcol]].append((x, y))
+    for k in series:
+        series[k].sort(key=lambda p: p[0])
+    return series
+
+
+def plot_single_panel(
+    dat_path,
+    out_png,
+    kind,
+    title=None,
+    strategies=None,
+    subtitle="",
+):
+    """Render a single-panel throughput line plot (bench_lu, dger, idamax, ltri)."""
+    plt, _, _ = _import_pyplot()
+    spec = SINGLE_PANEL_SPECS[kind]
+    series = parse_keyed_table(dat_path, spec["kcol"], spec["ycol"])
+    if not series:
+        return False
+
+    order = strategies if strategies is not None else spec["strategies"]
+    plotted = [k for k in order if k in series]
+    # Include any extra keys not listed in defaults when no explicit filter was given
+    if strategies is None:
+        for k in series:
+            if k not in plotted:
+                plotted.append(k)
+    if not plotted:
+        return False
+
+    fig, ax = plt.subplots(figsize=(9.2, 5.8), dpi=150)
+    for idx, key in enumerate(plotted):
+        xs = [p[0] for p in series[key]]
+        ys = [p[1] for p in series[key]]
+        ls = "--" if key in ("dgemm", "dtrsm") and kind.startswith("bench_lu") else "-"
+        _plot_series(ax, idx, xs, ys, label=key, linestyle=ls)
+
+    ax.set_xlabel(spec["xlabel"], fontsize=10.5)
+    ax.set_ylabel(spec["ylabel"], fontsize=10.5)
+    main_title = title or spec["title"]
+    if subtitle:
+        ax.set_title(main_title, fontsize=12.5, fontweight="bold", pad=16)
+        ax.text(
+            0.5,
+            1.015,
+            subtitle,
+            transform=ax.transAxes,
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+            color="#555555",
+        )
+    else:
+        ax.set_title(main_title, fontsize=12.5, fontweight="bold", pad=10)
+
+    _style_axes(ax, logx=True, headroom=0.24)
+    ncol = 2 if len(plotted) > 6 else 1
+    ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=9, ncol=ncol)
+
+    fig.tight_layout()
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_png, dpi=150)
+    plt.close(fig)
+    return True
+
+
+def parse_dgetrs(dat_path):
+    """Parse bench_dgetrs.dat -> {trans: {nrhs: [(n, reclu, fort, scalar, lapack)]}}."""
+    data = defaultdict(lambda: defaultdict(list))
+    cur_trans = None
+    trans_re = re.compile(r"=== TRANS='([^']+)'")
+    for raw in dat_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        m = trans_re.search(line)
+        if m:
+            cur_trans = m.group(1)
+            continue
+        if not cur_trans or not line or line.startswith(("#", "-", "=")):
+            continue
+        cols = line.split()
+        if len(cols) < 6:
+            continue
+        try:
+            n = int(cols[0])
+            nrhs = int(cols[1])
+            vals = tuple(float(cols[i]) for i in (2, 3, 4, 5))
+        except ValueError:
+            continue
+        data[cur_trans][nrhs].append((n, *vals))
+    return data
+
+
+def plot_dgetrs(dat_path, out_png, trans="N", subtitle=""):
+    """Render 2x3 multi-panel bench_dgetrs plot for TRANS='N' or 'T'."""
+    plt, _, _ = _import_pyplot()
+    parsed = parse_dgetrs(dat_path)
+    sec = parsed.get(trans)
+    if not sec:
+        return False
+
+    nrhs_list = sorted(sec.keys())[:6]
+    nrows, ncols = 2, 3
+    fig, axes = plt.subplots(nrows, ncols, figsize=(13.0, 7.6), dpi=150)
+    axes_flat = list(axes.flat)
+
+    # Order and colors matching the former gnuplot script
+    curves = [
+        (1, 0, "reclu_dgetrs (C++ SIMD)", 2.0),
+        (2, 3, "reclu_dgetrs_f (Fortran)", 2.0),
+        (4, 1, "lapack dgetrs", 2.0),
+        (3, 2, "scalar Fortran", 1.6),
+    ]
+
+    for idx, ax in enumerate(axes_flat):
+        if idx >= len(nrhs_list):
+            ax.set_visible(False)
+            continue
+        r = nrhs_list[idx]
+        rows = sorted(sec[r], key=lambda row: row[0])
+        xs = [row[0] for row in rows]
+        for col_i, pal_i, label, lw in curves:
+            ys = [row[col_i] for row in rows]
+            if any(y > 0.0 for y in ys):
+                _plot_series(ax, pal_i, xs, ys, label=label, lw=lw, ms=4.5)
+        ax.set_title(f"nrhs = {r}", fontsize=11, fontweight="bold")
+        if idx >= 3:
+            ax.set_xlabel("n (matrix order)", fontsize=9.5)
+        if idx in (0, 3):
+            ax.set_ylabel("throughput (GFLOP/s)", fontsize=9.5)
+        _style_axes(ax, logx=True, headroom=0.26)
+        ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=8.2)
+
+    if trans == "N":
+        maintitle = "LU triangular solve: A X = B  (TRANS='N')"
+    else:
+        maintitle = "LU triangular solve: A^T X = B  (TRANS='T')"
+    fig.suptitle(maintitle, fontsize=14, fontweight="bold", y=0.98)
+    if subtitle:
+        fig.text(0.5, 0.938, subtitle, ha="center", va="top", fontsize=9, color="#555555")
+        fig.tight_layout(rect=(0, 0, 1, 0.92))
+    else:
+        fig.tight_layout(rect=(0, 0, 1, 0.95))
+
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_png, dpi=150)
+    plt.close(fig)
+    return True
+
+
+def parse_microkernels(dat_path):
+    """Parse bench_microkernels.dat -> {section: {kernel: [(n, rate)]}}."""
+    data = defaultdict(lambda: defaultdict(list))
+    cur_sec = None
+    sec_re = re.compile(r"=== SECTION:\s*(\S+)")
+    for raw in dat_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        m = sec_re.search(line)
+        if m:
+            cur_sec = m.group(1)
+            continue
+        if not cur_sec or not line or line.startswith(("#", "-", "=")):
+            continue
+        cols = line.split()
+        if len(cols) < 3:
+            continue
+        try:
+            n = float(cols[0])
+            rate = float(cols[2])
+        except ValueError:
+            continue
+        data[cur_sec][cols[1]].append((n, rate))
+    for sec in data.values():
+        for k in sec:
+            sec[k].sort(key=lambda p: p[0])
+    return data
+
+
+def plot_microkernels(dat_path, out_png, section="ALL", subtitle=""):
+    """Render the 2x3 micro-kernel dashboard (or a single section)."""
+    plt, _, _ = _import_pyplot()
+    parsed = parse_microkernels(dat_path)
+    if not parsed:
+        return False
+
+    if section == "ALL":
+        fig, axes = plt.subplots(2, 3, figsize=(13.2, 7.8), dpi=150)
+        any_plotted = False
+        for ax, (sec_key, title, xlabel, ylabel, kernels) in zip(
+            axes.flat, MICROKERNEL_SECTIONS
+        ):
+            sec = parsed.get(sec_key, {})
+            plotted = [k for k in kernels if k in sec]
+            for idx, k in enumerate(plotted):
+                xs = [p[0] for p in sec[k]]
+                ys = [p[1] for p in sec[k]]
+                _plot_series(ax, idx, xs, ys, label=k, lw=1.8, ms=4.5)
+                any_plotted = True
+            ax.set_title(title, fontsize=10.8, fontweight="bold")
+            ax.set_xlabel(xlabel, fontsize=9.2)
+            ax.set_ylabel(ylabel, fontsize=9.2)
+            _style_axes(ax, logx=True, headroom=0.28)
+            if plotted:
+                ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=8.2)
+
+        if not any_plotted:
+            plt.close(fig)
+            return False
+
+        fig.suptitle(
+            "Production dgetrf (reclu_rlu + panel_lu) Micro-Kernel Steps",
+            fontsize=14,
+            fontweight="bold",
+            y=0.98,
+        )
+        if subtitle:
+            fig.text(
+                0.5, 0.938, subtitle, ha="center", va="top", fontsize=9, color="#555555"
+            )
+            fig.tight_layout(rect=(0, 0, 1, 0.92))
+        else:
+            fig.tight_layout(rect=(0, 0, 1, 0.95))
+    else:
+        spec = next((s for s in MICROKERNEL_SECTIONS if s[0] == section), None)
+        if spec is None or section not in parsed:
+            return False
+        sec_key, title, xlabel, ylabel, kernels = spec
+        sec = parsed[sec_key]
+        plotted = [k for k in kernels if k in sec]
+        if not plotted:
+            return False
+        fig, ax = plt.subplots(figsize=(9.2, 5.8), dpi=150)
+        for idx, k in enumerate(plotted):
+            xs = [p[0] for p in sec[k]]
+            ys = [p[1] for p in sec[k]]
+            _plot_series(ax, idx, xs, ys, label=k)
+        ax.set_title(title, fontsize=12.5, fontweight="bold", pad=12)
+        ax.set_xlabel(xlabel, fontsize=10.5)
+        ax.set_ylabel(ylabel, fontsize=10.5)
+        _style_axes(ax, logx=True, headroom=0.24)
+        ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=9.2)
+        fig.tight_layout()
+
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_png, dpi=150)
+    plt.close(fig)
+    return True
+
+
+def parse_crossover(dat_path):
+    """Parse bench_crossover.dat into blocks: [(kernel_name, col_names, rows)]."""
+    blocks = []
+    cur_name = ""
+    cur_cols = []
+    cur_rows = []
+
+    def flush():
+        nonlocal cur_name, cur_cols, cur_rows
+        if cur_rows:
+            blocks.append((cur_name, cur_cols, cur_rows))
+        cur_name = ""
+        cur_cols = []
+        cur_rows = []
+
+    for raw in dat_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line:
+            if cur_rows:
+                flush()
+            continue
+        if line.startswith("#"):
+            if line.lower().startswith("# kernel:"):
+                cur_name = line.split(":", 1)[1].strip()
+            else:
+                tokens = line.lstrip("#").split()
+                if tokens and tokens[0] == "n":
+                    cur_cols = tokens[1:]
+            continue
+        cols = line.split()
+        try:
+            vals = [float(c) for c in cols]
+        except ValueError:
+            continue
+        cur_rows.append(vals)
+    flush()
+    return blocks
+
+
+def plot_crossover(dat_path, out_png, kindex=0, subtitle=""):
+    """Render bench_crossover throughput vs. crossover/blocksize plot."""
+    plt, _, _ = _import_pyplot()
+    blocks = parse_crossover(dat_path)
+    if not blocks or kindex >= len(blocks):
+        return False
+
+    name, col_names, rows = blocks[kindex]
+    xs = [r[0] for r in rows]
+    ncols = min(len(r) for r in rows) - 1
+    if ncols < 1:
+        return False
+
+    fig, ax = plt.subplots(figsize=(9.2, 5.8), dpi=150)
+    for j in range(ncols):
+        lbl = col_names[j] if j < len(col_names) else f"c{j + 1}"
+        if lbl.startswith("c") and lbl[1:].isdigit():
+            lbl = f"crossover {lbl[1:]}"
+        ys = [r[j + 1] for r in rows]
+        _plot_series(ax, j, xs, ys, label=lbl)
+
+    # Overlay LAPACK dgetrf reference block if present
+    for bname, _, brows in blocks:
+        if "dgetrf" in bname.lower() and brows and len(brows[0]) >= 2:
+            rxs = [r[0] for r in brows]
+            rys = [r[1] for r in brows]
+            ax.plot(
+                rxs,
+                rys,
+                label="dgetrf (LAPACK)",
+                color="#222222",
+                linestyle="--",
+                marker="s",
+                markersize=4.5,
+                markerfacecolor="white",
+                linewidth=1.9,
+            )
+            break
+
+    title = "LU throughput vs. crossover / blocksize"
+    if name:
+        title += f" ({name})"
+    ax.set_title(title, fontsize=12.5, fontweight="bold", pad=12)
+    if subtitle:
+        ax.text(
+            0.5,
+            1.015,
+            subtitle,
+            transform=ax.transAxes,
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+            color="#555555",
+        )
+    ax.set_xlabel("n (matrix size)", fontsize=10.5)
+    ax.set_ylabel("throughput (GFLOP/s)", fontsize=10.5)
+    _style_axes(ax, logx=True, headroom=0.24)
+    ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=9)
+
+    fig.tight_layout()
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_png, dpi=150)
+    plt.close(fig)
+    return True
+
+
+def parse_register_tiles(dat_path):
+    """Parse bench_register_tiles.dat -> {section: [(tile, n40, n48, n120, regs)]}."""
+    sections = defaultdict(list)
+    cur_sec = None
+    sec_re = re.compile(r"=== SECTION:\s*(\S+)")
+    for raw in dat_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        m = sec_re.search(line)
+        if m:
+            cur_sec = m.group(1)
+            continue
+        if not cur_sec or not line or line.startswith(("#", "-", "=", "tile")):
+            continue
+        cols = line.split()
+        if len(cols) != 5:
+            continue
+        try:
+            vals = (cols[0], float(cols[1]), float(cols[2]), float(cols[3]), int(cols[4]))
+        except ValueError:
+            continue
+        sections[cur_sec].append(vals)
+    return sections
+
+
+def plot_register_tiles(dat_path, out_png, subtitle=""):
+    """Render 1x2 grouped bar chart for DGER1 and DGER4 register-tiling sweeps."""
+    plt, _, _ = _import_pyplot()
+    sections = parse_register_tiles(dat_path)
+    panels = [
+        ("DGER1_TILES", "Rank-1 DGER (dger_kernel<RB, NB>)"),
+        ("DGER4_TILES", "Rank-4 DGER4 (production panel_lu update)"),
+    ]
+    if not any(sections.get(k) for k, _ in panels):
+        return False
+
+    fig, axes = plt.subplots(1, 2, figsize=(12.2, 5.4), dpi=150)
+    bar_specs = [
+        (1, "#1f77b4", "n = 40"),
+        (2, "#2ca02c", "n = 48"),
+        (3, "#d62728", "n = 120"),
+    ]
+    width = 0.25
+
+    for ax, (sec_key, title) in zip(axes, panels):
+        rows = sections.get(sec_key, [])
+        if not rows:
+            ax.set_visible(False)
+            continue
+        labels = [r[0] for r in rows]
+        xs = list(range(len(labels)))
+        for offset_i, (col_i, color, lbl) in enumerate(bar_specs):
+            pos = [x + (offset_i - 1) * width for x in xs]
+            vals = [r[col_i] for r in rows]
+            ax.bar(
+                pos,
+                vals,
+                width=width,
+                color=color,
+                edgecolor="#333333",
+                linewidth=0.6,
+                alpha=0.88,
+                label=lbl,
+            )
+        ax.set_xticks(xs)
+        ax.set_xticklabels(labels, rotation=-30, ha="left", fontsize=9)
+        ax.set_title(title, fontsize=11, fontweight="bold")
+        ax.set_xlabel("register tile (RB x NB)", fontsize=9.8)
+        ax.set_ylabel("throughput (GFLOP/s)", fontsize=9.8)
+        _style_axes(ax, logx=False, headroom=0.20)
+        ax.xaxis.grid(False)
+        ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=9)
+
+    fig.suptitle(
+        "Register-Tiling Sweep (RB rows x NB cols, LU walk; * = shipped default)",
+        fontsize=13,
+        fontweight="bold",
+        y=0.98,
+    )
+    if subtitle:
+        fig.text(0.5, 0.925, subtitle, ha="center", va="top", fontsize=8.8, color="#555555")
+        fig.tight_layout(rect=(0, 0, 1, 0.90))
+    else:
+        fig.tight_layout(rect=(0, 0, 1, 0.94))
+
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_png, dpi=150)
+    plt.close(fig)
+    return True
+
+
+def infer_kind(dat_path):
+    """Guess benchmark kind from a .dat filename."""
+    stem = dat_path.stem.lower()
+    if stem in SINGLE_PANEL_SPECS:
+        return stem
+    if "lu_large" in stem:
+        return "bench_lu_large"
+    if "dgetrs" in stem:
+        return "bench_dgetrs"
+    if "microkernel" in stem:
+        return "bench_microkernels"
+    if "crossover" in stem:
+        return "bench_crossover"
+    if "register_tile" in stem:
+        return "bench_register_tiles"
+    if "idamax_tri" in stem:
+        return "bench_idamax_tri"
+    if "idamax" in stem:
+        return "bench_idamax"
+    if "ltri" in stem:
+        return "bench_ltri_solve"
+    if "dger" in stem:
+        return "bench_dger"
+    if "lu" in stem:
+        return "bench_lu"
+    return None
+
+
+def render_benchmark(
+    name,
+    dat_path,
+    plot_dir,
+    openmp=False,
+    threads=1,
+    subtitle="",
+    out_png=None,
+    section="ALL",
+    strategies=None,
+):
+    """Render plot(s) for a single benchmark; returns list of generated PNG paths."""
+    if not dat_path.is_file() or dat_path.stat().st_size == 0:
+        return []
+    generated = []
+
+    if name == "bench_dgetrs":
+        for tr in ("N", "T"):
+            if out_png is not None:
+                dst = out_png.with_name(f"{out_png.stem}_{tr}{out_png.suffix}")
+            else:
+                dst = plot_dir / f"bench_dgetrs_{tr}.png"
+            if plot_dgetrs(dat_path, dst, trans=tr, subtitle=subtitle):
+                generated.append(dst)
+    elif name == "bench_microkernels":
+        dst = out_png or plot_dir / f"bench_microkernels_{section}.png"
+        if plot_microkernels(dat_path, dst, section=section, subtitle=subtitle):
+            generated.append(dst)
+    elif name == "bench_crossover":
+        dst = out_png or plot_dir / "bench_crossover.png"
+        if plot_crossover(dat_path, dst, subtitle=subtitle):
+            generated.append(dst)
+    elif name == "bench_register_tiles":
+        dst = out_png or plot_dir / "bench_register_tiles.png"
+        if plot_register_tiles(dat_path, dst, subtitle=subtitle):
+            generated.append(dst)
+    elif name == "bench_lu_large":
+        mode = f"OpenMP, {threads} threads" if openmp else "single-threaded"
+        title = f"Large-scale LU factorization throughput ({mode})"
+        dst = out_png or plot_dir / "bench_lu_large.png"
+        if plot_single_panel(
+            dat_path,
+            dst,
+            "bench_lu_large",
+            title=title,
+            strategies=strategies,
+            subtitle=subtitle,
+        ):
+            generated.append(dst)
+    elif name in SINGLE_PANEL_SPECS:
+        dst = out_png or plot_dir / f"{name}.png"
+        if plot_single_panel(
+            dat_path, dst, name, strategies=strategies, subtitle=subtitle
+        ):
+            generated.append(dst)
+    return generated
+
+
+def render_all(selected, data_dir, plot_dir, openmp=False, threads=1, meta=None):
+    """Render plots for every selected benchmark in data_dir into plot_dir."""
+    _import_pyplot()  # fail fast if matplotlib is missing
+    plot_dir.mkdir(parents=True, exist_ok=True)
+    subtitle = _format_subtitle(meta)
+    generated = []
+    warnings = []
+    for name in selected:
+        dat = data_dir / f"{name}.dat"
+        if not dat.is_file() or dat.stat().st_size == 0:
+            continue
+        try:
+            outs = render_benchmark(
+                name,
+                dat,
+                plot_dir,
+                openmp=openmp,
+                threads=threads,
+                subtitle=subtitle,
+            )
+            if not outs:
+                warnings.append(f"{dat.name}: no plottable data found")
+            generated.extend(outs)
+        except Exception as exc:  # noqa: BLE001
+            warnings.append(f"{dat.name}: {exc}")
+    return generated, warnings
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "target",
+        type=Path,
+        help="results directory (from collect.py) or a single .dat file",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        help="output PNG path (for a single .dat file) or plot directory (for a folder)",
+    )
+    parser.add_argument(
+        "--kind",
+        choices=sorted(
+            list(SINGLE_PANEL_SPECS.keys())
+            + [
+                "bench_dgetrs",
+                "bench_microkernels",
+                "bench_crossover",
+                "bench_register_tiles",
+            ]
+        ),
+        help="benchmark table format (default: inferred from filename)",
+    )
+    parser.add_argument(
+        "--section",
+        default="ALL",
+        help="section for bench_microkernels (default: ALL)",
+    )
+    parser.add_argument(
+        "--strategies",
+        help="comma-separated kernel subset to plot for single-panel tables",
+    )
+    args = parser.parse_args(argv)
+
+    target = args.target.resolve()
+    if not target.exists():
+        sys.exit(f"plot.py: not found: {target}")
+
+    if target.is_dir():
+        data_dir = target / "data" if (target / "data").is_dir() else target
+        plot_dir = (args.output or (target / "plots")).resolve()
+        meta = read_metadata(target / "metadata.txt")
+        openmp = meta.get("openmp") == "1"
+        try:
+            threads = int(meta.get("omp_threads", "1"))
+        except ValueError:
+            threads = 1
+        dats = sorted(data_dir.glob("*.dat"))
+        selected = []
+        for d in dats:
+            kind = infer_kind(d)
+            if kind:
+                selected.append((kind, d))
+        if not selected:
+            sys.exit(f"plot.py: no recognized .dat files in {data_dir}")
+        try:
+            _import_pyplot()
+        except RuntimeError as exc:
+            sys.exit(f"plot.py: {exc}")
+        subtitle = _format_subtitle(meta)
+        plot_dir.mkdir(parents=True, exist_ok=True)
+        for kind, d in selected:
+            outs = render_benchmark(
+                kind, d, plot_dir, openmp=openmp, threads=threads, subtitle=subtitle
+            )
+            for p in outs:
+                print(p)
+        return 0
+
+    kind = args.kind or infer_kind(target)
+    if not kind:
+        sys.exit(
+            f"plot.py: could not infer benchmark kind from {target.name}; pass --kind"
+        )
+    try:
+        _import_pyplot()
+    except RuntimeError as exc:
+        sys.exit(f"plot.py: {exc}")
+
+    strat = (
+        [s.strip() for s in args.strategies.split(",") if s.strip()]
+        if args.strategies
+        else None
+    )
+    out_png = args.output.resolve() if args.output else None
+    plot_dir = out_png.parent if out_png else target.parent
+    outs = render_benchmark(
+        kind,
+        target,
+        plot_dir,
+        out_png=out_png,
+        section=args.section,
+        strategies=strat,
+    )
+    if not outs:
+        sys.exit(f"plot.py: no plottable data found in {target}")
+    for p in outs:
+        print(p)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

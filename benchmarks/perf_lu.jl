@@ -16,10 +16,10 @@
 # See benchmarks/README.md for the required packages.
 #
 #     julia benchmarks/perf_lu.jl > lu.dat
-#     gnuplot -c benchmarks/plot_bench_lu.gp lu.dat
+#     python3 benchmarks/plot.py lu.dat --kind bench_lu
 #
 # The columns match the Fortran bench_lu output (n, lda, variant, GFLOP/s, ...)
-# and the variant names line up too, so benchmarks/plot_bench_lu.gp reuses it.
+# and the variant names line up too, so benchmarks/plot.py reuses it.
 #
 # Environment overrides (all optional):
 #   RECLU_LIB           path to the reclu shared library (libreclu); it exports

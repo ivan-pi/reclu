@@ -13,7 +13,7 @@ program bench_dgetrs
     use reclu,         only: reclu_lu, reclu_solve
     use reclu_fortran, only: reclu_dgetrs_f
     use reclu_benchmark_utils, only: parse_args, inclusive_range, next_reps, &
-        configure_accelerate_threading
+        configure_blas_threading
     implicit none
 
     integer, allocatable :: sizes(:), default_sizes(:)
@@ -54,7 +54,7 @@ program bench_dgetrs
 
     default_sizes = [8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256]
     call parse_args(default_sizes, sizes, min_time)
-    call configure_accelerate_threading()
+    call configure_blas_threading()
 
     write(*, '(A)') "=== TRANS='N' (A * X = B) ==="
     call run_sweep('N')

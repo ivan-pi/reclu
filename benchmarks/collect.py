@@ -5,10 +5,10 @@ One-shot cross-platform benchmark harness: configures and builds reclu with
 CMake, pins BLAS threading for fair comparisons, runs the selected benchmarks
 on a consistent half-octave geometric size grid (~1 minute with default
 settings), records machine/toolchain metadata, optionally renders unified PNG
-plots with gnuplot (`--plot`), and bundles everything into a tar.gz archive.
+plots with matplotlib (`--plot`), and bundles everything into a tar.gz archive.
 
 Prerequisites: Python 3, CMake (>= 3.15), a Fortran compiler, a C++17 compiler,
-and BLAS. gnuplot is optional (only needed with `--plot`).
+and BLAS. matplotlib is optional (only needed with `--plot`).
 
 Examples:
   python3 benchmarks/collect.py --plot
@@ -42,7 +42,7 @@ FORTRAN_CANDIDATES = (
     "nvfortran",
     "lfortran",
 )
-CXX_CANDIDATES = ("c++", "g++", "clang++", "icpx", "clang-cl")
+CXX_CANDIDATES = ("c++", "g++", "clang++", "icpx", "icx", "clang-cl")
 
 DEFAULT_BENCHMARKS = (
     "bench_lu",
@@ -347,11 +347,18 @@ def build_benchmark_cmd(name, binary, args):
         return [str(binary), "--min-time", str(args.min_time), "64", "512", "64"]
     if name == "bench_lu_large":
         sizes = geometric_sizes(128, args.max_n, half_octaves=half)
+        # Large multi-threaded sweeps need O(100 ms) per sample (5 samples ->
+        # ~0.5 s) to reject OS/thread-pool jitter unless overridden via --min-time.
+        large_mt = (
+            args.min_time
+            if args.explicit_min_time
+            else (0.15 if args.quick else 0.5)
+        )
         return [
             str(binary),
             "--large",
             "--min-time",
-            str(args.min_time),
+            str(large_mt),
             "--sizes",
             ",".join(map(str, sizes)),
         ]
@@ -377,69 +384,32 @@ def build_benchmark_cmd(name, binary, args):
     ]
 
 
-def render_plots(selected, data_dir, plot_dir, openmp=False, threads=1):
-    """Render unified gnuplot PNGs for each collected .dat file."""
-    if not have("gnuplot"):
-        log("WARNING: --plot requested but gnuplot was not found on PATH; skipping plots")
+def render_plots(selected, data_dir, plot_dir, openmp=False, threads=1, meta=None):
+    """Render unified matplotlib PNGs for each collected .dat file."""
+    sys.path.insert(0, str(BENCH_DIR))
+    try:
+        import plot as bench_plot
+    finally:
+        if sys.path and sys.path[0] == str(BENCH_DIR):
+            sys.path.pop(0)
+
+    try:
+        with Spinner(f"Rendering plots into {plot_dir.name}/") as sp:
+            _, warnings = bench_plot.render_all(
+                selected,
+                data_dir,
+                plot_dir,
+                openmp=openmp,
+                threads=threads,
+                meta=meta,
+            )
+            if warnings:
+                sp.fail(f"{len(warnings)} plot warning(s)")
+    except RuntimeError as exc:
+        log(f"WARNING: --plot requested: {exc}; skipping plots")
         return
-    plot_dir.mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
-    env["GNUPLOT_LIB"] = str(BENCH_DIR)
-    warnings = []
-
-    def invoke(script, dat, extra_expr=None, out_png=None):
-        gp = BENCH_DIR / script
-        if not gp.is_file() or not dat.is_file() or dat.stat().st_size == 0:
-            return
-        exprs = []
-        if extra_expr:
-            exprs.append(extra_expr)
-        if out_png is not None:
-            exprs.append(f"outfile='{out_png.as_posix()}'")
-        cmd = ["gnuplot"]
-        if exprs:
-            cmd += ["-e", "; ".join(exprs)]
-        cmd += ["-c", str(gp), str(dat)]
-        res = subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace")
-        if res.returncode != 0:
-            warnings.append(f"{dat.name}: {res.stderr.strip()}")
-        elif out_png is not None and not out_png.is_file():
-            detail = (res.stderr or res.stdout).strip()
-            warnings.append(f"did not produce {out_png.name}: {detail}")
-
-    with Spinner(f"Rendering plots into {plot_dir.name}/"):
-        for name in selected:
-            dat = data_dir / f"{name}.dat"
-            if name == "bench_dgetrs":
-                invoke("plot_bench_dgetrs.gp", dat, "trans='N'", plot_dir / "bench_dgetrs_N.png")
-                invoke("plot_bench_dgetrs.gp", dat, "trans='T'", plot_dir / "bench_dgetrs_T.png")
-            elif name == "bench_microkernels":
-                invoke(
-                    "plot_bench_microkernels.gp",
-                    dat,
-                    "section='ALL'",
-                    plot_dir / "bench_microkernels_ALL.png",
-                )
-            elif name == "bench_lu_large":
-                mode = f"OpenMP, {threads} threads" if openmp else "single-threaded"
-                title = f"Large-scale LU factorization throughput ({mode})"
-                invoke(
-                    "plot_bench_lu.gp",
-                    dat,
-                    f"large=1; ptitle='{title}'",
-                    plot_dir / "bench_lu_large.png",
-                )
-            elif name == "bench_crossover":
-                invoke(
-                    "plot_bench_crossover.gp",
-                    dat,
-                    "cvals='8 12 16 20 24 32 48'; kindex=0",
-                    plot_dir / "bench_crossover.png",
-                )
-            else:
-                invoke(f"plot_{name}.gp", dat, out_png=plot_dir / f"{name}.png")
     for w in warnings:
-        log(f"WARNING: gnuplot: {w}")
+        log(f"WARNING: plot: {w}")
 
 
 def parse_args(argv=None):
@@ -471,7 +441,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--min-time",
         type=float,
-        help="per-point timing budget in seconds (default: 0.05, or 0.02 with --quick)",
+        help="per-point timing budget in seconds (default: 0.05, 0.02 with --quick; bench_lu_large defaults to 0.5 / 0.15)",
     )
     parser.add_argument(
         "--only",
@@ -512,7 +482,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--plot",
         action="store_true",
-        help="render unified PNG plots into <output>/plots/ via gnuplot",
+        help="render unified PNG plots into <output>/plots/ via matplotlib",
     )
     parser.add_argument(
         "--fflags",
@@ -551,6 +521,7 @@ def parse_args(argv=None):
         help="leave results in place, skip the tar.gz archive",
     )
     args = parser.parse_args(argv)
+    args.explicit_min_time = args.min_time is not None
     if args.min_time is None:
         args.min_time = 0.02 if args.quick else 0.05
     if args.max_n is not None:
@@ -630,7 +601,7 @@ def main(argv=None):
     os_tag = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}.get(
         system, system.lower()
     )
-    tag = f"{arch}-{os_tag}-{now:%Y%m%d}"
+    tag = f"{arch}-{os_tag}-{now:%Y%m%d-%H%M%S}"
     omp_threads = args.threads or (default_omp_threads(system) if args.openmp else 1)
 
     meta = {
@@ -653,6 +624,11 @@ def main(argv=None):
             "openmp": "1" if args.openmp else "0",
             "omp_threads": str(omp_threads),
             "bench_min_time": str(args.min_time),
+            "bench_lu_large_min_time": str(
+                args.min_time
+                if args.explicit_min_time
+                else (0.15 if args.quick else 0.5)
+            ),
             "quick_mode": "1" if args.quick else "0",
             "max_n": str(args.max_n) if "bench_lu_large" in args.selected else "512",
             "benchmarks": ",".join(args.selected),
@@ -727,21 +703,27 @@ def main(argv=None):
         output_dir / "cmake-build.log",
     )
 
-    # Pin BLAS threading to 1 so vendor BLAS rows stay comparable to single-core
-    # reclu and OpenMP tasks never oversubscribe nested BLAS calls. In OpenMP
-    # mode on Apple Accelerate, leave VECLIB_MAXIMUM_THREADS unset and use
-    # `auto` so bench_lu pins Accelerate to 1T inside reclu_rlu and switches it
-    # to multi-threaded for vendor dgetrf/dgemm reference rows.
-    bench_env = os.environ.copy()
+    # Build two execution environments:
+    #   - single_env: pins BLAS and OpenMP to 1 thread for single-core micro-
+    #     benchmarks and ctest.
+    #   - large_env : used for bench_lu_large in --openmp mode; sets
+    #     OMP_NUM_THREADS=<T>,1 and OMP_MAX_ACTIVE_LEVELS=1 so nested OpenMP
+    #     BLAS never oversubscribes, and sets RECLU_BENCH_BLAS_THREADING=auto
+    #     so bench_lu pins Accelerate/MKL/OpenBLAS to 1T during reclu_rlu and
+    #     restores T threads for vendor dgetrf/dgemm reference rows.
+    single_env = os.environ.copy()
     for var in BLAS_THREAD_VARS:
-        if args.openmp and var == "VECLIB_MAXIMUM_THREADS":
-            continue
-        bench_env.setdefault(var, "1")
+        single_env[var] = "1"
+    single_env["OMP_NUM_THREADS"] = "1"
+    single_env["OMP_MAX_ACTIVE_LEVELS"] = "1"
+    single_env["RECLU_BENCH_BLAS_THREADING"] = "single"
+
+    large_env = single_env.copy()
     if args.openmp:
-        bench_env["OMP_NUM_THREADS"] = str(omp_threads)
-        bench_env.setdefault("RECLU_BENCH_ACCELERATE_THREADING", "auto")
-    else:
-        bench_env.setdefault("OMP_NUM_THREADS", "1")
+        large_env.pop("VECLIB_MAXIMUM_THREADS", None)
+        large_env["OMP_NUM_THREADS"] = f"{omp_threads},1"
+        large_env["OMP_MAX_ACTIVE_LEVELS"] = "1"
+        large_env["RECLU_BENCH_BLAS_THREADING"] = "auto"
 
     if args.run_tests:
         run_logged(
@@ -755,7 +737,7 @@ def main(argv=None):
                 "--output-on-failure",
             ],
             output_dir / "ctest.log",
-            env=bench_env,
+            env=single_env,
         )
 
     total_benches = len(args.selected)
@@ -769,6 +751,7 @@ def main(argv=None):
             log(f"skip {name} (binary not built)")
             continue
         command = build_benchmark_cmd(name, binary, args)
+        run_env = large_env if (name == "bench_lu_large" and args.openmp) else single_env
         with Spinner(f"[{idx}/{total_benches}] {name}") as sp:
             with (data_dir / f"{name}.dat").open("w", encoding="utf-8") as out:
                 result = subprocess.run(
@@ -777,7 +760,7 @@ def main(argv=None):
                     stderr=subprocess.PIPE,
                     text=True,
                     errors="replace",
-                    env=bench_env,
+                    env=run_env,
                 )
             if result.returncode != 0:
                 (data_dir / f"{name}.err").write_text(result.stderr, encoding="utf-8")
@@ -790,6 +773,7 @@ def main(argv=None):
             output_dir / "plots",
             openmp=args.openmp,
             threads=omp_threads,
+            meta=meta,
         )
 
     meta["wall_time_s"] = f"{time.monotonic() - t_total:.1f}"
