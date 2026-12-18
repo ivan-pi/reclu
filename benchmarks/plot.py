@@ -325,6 +325,33 @@ def _format_blas_lapack(meta):
     return ""
 
 
+def _apply_titles_and_layout(fig, title, subtitle="", title_size=13.0):
+    """Place figure title + optional subtitle with uniform inch-based spacing."""
+    fig_h = fig.get_figheight()
+    top_pad_in = 0.16
+    title_to_sub_in = 0.30 if title_size >= 13.0 else 0.27
+    sub_to_axes_in = 0.24
+    title_to_axes_in = 0.32
+
+    y_title = 1.0 - top_pad_in / fig_h
+    fig.suptitle(title, fontsize=title_size, fontweight="bold", y=y_title, va="top")
+    if subtitle:
+        y_sub = y_title - title_to_sub_in / fig_h
+        fig.text(
+            0.5,
+            y_sub,
+            subtitle,
+            ha="center",
+            va="top",
+            fontsize=9.0,
+            color="#555555",
+        )
+        rect_top = y_sub - sub_to_axes_in / fig_h
+    else:
+        rect_top = y_title - title_to_axes_in / fig_h
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, rect_top))
+
+
 def _format_subtitle(meta):
     """Build a compact one-line machine/toolchain/BLAS subtitle from metadata dict."""
     if not meta:
@@ -411,26 +438,12 @@ def plot_single_panel(
     ax.set_xlabel(spec["xlabel"], fontsize=10.5)
     ax.set_ylabel(spec["ylabel"], fontsize=10.5)
     main_title = title or spec["title"]
-    if subtitle:
-        ax.set_title(main_title, fontsize=12.5, fontweight="bold", pad=16)
-        ax.text(
-            0.5,
-            1.015,
-            subtitle,
-            transform=ax.transAxes,
-            ha="center",
-            va="bottom",
-            fontsize=8.5,
-            color="#555555",
-        )
-    else:
-        ax.set_title(main_title, fontsize=12.5, fontweight="bold", pad=10)
 
     _style_axes(ax, logx=True, headroom=0.24)
     ncol = 2 if len(plotted) > 6 else 1
     ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=9, ncol=ncol)
 
-    fig.tight_layout()
+    _apply_titles_and_layout(fig, main_title, subtitle, title_size=13.0)
     out_png.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_png, dpi=150)
     plt.close(fig)
@@ -507,12 +520,7 @@ def plot_dgetrs(dat_path, out_png, trans="N", subtitle=""):
         maintitle = "LU triangular solve: A X = B  (TRANS='N')"
     else:
         maintitle = "LU triangular solve: A^T X = B  (TRANS='T')"
-    fig.suptitle(maintitle, fontsize=14, fontweight="bold", y=0.98)
-    if subtitle:
-        fig.text(0.5, 0.938, subtitle, ha="center", va="top", fontsize=9, color="#555555")
-        fig.tight_layout(rect=(0, 0, 1, 0.92))
-    else:
-        fig.tight_layout(rect=(0, 0, 1, 0.95))
+    _apply_titles_and_layout(fig, maintitle, subtitle, title_size=14.0)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_png, dpi=150)
@@ -579,19 +587,12 @@ def plot_microkernels(dat_path, out_png, section="ALL", subtitle=""):
             plt.close(fig)
             return False
 
-        fig.suptitle(
+        _apply_titles_and_layout(
+            fig,
             "Production dgetrf (reclu_rlu + panel_lu) Micro-Kernel Steps",
-            fontsize=14,
-            fontweight="bold",
-            y=0.98,
+            subtitle,
+            title_size=14.0,
         )
-        if subtitle:
-            fig.text(
-                0.5, 0.938, subtitle, ha="center", va="top", fontsize=9, color="#555555"
-            )
-            fig.tight_layout(rect=(0, 0, 1, 0.92))
-        else:
-            fig.tight_layout(rect=(0, 0, 1, 0.95))
     else:
         spec = next((s for s in MICROKERNEL_SECTIONS if s[0] == section), None)
         if spec is None or section not in parsed:
@@ -606,12 +607,11 @@ def plot_microkernels(dat_path, out_png, section="ALL", subtitle=""):
             xs = [p[0] for p in sec[k]]
             ys = [p[1] for p in sec[k]]
             _plot_series(ax, idx, xs, ys, label=k)
-        ax.set_title(title, fontsize=12.5, fontweight="bold", pad=12)
         ax.set_xlabel(xlabel, fontsize=10.5)
         ax.set_ylabel(ylabel, fontsize=10.5)
         _style_axes(ax, logx=True, headroom=0.24)
         ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=9.2)
-        fig.tight_layout()
+        _apply_titles_and_layout(fig, title, subtitle, title_size=13.0)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_png, dpi=150)
@@ -700,24 +700,12 @@ def plot_crossover(dat_path, out_png, kindex=0, subtitle=""):
     title = "LU throughput vs. crossover / blocksize"
     if name:
         title += f" ({name})"
-    ax.set_title(title, fontsize=12.5, fontweight="bold", pad=12)
-    if subtitle:
-        ax.text(
-            0.5,
-            1.015,
-            subtitle,
-            transform=ax.transAxes,
-            ha="center",
-            va="bottom",
-            fontsize=8.5,
-            color="#555555",
-        )
     ax.set_xlabel("n (matrix size)", fontsize=10.5)
     ax.set_ylabel("throughput (GFLOP/s)", fontsize=10.5)
     _style_axes(ax, logx=True, headroom=0.24)
     ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=9)
 
-    fig.tight_layout()
+    _apply_titles_and_layout(fig, title, subtitle, title_size=13.0)
     out_png.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_png, dpi=150)
     plt.close(fig)
@@ -796,17 +784,12 @@ def plot_register_tiles(dat_path, out_png, subtitle=""):
         ax.xaxis.grid(False)
         ax.legend(loc="upper left", frameon=True, framealpha=0.9, fontsize=9)
 
-    fig.suptitle(
+    _apply_titles_and_layout(
+        fig,
         "Register-Tiling Sweep (RB rows x NB cols, LU walk; * = shipped default)",
-        fontsize=13,
-        fontweight="bold",
-        y=0.98,
+        subtitle,
+        title_size=13.0,
     )
-    if subtitle:
-        fig.text(0.5, 0.925, subtitle, ha="center", va="top", fontsize=8.8, color="#555555")
-        fig.tight_layout(rect=(0, 0, 1, 0.90))
-    else:
-        fig.tight_layout(rect=(0, 0, 1, 0.94))
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_png, dpi=150)
