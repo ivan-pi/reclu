@@ -5,10 +5,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <random>
 #include <vector>
+
+extern "C" std::int32_t find_pivot_c(const double *a, std::int32_t n);
 
 namespace {
 
@@ -375,6 +378,108 @@ void test_dgetrs_c_api() {
     }
 }
 
+void test_find_pivot_edge_cases() {
+    auto scalar_ref = [](const double *a, std::int32_t n) -> std::int32_t {
+        if (n < 1) return 0;
+        std::int32_t best_idx = 0;
+        double best_val = std::fabs(a[0]);
+        for (std::int32_t i = 1; i < n; ++i) {
+            const double av = std::fabs(a[i]);
+            if (av > best_val) {
+                best_val = av;
+                best_idx = i;
+            }
+        }
+        return best_idx + 1;
+    };
+
+    const double qnan = std::numeric_limits<double>::quiet_NaN();
+    const double inf  = std::numeric_limits<double>::infinity();
+    const double tiny = 1e-310;
+
+    assert_ok(find_pivot_c(nullptr, 0) == 0, "find_pivot_c n=0");
+    assert_ok(find_pivot_c(nullptr, -5) == 0, "find_pivot_c n<0");
+
+    // Exhaustive sizes across all 8-byte alignment offsets mod 64B
+    std::mt19937 rng(2026);
+    std::uniform_real_distribution<double> dist(-1.0, 1.0);
+    bool rand_ok = true;
+    bool tie_ok  = true;
+    bool nan_ok  = true;
+    bool inf_ok  = true;
+
+    std::vector<double> buf(640);
+    const std::int32_t check_sizes[] = {
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+        17, 18, 20, 24, 30, 31, 32, 33, 47, 48, 49, 63, 64, 65,
+        100, 127, 128, 129, 255, 256, 257, 300, 511, 512, 513, 577, 600
+    };
+    for (std::int32_t off = 0; off < 8; ++off) {
+        double *v = buf.data() + off;
+        for (std::int32_t n : check_sizes) {
+            for (std::int32_t i = 0; i < n; ++i) v[i] = dist(rng);
+            if (find_pivot_c(v, n) != scalar_ref(v, n)) rand_ok = false;
+
+            // Tie across block/alignment boundaries (earliest index must win)
+            if (n >= 20) {
+                std::fill(v, v + n, 1.0);
+                const std::int32_t p = (n >= 520) ? 511 : (n >= 70 ? 63 : 15);
+                v[p - 1] = -9.0;
+                v[p]     =  9.0;
+                v[p + 1] = -9.0;
+                if (find_pivot_c(v, n) != p) tie_ok = false;
+            }
+
+            // Same-lane NaN must not poison a larger finite maximum in the same SIMD block
+            if (n >= 16) {
+                std::fill(v, v + n, 5.0);
+                v[0] = 10.0;
+                const std::int32_t pos = (n >= 520) ? 512 : (n >= 80 ? 64 : 0);
+                if (pos == 0) {
+                    v[0] = 20.0;
+                    v[4] = qnan;
+                    v[8] = 5.0;
+                    v[12] = 5.0;
+                    if (find_pivot_c(v, n) != 1) nan_ok = false;
+                } else {
+                    v[pos]      = 20.0;
+                    v[pos + 4]  = qnan;
+                    v[pos + 8]  = 5.0;
+                    v[pos + 12] = 5.0;
+                    if (find_pivot_c(v, n) != pos + 1) nan_ok = false;
+                }
+            }
+
+            // All-NaN returns 1
+            std::fill(v, v + n, qnan);
+            if (find_pivot_c(v, n) != 1) nan_ok = false;
+
+            // Subnormal and -Inf
+            std::fill(v, v + n, -0.0);
+            v[n - 1] = -tiny;
+            if (find_pivot_c(v, n) != n) inf_ok = false;
+            v[n / 2] = -inf;
+            if (find_pivot_c(v, n) != n / 2 + 1) inf_ok = false;
+        }
+    }
+    assert_ok(rand_ok, "find_pivot_c random sizes & alignments");
+    assert_ok(tie_ok,  "find_pivot_c boundary ties");
+    assert_ok(nan_ok,  "find_pivot_c same-lane & all-NaN");
+    assert_ok(inf_ok,  "find_pivot_c subnormal & inf");
+
+#if !defined(__aarch64__) && !defined(__ARM_NEON)
+    // Netlib IDAMAX / scalar parity: NaN at a[0] keeps index 1 even if finite values follow
+    bool nan0_ok = true;
+    for (std::int32_t n : {4, 7, 8, 12, 16, 20, 32, 64, 256, 512}) {
+        std::vector<double> v(n, 5.0);
+        v[0] = qnan;
+        v[n - 1] = 100.0;
+        if (find_pivot_c(v.data(), n) != 1) nan0_ok = false;
+    }
+    assert_ok(nan0_ok, "find_pivot_c NaN at a[0] returns 1");
+#endif
+}
+
 } // namespace
 
 int main() {
@@ -383,6 +488,7 @@ int main() {
     test_variant("reclu_rlu_bs4",   rlu_bs4);
     test_ltri_and_laswp_c_api();
     test_dgetrs_c_api();
+    test_find_pivot_edge_cases();
 
     if (g_failures == 0) {
         std::printf("ALL C++ API INVARIANT TESTS PASSED (%d checks).\n", g_checks);

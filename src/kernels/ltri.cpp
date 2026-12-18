@@ -8,7 +8,11 @@
 #include <cstdlib>
 
 #ifndef RECLU_LTRI_XOVER
-#  define RECLU_LTRI_XOVER 32
+#  if defined(__APPLE__)
+#    define RECLU_LTRI_XOVER 32
+#  else
+#    define RECLU_LTRI_XOVER 0
+#  endif
 #endif
 
 namespace {

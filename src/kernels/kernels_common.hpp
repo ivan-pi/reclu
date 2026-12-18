@@ -27,11 +27,21 @@
 #  define RECLU_UNLIKELY(x)     __builtin_expect(!!(x), 0)
 #  define RECLU_RESTRICT        __restrict__
 #  define RECLU_ALWAYS_INLINE   __attribute__((always_inline)) inline
+#  define RECLU_NOINLINE        __attribute__((noinline))
 #else
 #  define RECLU_LIKELY(x)       (x)
 #  define RECLU_UNLIKELY(x)     (x)
 #  define RECLU_RESTRICT
 #  define RECLU_ALWAYS_INLINE   inline
+#  define RECLU_NOINLINE
+#endif
+
+// Prevent LLVM/icpx from auto-unrolling register-saturated SIMD loops and
+// spilling vector accumulators to the stack.
+#if defined(__clang__)
+#  define RECLU_NO_UNROLL       _Pragma("clang loop unroll(disable)")
+#else
+#  define RECLU_NO_UNROLL
 #endif
 
 #include <cstddef>
