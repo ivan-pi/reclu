@@ -56,6 +56,18 @@ SINGLE_PANEL_SPECS = {
             "RecursiveFactorization",
         ],
     },
+    "bench_lu_blas": {
+        "kcol": 2,
+        "ycol": 3,
+        "title": "Level-3 BLAS ceilings & triangular solve",
+        "xlabel": "n (matrix size)",
+        "ylabel": "throughput (GFLOP/s)",
+        "strategies": [
+            "dgemm",
+            "dtrsm",
+            "ltri_solve",
+        ],
+    },
     "bench_lu_large": {
         "kcol": 2,
         "ycol": 3,
@@ -496,6 +508,7 @@ def plot_single_panel(
     strategies=None,
     subtitle="",
     meta=None,
+    allow_fallback=True,
 ):
     """Render a single-panel throughput line plot (bench_lu, dger, idamax, ltri)."""
     plt, _, _, _ = _import_pyplot()
@@ -506,7 +519,7 @@ def plot_single_panel(
 
     order = strategies if strategies is not None else spec["strategies"]
     plotted = [k for k in order if k in series]
-    if not plotted:
+    if not plotted and allow_fallback:
         # Fallback if a file uses custom kernel names not in the default list
         plotted = list(series.keys())
     if not plotted:
@@ -975,6 +988,27 @@ def render_benchmark(
             meta=meta,
         ):
             generated.append(dst)
+    elif name == "bench_lu":
+        dst = out_png or plot_dir / "bench_lu.png"
+        if plot_single_panel(
+            dat_path, dst, "bench_lu", strategies=strategies, subtitle=subtitle, meta=meta
+        ):
+            generated.append(dst)
+        if strategies is None:
+            blas_dst = (
+                out_png.with_name(f"{out_png.stem}_blas{out_png.suffix}")
+                if out_png is not None
+                else plot_dir / "bench_lu_blas.png"
+            )
+            if plot_single_panel(
+                dat_path,
+                blas_dst,
+                "bench_lu_blas",
+                subtitle=subtitle,
+                meta=meta,
+                allow_fallback=False,
+            ):
+                generated.append(blas_dst)
     elif name in SINGLE_PANEL_SPECS:
         dst = out_png or plot_dir / f"{name}.png"
         if plot_single_panel(
