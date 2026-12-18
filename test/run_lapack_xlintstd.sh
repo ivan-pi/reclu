@@ -225,4 +225,91 @@ echo "==> Running extended DGE sweep (Reference DGETRF + reclu DGETRS)..."
 check_output "Reference DGETRF + reclu DGETRS interop" "${OUT_TRS}"
 grep -E "DGE|End of tests|Total time" "${OUT_TRS}"
 
+# 9. Large-matrix DGE sweep (M, N in {257, 300, 520}, NRHS in {1, 7}):
+#    Upstream dchkaa.F hardcodes NMAX=132, which stays below reclu's OpenMP
+#    lookahead threshold (kOmpMinN=256), dgetrs heap-workspace boundary (256),
+#    and large-column AVX2 pivot scan (n >= 512). Copy only dchkaa.F into
+#    WORK_DIR with NMAX=520 so the cached LAPACK source/build stays untouched.
+DCHKAA_SRC="${LAPACK_SRC}/TESTING/LIN/dchkaa.F"
+if [[ ! -f "${DCHKAA_SRC}" ]]; then
+    DCHKAA_SRC="${LAPACK_SRC}/TESTING/LIN/dchkaa.f"
+fi
+DCHKAA_BIG_SRC="${WORK_DIR}/dchkaa_big.F"
+DCHKAA_BIG_OBJ="${WORK_DIR}/dchkaa_big.o"
+BIN_BIG="${WORK_DIR}/xlintstd_reclu_big"
+MAP_BIG="${WORK_DIR}/xlintstd_reclu_big.map"
+if [[ "${OS}" == "Darwin" ]]; then
+    MAP_BIG_FLAG="-Wl,-map,${MAP_BIG}"
+else
+    MAP_BIG_FLAG="-Wl,-Map=${MAP_BIG}"
+fi
+
+sed -E 's/PARAMETER[[:space:]]*\([[:space:]]*NMAX[[:space:]]*=[[:space:]]*132[[:space:]]*\)/PARAMETER          ( NMAX = 520 )/' \
+    "${DCHKAA_SRC}" > "${DCHKAA_BIG_SRC}"
+if ! grep -q 'NMAX = 520' "${DCHKAA_BIG_SRC}"; then
+    echo "ERROR: Failed to raise NMAX to 520 in ${DCHKAA_BIG_SRC}" >&2
+    exit 1
+fi
+
+echo "==> Building xlintstd_reclu_big (NMAX=520 for OpenMP lookahead & large-n paths)..."
+"${FC}" -O2 -c -o "${DCHKAA_BIG_OBJ}" "${DCHKAA_BIG_SRC}"
+
+XLINTSTD_OTHER_OBJS=()
+for obj in "${LAPACK_BUILD}"/TESTING/LIN/CMakeFiles/xlintstd.dir/*.o; do
+    case "$(basename "${obj}")" in
+        dchkaa.F.o|dchkaa.f.o) continue ;;
+        *) XLINTSTD_OTHER_OBJS+=("${obj}") ;;
+    esac
+done
+
+"${FC}" -O2 -o "${BIN_BIG}" \
+    "${DCHKAA_BIG_OBJ}" \
+    "${XLINTSTD_OTHER_OBJS[@]}" \
+    "${LAPACK_BUILD}/lib/libtmglib.a" \
+    "${RECLU_BUILD}/src/libreclu.a" \
+    "${LAPACK_BUILD}/lib/liblapack.a" \
+    "${LAPACK_BUILD}/lib/libblas.a" \
+    "${EXTRA_LIBS[@]}" \
+    "${MAP_BIG_FLAG}"
+
+for obj in reclu_dgetf2.F90.o reclu_dgetrf.F90.o reclu_dgetrs.F90.o; do
+    if ! grep -q "${obj}" "${MAP_BIG}"; then
+        echo "ERROR: Expected ${obj} from libreclu.a in ${MAP_BIG}" >&2
+        exit 1
+    fi
+done
+for ref_obj in dgetf2.f.o dgetrf.f.o dgetrs.f.o; do
+    if grep -q "${ref_obj}" "${MAP_BIG}"; then
+        echo "ERROR: Reference LAPACK ${ref_obj} was linked into xlintstd_reclu_big!" >&2
+        exit 1
+    fi
+done
+
+BIG_IN="${WORK_DIR}/dtest_dge_big.in"
+OUT_BIG="${WORK_DIR}/dtest_dge_big.out"
+cat > "${BIG_IN}" << 'EOF'
+Data file for large DOUBLE PRECISION DGE tests (M,N in {257,300,520}, NRHS={1,7})
+3                      Number of values of M
+257 300 520
+3                      Number of values of N
+257 300 520
+2                      Number of values of NRHS
+1 7
+1                      Number of values of NB
+64
+1
+1                      Number of values of RANK
+60
+30.0                   Threshold value of test ratio
+T                      Put T to test the LAPACK routines
+T                      Put T to test the driver routines
+F                      Put T to test the error exits
+DGE   11               List types on next line if 0 < NTYPES < 11
+EOF
+
+echo "==> Running large DGE sweep (M,N in {257, 300, 520}, NRHS = 1, 7)..."
+"${BIN_BIG}" < "${BIG_IN}" > "${OUT_BIG}"
+check_output "large DGE sweep (M,N up to 520)" "${OUT_BIG}"
+grep -E "DGE|End of tests|Total time" "${OUT_BIG}"
+
 echo "==> ALL UPSTREAM LAPACK xlintstd TESTS PASSED!"
