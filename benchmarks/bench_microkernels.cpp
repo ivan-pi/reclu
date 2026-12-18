@@ -71,6 +71,8 @@ volatile std::int64_t g_sink = 0;
 
 template<typename Fn>
 double measure_rate(double work_per_call, double min_time, Fn &&fn) {
+    constexpr int kSamples = 5;
+    const double sample_target = min_time / static_cast<double>(kSamples);
     fn();
     std::int64_t reps = 1;
     double elapsed = 0.0;
@@ -78,12 +80,22 @@ double measure_rate(double work_per_call, double min_time, Fn &&fn) {
         auto t0 = std::chrono::steady_clock::now();
         for (std::int64_t i = 0; i < reps; ++i) fn();
         elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        if (elapsed >= min_time || reps >= (1LL << 30)) break;
-        double scale = (elapsed > 1e-9) ? (min_time / elapsed) * 1.25 : 16.0;
+        if (elapsed >= sample_target || reps >= (1LL << 30)) break;
+        double scale = (elapsed > 1e-9) ? (sample_target / elapsed) * 1.25 : 16.0;
         std::int64_t next = static_cast<std::int64_t>(std::ceil(reps * std::min(scale, 32.0)));
         reps = std::max(reps * 2, next);
     }
-    return (work_per_call * static_cast<double>(reps)) / (elapsed * 1e9);
+    double samples[kSamples];
+    samples[0] = elapsed / static_cast<double>(reps);
+    for (int s = 1; s < kSamples; ++s) {
+        auto t0 = std::chrono::steady_clock::now();
+        for (std::int64_t i = 0; i < reps; ++i) fn();
+        double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        samples[s] = dt / static_cast<double>(reps);
+    }
+    std::sort(samples, samples + kSamples);
+    const double med = samples[kSamples / 2];
+    return (med > 0.0) ? (work_per_call / (med * 1e9)) : 0.0;
 }
 
 double lu_flops(int m, int n) {

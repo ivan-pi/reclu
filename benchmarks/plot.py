@@ -268,9 +268,31 @@ def _style_axes(ax, logx=True, headroom=0.22):
         ax.set_ylim(bottom=0.0)
 
 
-def _plot_series(ax, idx, xs, ys, label, lw=1.9, ms=5.0, linestyle="-"):
+VENDOR_BLAS_KEYS = {
+    "dgemm",
+    "dtrsm",
+    "dger_blas",
+    "dgemm_k4",
+    "idamax",
+    "blas",
+}
+VENDOR_LAPACK_KEYS = {
+    "dgetrf",
+    "dgetf2",
+    "dgetrs",
+    "dlaswp_p4",
+    "dlaswp_half",
+    "LinearAlgebra",
+}
+BASELINE_KEYS = {
+    "naive_cxx",
+}
+
+
+def _plot_series(ax, idx, xs, ys, label, lw=1.9, ms=5.0, linestyle="-", filled=None):
     """Plot one (x, y) line series with deterministic palette color and marker."""
-    color, marker, filled = PALETTE[idx % len(PALETTE)]
+    color, marker, pal_filled = PALETTE[idx % len(PALETTE)]
+    is_filled = pal_filled if filled is None else filled
     ax.plot(
         xs,
         ys,
@@ -278,12 +300,34 @@ def _plot_series(ax, idx, xs, ys, label, lw=1.9, ms=5.0, linestyle="-"):
         color=color,
         marker=marker,
         markersize=ms,
-        markerfacecolor=color if filled else "white",
+        markerfacecolor=color if is_filled else "white",
         markeredgecolor=color,
-        markeredgewidth=1.2,
+        markeredgewidth=1.3,
         linewidth=lw,
         linestyle=linestyle,
     )
+
+
+def _series_presentation(key, meta=None, compact=False):
+    """Return (label, linestyle, filled) distinguishing reclu vs. vendor routines.
+
+    - reclu kernels        : solid line ('-'), filled marker
+    - vendor BLAS / LAPACK : dashed line ('--'), hollow marker, library tag
+    - naive baselines      : dotted line (':'), hollow marker
+    """
+    meta = meta or {}
+    if key in VENDOR_BLAS_KEYS:
+        vendor = _short_lib_name(meta.get("blas_libraries", ""), prefer_lapack=False)
+        tag = "BLAS" if (compact or not vendor) else vendor
+        label = key if (tag == "BLAS" and "blas" in key.lower()) else f"{key} ({tag})"
+        return label, "--", False
+    if key in VENDOR_LAPACK_KEYS:
+        vendor = _short_lib_name(meta.get("lapack_libraries", ""), prefer_lapack=True)
+        tag = "LAPACK" if (compact or not vendor) else vendor
+        return f"{key} ({tag})", "--", False
+    if key in BASELINE_KEYS:
+        return key, ":", False
+    return key, "-", True
 
 
 def _short_lib_name(spec, prefer_lapack=False):
@@ -451,6 +495,7 @@ def plot_single_panel(
     title=None,
     strategies=None,
     subtitle="",
+    meta=None,
 ):
     """Render a single-panel throughput line plot (bench_lu, dger, idamax, ltri)."""
     plt, _, _, _ = _import_pyplot()
@@ -471,8 +516,8 @@ def plot_single_panel(
     for idx, key in enumerate(plotted):
         xs = [p[0] for p in series[key]]
         ys = [p[1] for p in series[key]]
-        ls = "--" if key in ("dgemm", "dtrsm") and kind.startswith("bench_lu") else "-"
-        _plot_series(ax, idx, xs, ys, label=key, linestyle=ls)
+        label, ls, filled = _series_presentation(key, meta=meta, compact=False)
+        _plot_series(ax, idx, xs, ys, label=label, linestyle=ls, filled=filled)
 
     ax.set_xlabel(spec["xlabel"], fontsize=10.5)
     ax.set_ylabel(spec["ylabel"], fontsize=10.5)
@@ -515,7 +560,7 @@ def parse_dgetrs(dat_path):
     return data
 
 
-def plot_dgetrs(dat_path, out_png, trans="N", subtitle=""):
+def plot_dgetrs(dat_path, out_png, trans="N", subtitle="", meta=None):
     """Render 2x3 multi-panel bench_dgetrs plot for TRANS='N' or 'T'."""
     plt, _, _, _ = _import_pyplot()
     parsed = parse_dgetrs(dat_path)
@@ -528,12 +573,17 @@ def plot_dgetrs(dat_path, out_png, trans="N", subtitle=""):
     fig, axes = plt.subplots(nrows, ncols, figsize=(13.0, 7.6), dpi=150)
     axes_flat = list(axes.flat)
 
-    # Order and colors matching the former gnuplot script
+    lapack_vendor = _short_lib_name(
+        (meta or {}).get("lapack_libraries", ""), prefer_lapack=True
+    )
+    lapack_label = f"dgetrs ({lapack_vendor or 'LAPACK'})"
+
+    # (column_idx, palette_idx, label, lw, linestyle, filled)
     curves = [
-        (1, 0, "reclu_dgetrs (C++ SIMD)", 2.0),
-        (2, 3, "reclu_dgetrs_f (Fortran)", 2.0),
-        (4, 1, "lapack dgetrs", 2.0),
-        (3, 2, "scalar Fortran", 1.6),
+        (1, 0, "reclu_dgetrs (C++ SIMD)", 2.0, "-", True),
+        (2, 3, "reclu_dgetrs_f (Fortran)", 2.0, "-", True),
+        (4, 1, lapack_label, 2.0, "--", False),
+        (3, 2, "scalar Fortran", 1.6, ":", False),
     ]
 
     for idx, ax in enumerate(axes_flat):
@@ -543,10 +593,12 @@ def plot_dgetrs(dat_path, out_png, trans="N", subtitle=""):
         r = nrhs_list[idx]
         rows = sorted(sec[r], key=lambda row: row[0])
         xs = [row[0] for row in rows]
-        for col_i, pal_i, label, lw in curves:
+        for col_i, pal_i, label, lw, ls, filled in curves:
             ys = [row[col_i] for row in rows]
             if any(y > 0.0 for y in ys):
-                _plot_series(ax, pal_i, xs, ys, label=label, lw=lw, ms=4.5)
+                _plot_series(
+                    ax, pal_i, xs, ys, label=label, lw=lw, ms=4.5, linestyle=ls, filled=filled
+                )
         ax.set_title(f"nrhs = {r}", fontsize=11, fontweight="bold")
         if idx >= 3:
             ax.set_xlabel("n (matrix order)", fontsize=9.5)
@@ -595,7 +647,7 @@ def parse_microkernels(dat_path):
     return data
 
 
-def plot_microkernels(dat_path, out_png, section="ALL", subtitle=""):
+def plot_microkernels(dat_path, out_png, section="ALL", subtitle="", meta=None):
     """Render the 2x3 micro-kernel dashboard (or a single section)."""
     plt, _, _, _ = _import_pyplot()
     parsed = parse_microkernels(dat_path)
@@ -613,7 +665,10 @@ def plot_microkernels(dat_path, out_png, section="ALL", subtitle=""):
             for idx, k in enumerate(plotted):
                 xs = [p[0] for p in sec[k]]
                 ys = [p[1] for p in sec[k]]
-                _plot_series(ax, idx, xs, ys, label=k, lw=1.8, ms=4.5)
+                label, ls, filled = _series_presentation(k, meta=meta, compact=True)
+                _plot_series(
+                    ax, idx, xs, ys, label=label, lw=1.8, ms=4.5, linestyle=ls, filled=filled
+                )
                 any_plotted = True
             ax.set_title(title, fontsize=10.8, fontweight="bold")
             ax.set_xlabel(xlabel, fontsize=9.2)
@@ -645,7 +700,8 @@ def plot_microkernels(dat_path, out_png, section="ALL", subtitle=""):
         for idx, k in enumerate(plotted):
             xs = [p[0] for p in sec[k]]
             ys = [p[1] for p in sec[k]]
-            _plot_series(ax, idx, xs, ys, label=k)
+            label, ls, filled = _series_presentation(k, meta=meta, compact=False)
+            _plot_series(ax, idx, xs, ys, label=label, linestyle=ls, filled=filled)
         ax.set_xlabel(xlabel, fontsize=10.5)
         ax.set_ylabel(ylabel, fontsize=10.5)
         _style_axes(ax, logx=True, headroom=0.24)
@@ -697,7 +753,7 @@ def parse_crossover(dat_path):
     return blocks
 
 
-def plot_crossover(dat_path, out_png, kindex=0, subtitle=""):
+def plot_crossover(dat_path, out_png, kindex=0, subtitle="", meta=None):
     """Render bench_crossover throughput vs. crossover/blocksize plot."""
     plt, _, _, _ = _import_pyplot()
     blocks = parse_crossover(dat_path)
@@ -716,9 +772,12 @@ def plot_crossover(dat_path, out_png, kindex=0, subtitle=""):
         if lbl.startswith("c") and lbl[1:].isdigit():
             lbl = f"crossover {lbl[1:]}"
         ys = [r[j + 1] for r in rows]
-        _plot_series(ax, j, xs, ys, label=lbl)
+        _plot_series(ax, j, xs, ys, label=lbl, filled=True)
 
     # Overlay LAPACK dgetrf reference block if present
+    lapack_vendor = _short_lib_name(
+        (meta or {}).get("lapack_libraries", ""), prefer_lapack=True
+    )
     for bname, _, brows in blocks:
         if "dgetrf" in bname.lower() and brows and len(brows[0]) >= 2:
             rxs = [r[0] for r in brows]
@@ -726,12 +785,13 @@ def plot_crossover(dat_path, out_png, kindex=0, subtitle=""):
             ax.plot(
                 rxs,
                 rys,
-                label="dgetrf (LAPACK)",
+                label=f"dgetrf ({lapack_vendor or 'LAPACK'})",
                 color="#222222",
                 linestyle="--",
                 marker="s",
-                markersize=4.5,
+                markersize=4.8,
                 markerfacecolor="white",
+                markeredgewidth=1.3,
                 linewidth=1.9,
             )
             break
@@ -874,6 +934,7 @@ def render_benchmark(
     out_png=None,
     section="ALL",
     strategies=None,
+    meta=None,
 ):
     """Render plot(s) for a single benchmark; returns list of generated PNG paths."""
     if not dat_path.is_file() or dat_path.stat().st_size == 0:
@@ -886,15 +947,15 @@ def render_benchmark(
                 dst = out_png.with_name(f"{out_png.stem}_{tr}{out_png.suffix}")
             else:
                 dst = plot_dir / f"bench_dgetrs_{tr}.png"
-            if plot_dgetrs(dat_path, dst, trans=tr, subtitle=subtitle):
+            if plot_dgetrs(dat_path, dst, trans=tr, subtitle=subtitle, meta=meta):
                 generated.append(dst)
     elif name == "bench_microkernels":
         dst = out_png or plot_dir / f"bench_microkernels_{section}.png"
-        if plot_microkernels(dat_path, dst, section=section, subtitle=subtitle):
+        if plot_microkernels(dat_path, dst, section=section, subtitle=subtitle, meta=meta):
             generated.append(dst)
     elif name == "bench_crossover":
         dst = out_png or plot_dir / "bench_crossover.png"
-        if plot_crossover(dat_path, dst, subtitle=subtitle):
+        if plot_crossover(dat_path, dst, subtitle=subtitle, meta=meta):
             generated.append(dst)
     elif name == "bench_register_tiles":
         dst = out_png or plot_dir / "bench_register_tiles.png"
@@ -911,12 +972,13 @@ def render_benchmark(
             title=title,
             strategies=strategies,
             subtitle=subtitle,
+            meta=meta,
         ):
             generated.append(dst)
     elif name in SINGLE_PANEL_SPECS:
         dst = out_png or plot_dir / f"{name}.png"
         if plot_single_panel(
-            dat_path, dst, name, strategies=strategies, subtitle=subtitle
+            dat_path, dst, name, strategies=strategies, subtitle=subtitle, meta=meta
         ):
             generated.append(dst)
     return generated
@@ -941,6 +1003,7 @@ def render_all(selected, data_dir, plot_dir, openmp=False, threads=1, meta=None)
                 openmp=openmp,
                 threads=threads,
                 subtitle=subtitle,
+                meta=meta,
             )
             if not outs:
                 warnings.append(f"{dat.name}: no plottable data found")
@@ -988,6 +1051,11 @@ def main(argv=None):
         "--strategies",
         help="comma-separated kernel subset to plot for single-panel tables",
     )
+    parser.add_argument(
+        "--threads",
+        type=int,
+        help="thread count label for standalone bench_lu_large .dat plots (>1 shows OpenMP)",
+    )
     args = parser.parse_args(argv)
 
     target = args.target.resolve()
@@ -1003,6 +1071,9 @@ def main(argv=None):
             threads = int(meta.get("omp_threads", "1"))
         except ValueError:
             threads = 1
+        if args.threads is not None:
+            threads = args.threads
+            openmp = threads > 1
         dats = sorted(data_dir.glob("*.dat"))
         selected = []
         for d in dats:
@@ -1019,7 +1090,13 @@ def main(argv=None):
         plot_dir.mkdir(parents=True, exist_ok=True)
         for kind, d in selected:
             outs = render_benchmark(
-                kind, d, plot_dir, openmp=openmp, threads=threads, subtitle=subtitle
+                kind,
+                d,
+                plot_dir,
+                openmp=openmp,
+                threads=threads,
+                subtitle=subtitle,
+                meta=meta,
             )
             for p in outs:
                 print(p)
@@ -1035,6 +1112,19 @@ def main(argv=None):
     except RuntimeError as exc:
         sys.exit(f"plot.py: {exc}")
 
+    # Auto-discover metadata.txt next to or one level above a bare .dat file
+    meta = read_metadata(target.parent / "metadata.txt") or read_metadata(
+        target.parent.parent / "metadata.txt"
+    )
+    openmp = meta.get("openmp") == "1"
+    try:
+        threads = int(meta.get("omp_threads", "1"))
+    except ValueError:
+        threads = 1
+    if args.threads is not None:
+        threads = args.threads
+        openmp = threads > 1
+
     strat = (
         [s.strip() for s in args.strategies.split(",") if s.strip()]
         if args.strategies
@@ -1046,9 +1136,13 @@ def main(argv=None):
         kind,
         target,
         plot_dir,
+        openmp=openmp,
+        threads=threads,
+        subtitle=_format_subtitle(meta),
         out_png=out_png,
         section=args.section,
         strategies=strat,
+        meta=meta,
     )
     if not outs:
         sys.exit(f"plot.py: no plottable data found in {target}")
