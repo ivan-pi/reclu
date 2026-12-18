@@ -152,9 +152,10 @@ inline bool omp_blas_guard_enabled()
 struct BlasGlobalSingleThreadGuard {
     int  prev_   = 0;
     bool active_ = false;
-#  if defined(__APPLE__)
-    void (*restore_void_)(int) = nullptr;
-    int  (*restore_int_)(int)  = nullptr;
+#  if defined(__APPLE__) && defined(RECLU_HAS_ACCELERATE_THREADING)
+    int  (*restore_)(int) = nullptr;
+#  elif defined(__APPLE__) && defined(RECLU_HAS_OPENBLAS_THREADING)
+    void (*restore_)(int) = nullptr;
 #  endif
 
     explicit BlasGlobalSingleThreadGuard([[maybe_unused]] bool enable)
@@ -168,8 +169,8 @@ struct BlasGlobalSingleThreadGuard {
         prev_ = get_fn();
         if (prev_ != kSingleThreaded) {
             set_fn(kSingleThreaded);
-            restore_int_ = set_fn;
-            active_ = true;
+            restore_ = set_fn;
+            active_  = true;
         }
 #  elif defined(__APPLE__) && defined(RECLU_HAS_OPENBLAS_THREADING)
         if (!enable) return;
@@ -179,8 +180,8 @@ struct BlasGlobalSingleThreadGuard {
         prev_ = get_fn();
         if (prev_ > 1) {
             set_fn(1);
-            restore_void_ = set_fn;
-            active_ = true;
+            restore_ = set_fn;
+            active_  = true;
         }
 #  elif defined(RECLU_HAS_OPENBLAS_THREADING)
         if (!enable || !openblas_get_num_threads || !openblas_set_num_threads) return;
@@ -195,9 +196,8 @@ struct BlasGlobalSingleThreadGuard {
     ~BlasGlobalSingleThreadGuard()
     {
         if (!active_) return;
-#  if defined(__APPLE__)
-        if (restore_int_)  restore_int_(prev_);
-        if (restore_void_) restore_void_(prev_);
+#  if defined(__APPLE__) && (defined(RECLU_HAS_ACCELERATE_THREADING) || defined(RECLU_HAS_OPENBLAS_THREADING))
+        restore_(prev_);
 #  elif defined(RECLU_HAS_OPENBLAS_THREADING)
         openblas_set_num_threads(prev_);
 #  endif
