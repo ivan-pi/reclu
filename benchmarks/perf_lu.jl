@@ -78,7 +78,9 @@ function find_lib(names, envvar)
         isfile(explicit) || error("$envvar='$explicit' does not exist")
         return explicit
     end
-    dirs = [joinpath(@__DIR__, "..", "build", sub) for sub in ("", "Release", "Debug")]
+    dirs = [joinpath(@__DIR__, "..", "build", sub)
+            for sub in ("src", joinpath("src", "Release"), joinpath("src", "Debug"),
+                        "", "Release", "Debug")]
     lib = Libdl.find_library(names, dirs)
     return isempty(lib) ? nothing : lib
 end
@@ -153,8 +155,8 @@ function luflop(m, n = m; innerflop = 2)
     end
 end
 
-# Variant names must be single tokens (plot_bench_lu.gp selects rows with
-# `awk '$3==k'`) and match the Fortran bench_lu names where they overlap.
+# Variant names must be single tokens and match the Fortran bench_lu names
+# where they overlap so benchmarks/plot.py reuses the table directly.
 algs = Pair{String, Function}[]
 let f = getrf_wrapper(LIBRECLU, :reclu_dgetf2_)        # reclu unblocked drop-in
     f === nothing || push!(algs, "reclu" => f)
@@ -174,7 +176,7 @@ push!(algs, "RecursiveFactorization" => RecursiveFactorization.lu!)  # RF blocke
 @info "Benchmarking variants" variants = first.(algs) LIBRECLU
 
 # Columns: n, lda, variant, GFLOP/s, time(s) -- matching the Fortran bench_lu
-# table so benchmarks/plot_bench_lu.gp (which reads columns 1 and 4) reuses it.
+# table so benchmarks/plot.py reuses it directly.
 @printf("# %5s %6s  %-24s %10s  %12s\n", "n", "lda", "variant", "GFLOP/s", "time(s)")
 for n in 8:16:500
     A = rand(MersenneTwister(123), n, n)
