@@ -198,17 +198,48 @@ def _import_pyplot():
 
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
-        from matplotlib.ticker import FuncFormatter, NullLocator
+        from matplotlib.ticker import FixedLocator, FuncFormatter, NullLocator
     except ImportError as exc:
         raise RuntimeError(
             "matplotlib is required for plotting (install with: pip install matplotlib)"
         ) from exc
-    return plt, FuncFormatter, NullLocator
+    return plt, FixedLocator, FuncFormatter, NullLocator
+
+
+def _is_pow2_grid(xs):
+    """True when plotted x-values are all 2^a or 3*2^a (pow2 / half-octave grid)."""
+    vals = [int(round(x)) for x in xs if x > 0 and abs(x - round(x)) < 1e-6]
+    if not vals:
+        return False
+    for v in vals:
+        while v % 2 == 0:
+            v //= 2
+        if v not in (1, 3):
+            return False
+    return True
+
+
+def _decimal_log_ticks(xmin, xmax):
+    """Build clean 1-2-5 major ticks covering [xmin, xmax] on a log10 x-axis."""
+    if xmin <= 0 or xmax <= xmin:
+        return []
+    ticks = []
+    decade = 1
+    while decade <= xmax * 10:
+        for mult in (1, 2, 5):
+            val = mult * decade
+            if xmin * 0.99 <= val <= xmax * 1.01:
+                ticks.append(val)
+        decade *= 10
+    # Include xmax (e.g. 4000) if it has enough room after the last 1-2-5 tick
+    if ticks and xmax / ticks[-1] >= 1.45 and abs(xmax - round(xmax)) < 1e-6:
+        ticks.append(int(round(xmax)))
+    return ticks
 
 
 def _style_axes(ax, logx=True, headroom=0.22):
     """Apply clean publication-style framing matching all reclu figures."""
-    _, FuncFormatter, NullLocator = _import_pyplot()
+    _, FixedLocator, FuncFormatter, NullLocator = _import_pyplot()
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.spines["left"].set_color("#333333")
@@ -219,7 +250,15 @@ def _style_axes(ax, logx=True, headroom=0.22):
     ax.grid(True, which="major", color="#e0e0e0", linewidth=0.8)
     ax.set_axisbelow(True)
     if logx:
-        ax.set_xscale("log", base=2)
+        all_xs = [x for line in ax.get_lines() for x in line.get_xdata()]
+        if _is_pow2_grid(all_xs):
+            ax.set_xscale("log", base=2)
+        else:
+            ax.set_xscale("log", base=10)
+            if all_xs:
+                ticks = _decimal_log_ticks(min(all_xs), max(all_xs))
+                if ticks:
+                    ax.xaxis.set_major_locator(FixedLocator(ticks))
         ax.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f"{x:g}"))
         ax.xaxis.set_minor_locator(NullLocator())
     ymin, ymax = ax.get_ylim()
@@ -414,7 +453,7 @@ def plot_single_panel(
     subtitle="",
 ):
     """Render a single-panel throughput line plot (bench_lu, dger, idamax, ltri)."""
-    plt, _, _ = _import_pyplot()
+    plt, _, _, _ = _import_pyplot()
     spec = SINGLE_PANEL_SPECS[kind]
     series = parse_keyed_table(dat_path, spec["kcol"], spec["ycol"])
     if not series:
@@ -478,7 +517,7 @@ def parse_dgetrs(dat_path):
 
 def plot_dgetrs(dat_path, out_png, trans="N", subtitle=""):
     """Render 2x3 multi-panel bench_dgetrs plot for TRANS='N' or 'T'."""
-    plt, _, _ = _import_pyplot()
+    plt, _, _, _ = _import_pyplot()
     parsed = parse_dgetrs(dat_path)
     sec = parsed.get(trans)
     if not sec:
@@ -558,7 +597,7 @@ def parse_microkernels(dat_path):
 
 def plot_microkernels(dat_path, out_png, section="ALL", subtitle=""):
     """Render the 2x3 micro-kernel dashboard (or a single section)."""
-    plt, _, _ = _import_pyplot()
+    plt, _, _, _ = _import_pyplot()
     parsed = parse_microkernels(dat_path)
     if not parsed:
         return False
@@ -660,7 +699,7 @@ def parse_crossover(dat_path):
 
 def plot_crossover(dat_path, out_png, kindex=0, subtitle=""):
     """Render bench_crossover throughput vs. crossover/blocksize plot."""
-    plt, _, _ = _import_pyplot()
+    plt, _, _, _ = _import_pyplot()
     blocks = parse_crossover(dat_path)
     if not blocks or kindex >= len(blocks):
         return False
@@ -738,7 +777,7 @@ def parse_register_tiles(dat_path):
 
 def plot_register_tiles(dat_path, out_png, subtitle=""):
     """Render 1x2 grouped bar chart for DGER1 and DGER4 register-tiling sweeps."""
-    plt, _, _ = _import_pyplot()
+    plt, _, _, _ = _import_pyplot()
     sections = parse_register_tiles(dat_path)
     panels = [
         ("DGER1_TILES", "Rank-1 DGER (dger_kernel<RB, NB>)"),

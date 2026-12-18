@@ -36,8 +36,8 @@ program bench_ltri_solve
     ! Default size sweep: the solve runs on the recursion's small triangles
     ! (orders 16, 32, 64, ...) most of the time, so concentrate there, with
     ! larger points to show the recursion-into-DGEMM regime.
-    integer, parameter :: default_sizes(*) = [8, 12, 16, 24, 32, 48, 64, 96, &
-                                              128, 192, 256]
+    integer, parameter :: default_sizes(*) = [10, 15, 20, 30, 50, 75, &
+                                              100, 150, 200, 250]
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
     real(dp), parameter :: check_tol = 1.0e-12_dp

@@ -27,10 +27,10 @@ program lu_bench
         blas_auto_threading
     implicit none
 
-    integer, parameter :: default_sizes(*) = [8, 12, 16, 24, 32, 48, 64, 96, &
-                                              128, 192, 256, 384, 512]
-    integer, parameter :: large_sizes(*)   = [128, 192, 256, 384, 512, 768, &
-                                              1024, 1536, 2048, 3072, 4096]
+    integer, parameter :: default_sizes(*) = [10, 15, 20, 30, 50, 75, &
+                                              100, 150, 200, 300, 500]
+    integer, parameter :: large_sizes(*)   = [100, 150, 200, 300, 500, 750, &
+                                              1000, 1500, 2000, 3000, 4000]
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
     logical  :: large_mode, auto_thr

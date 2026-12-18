@@ -3,9 +3,10 @@
 
 One-shot cross-platform benchmark harness: configures and builds reclu with
 CMake, pins BLAS threading for fair comparisons, runs the selected benchmarks
-on a consistent half-octave geometric size grid (~1 minute with default
-settings), records machine/toolchain metadata, optionally renders unified PNG
-plots with matplotlib (`--plot`), and bundles everything into a tar.gz archive.
+on a consistent decimal geometric size grid (~1 minute with default settings,
+avoiding 2^k cache-aliasing spikes), records machine/toolchain metadata,
+optionally renders unified PNG plots with matplotlib (`--plot`), and bundles
+everything into a tar.gz archive.
 
 Prerequisites: Python 3, CMake (>= 3.15), a Fortran compiler, a C++17 compiler,
 and BLAS. matplotlib is optional (only needed with `--plot`).
@@ -69,7 +70,7 @@ BLAS_THREAD_VARS = (
 )
 
 
-def geometric_sizes(min_n, max_n, half_octaves=True):
+def pow2_sizes(min_n, max_n, half_octaves=True):
     """Build a power-of-2 (or half-octave 2^k, 1.5*2^k) size list in [min_n, max_n]."""
     sizes = []
     p = 1
@@ -84,6 +85,38 @@ def geometric_sizes(min_n, max_n, half_octaves=True):
     if not sizes or sizes[-1] < max_n:
         sizes.append(max_n)
     return sizes
+
+
+def decimal_sizes(min_n, max_n, fine=True):
+    """Build a 1-1.5-2-3-5-7.5 (or 1-2-5) decimal geometric size list in [min_n, max_n].
+
+    Avoids exact powers of two >= 16 so L1/L2 set-associativity and 4K-aliasing
+    cliffs do not distort throughput curves, while exercising odd and
+    non-SIMD-multiple tail sizes.
+    """
+    mults = (10, 15, 20, 30, 50, 75) if fine else (10, 20, 50)
+    sizes = []
+    decade = 1
+    while decade <= max_n:
+        for m in mults:
+            val = (m * decade) // 10
+            if val < min_n:
+                continue
+            if val > max_n:
+                break
+            if not sizes or sizes[-1] != val:
+                sizes.append(val)
+        decade *= 10
+    if not sizes or sizes[-1] < max_n:
+        sizes.append(max_n)
+    return sizes
+
+
+def make_sizes(min_n, max_n, grid="decimal", fine=True):
+    """Dispatch size-grid generation for decimal or pow2 grids."""
+    if grid == "pow2":
+        return pow2_sizes(min_n, max_n, half_octaves=fine)
+    return decimal_sizes(min_n, max_n, fine=fine)
 
 
 def is_tty():
@@ -337,16 +370,18 @@ def find_benchmark(build_dir, name):
 
 def build_benchmark_cmd(name, binary, args):
     """Build the argv for a single benchmark executable using consistent geometric grids."""
-    half = not args.quick
+    fine = not args.quick
+    grid = args.grid
     if name == "bench_register_tiles":
         return [str(binary)]
     if name == "bench_microkernels":
         mt = min(args.min_time, 0.015 if args.quick else 0.03)
         return [str(binary), "--min-time", str(mt)]
     if name == "bench_crossover":
-        return [str(binary), "--min-time", str(args.min_time), "64", "512", "64"]
+        return [str(binary), "--min-time", str(args.min_time), "60", "500", "60"]
     if name == "bench_lu_large":
-        sizes = geometric_sizes(128, args.max_n, half_octaves=half)
+        lo = 128 if grid == "pow2" else 100
+        sizes = make_sizes(lo, args.max_n, grid=grid, fine=fine)
         # Large multi-threaded sweeps need O(100 ms) per sample (5 samples ->
         # ~0.5 s) to reject OS/thread-pool jitter unless overridden via --min-time.
         large_mt = (
@@ -366,13 +401,16 @@ def build_benchmark_cmd(name, binary, args):
         # 2 trans x 6 nrhs = 12 sub-sweeps per size: cap per-point budget so
         # bench_dgetrs stays balanced with the rest of the ~1-minute collection.
         mt = min(args.min_time, 0.015 if args.quick else 0.025)
-        sizes = geometric_sizes(8, 256, half_octaves=half)
+        lo, hi = (8, 256) if grid == "pow2" else (10, 250)
+        sizes = make_sizes(lo, hi, grid=grid, fine=fine)
         return [str(binary), "--min-time", str(mt), "--sizes", ",".join(map(str, sizes))]
     if name == "bench_ltri_solve":
-        sizes = geometric_sizes(8, 256, half_octaves=half)
+        lo, hi = (8, 256) if grid == "pow2" else (10, 250)
+        sizes = make_sizes(lo, hi, grid=grid, fine=fine)
         return [str(binary), "--min-time", str(args.min_time), "--sizes", ",".join(map(str, sizes))]
-    # bench_lu, bench_dger, bench_idamax, bench_idamax_tri share the canonical 8..512 grid
-    sizes = geometric_sizes(8, 512, half_octaves=half)
+    # bench_lu, bench_dger, bench_idamax, bench_idamax_tri share the canonical grid
+    lo, hi = (8, 512) if grid == "pow2" else (10, 500)
+    sizes = make_sizes(lo, hi, grid=grid, fine=fine)
     extra = ["--tri"] if name == "bench_idamax_tri" else []
     return [
         str(binary),
@@ -436,7 +474,13 @@ def parse_args(argv=None):
         "-j", "--jobs", type=int, help="parallel build jobs (default: all CPUs)"
     )
     parser.add_argument(
-        "--quick", action="store_true", help="fast smoke test (~20s, coarser power-of-2 grid)"
+        "--quick", action="store_true", help="fast smoke test (~20s, coarser 1-2-5 grid)"
+    )
+    parser.add_argument(
+        "--grid",
+        choices=("decimal", "pow2"),
+        default="decimal",
+        help="matrix-size grid: decimal 1-1.5-2-3-5-7.5 (default, avoids 2^k cache-aliasing spikes) or pow2 half-octaves",
     )
     parser.add_argument(
         "--min-time",
@@ -461,7 +505,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--max-n",
         type=int,
-        help="maximum matrix size for bench_lu_large (default: 4096; implies --large)",
+        help="maximum matrix size for bench_lu_large (default: 4000 for decimal, 4096 for pow2; implies --large)",
     )
     parser.add_argument(
         "--arch",
@@ -525,11 +569,13 @@ def parse_args(argv=None):
     if args.min_time is None:
         args.min_time = 0.02 if args.quick else 0.05
     if args.max_n is not None:
-        if args.max_n < 128:
-            parser.error("--max-n must be >= 128")
+        if args.max_n < 100:
+            parser.error("--max-n must be >= 100")
         args.large = True
-    else:
+    elif args.grid == "pow2":
         args.max_n = 2048 if args.quick else 4096
+    else:
+        args.max_n = 2000 if args.quick else 4000
     if args.threads is not None:
         if args.threads < 1:
             parser.error("--threads must be a positive integer")
@@ -630,7 +676,12 @@ def main(argv=None):
                 else (0.15 if args.quick else 0.5)
             ),
             "quick_mode": "1" if args.quick else "0",
-            "max_n": str(args.max_n) if "bench_lu_large" in args.selected else "512",
+            "size_grid": args.grid,
+            "max_n": (
+                str(args.max_n)
+                if "bench_lu_large" in args.selected
+                else ("512" if args.grid == "pow2" else "500")
+            ),
             "benchmarks": ",".join(args.selected),
         }
     )

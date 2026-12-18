@@ -4,28 +4,30 @@
 
 `collect.py` builds `reclu` with native SIMD (`-DRECLU_ARCH=native`), pins
 nested BLAS threads for fair comparisons, runs the benchmarks on a uniform
-half-octave geometric size grid (~1 minute with default settings), records
+decimal geometric size grid (`10..500`, `100..4000`, avoiding `2^k`
+cache-aliasing spikes; ~1 minute with default settings), records
 machine/toolchain metadata, and optionally renders consistent PNG plots:
 
 ```sh
 # Full default collection (~1 min) + unified PNG plots (requires matplotlib)
 python3 benchmarks/collect.py --plot
 
-# Fast smoke test (~20 s, coarser power-of-2 grid)
+# Fast smoke test (~20 s, coarser 1-2-5 grid)
 python3 benchmarks/collect.py --quick --plot
 
-# OpenMP multi-threaded collection (automatically includes large-scale LU up to 4096)
+# OpenMP multi-threaded collection (automatically includes large-scale LU up to 4000)
 python3 benchmarks/collect.py --openmp --threads 6 --plot
 
-# Large-scale OpenMP LU sweep only, up to n = 8192
-python3 benchmarks/collect.py --openmp --threads 6 --only bench_lu_large --max-n 8192 --plot
+# Large-scale OpenMP LU sweep only, up to n = 8000
+python3 benchmarks/collect.py --openmp --threads 6 --only bench_lu_large --max-n 8000 --plot
 ```
 
 Prerequisites: Python 3, CMake (`>= 3.15`), a Fortran compiler, a C++17
 compiler, and BLAS (`matplotlib` is optional and only needed for `--plot`).
 Run `python3 benchmarks/collect.py --help` for all options (including
-`--large`, `--max-n`, `--min-time`, `--bla-vendor`, `--blas-libraries`,
-`--arch`, `--fc`/`--cxx`, `--all`, `--run-tests`, and `--no-archive`).
+`--large`, `--max-n`, `--grid pow2`, `--min-time`, `--bla-vendor`,
+`--blas-libraries`, `--arch`, `--fc`/`--cxx`, `--all`, `--run-tests`, and
+`--no-archive`).
 
 Output layout inside `reclu-results/` (and the timestamped `.tar.gz` archive):
 
@@ -38,8 +40,8 @@ Output layout inside `reclu-results/` (and the timestamped `.tar.gz` archive):
 
 | Target | Default in `collect.py` | What it measures |
 |---|:-:|---|
-| `bench_lu` | yes | `reclu_lu`, `reclu_rlu`, pure-Fortran `reclu_{lu,rlu}_f`, naive C++, LAPACK `dgetrf`, plus `dgemm`/`dtrsm` ceilings (`n = 8..512`, median + IQR% spread) |
-| `bench_lu_large` | `--large` / `--openmp` | Large-scale Level-3 LU (`reclu_rlu`, `reclu_rlu_f`, LAPACK `dgetrf`, `dgemm` ceiling) from `n = 128..4096` (customizable via `--max-n`, default `--min-time 0.5`) |
+| `bench_lu` | yes | `reclu_lu`, `reclu_rlu`, pure-Fortran `reclu_{lu,rlu}_f`, naive C++, LAPACK `dgetrf` (`n = 10..500`, median + IQR% spread) |
+| `bench_lu_large` | `--large` / `--openmp` | Large-scale Level-3 LU (`reclu_rlu`, `reclu_rlu_f`, LAPACK `dgetrf`, `dgemm` ceiling) from `n = 100..4000` (customizable via `--max-n`, default `--min-time 0.5`) |
 | `bench_dgetrs` | yes | `reclu_dgetrs`, pure-Fortran `reclu_dgetrs_f`, scalar, and LAPACK `dgetrs` across `TRANS='N'/'T'` and `nrhs = 1..32` |
 | `bench_ltri_solve` | yes | Unit-lower `L \ B`: `ltri_solve`, `ltri_solve_c`, `ltri_solve_f`, `ltri_solve_blk`, rank-1/dot, and vendor `dtrsm` |
 | `bench_dger` | yes | Rank-1 trailing-update kernels (`dger_c`, Fortran variants, BLAS `dger`, optional ISPC) |

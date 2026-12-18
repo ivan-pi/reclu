@@ -106,7 +106,7 @@ void bench_pivot_tri_section(double min_time) {
     std::printf("%6s  %-18s  %10s\n", "n", "kernel", "Gelem/s");
     std::printf("----------------------------------------\n");
 
-    const int sizes[] = {8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256};
+    const int sizes[] = {10, 15, 20, 30, 50, 75, 100, 150, 200, 250};
     std::mt19937 rng(42);
     std::uniform_real_distribution<double> U(-1.0, 1.0);
 
@@ -175,7 +175,7 @@ void bench_laswp_section(double min_time) {
     std::printf("%6s  %-18s  %10s\n", "n", "kernel", "GB/s");
     std::printf("----------------------------------------\n");
 
-    const int sizes[] = {16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512};
+    const int sizes[] = {15, 20, 30, 50, 75, 100, 150, 200, 300, 500};
     std::mt19937 rng(99);
 
     for (int n : sizes) {
@@ -232,7 +232,7 @@ void bench_update_walk_section(double min_time) {
     std::printf("%6s  %-18s  %10s\n", "n", "kernel", "GFLOP/s");
     std::printf("----------------------------------------\n");
 
-    const int sizes[] = {12, 16, 24, 32, 48, 64, 96, 128, 192, 256};
+    const int sizes[] = {12, 15, 20, 30, 50, 75, 100, 150, 200, 250};
     std::mt19937 rng(123);
     std::uniform_real_distribution<double> U(-0.05, 0.05);
 
@@ -344,7 +344,7 @@ void bench_ltri_section(double min_time) {
     std::printf("%6s  %-18s  %10s\n", "n", "kernel", "GFLOP/s");
     std::printf("----------------------------------------\n");
 
-    const int sizes[] = {8, 12, 16, 20, 24, 32, 40, 48, 56, 64, 80, 96, 128};
+    const int sizes[] = {10, 15, 20, 25, 30, 40, 50, 60, 75, 100, 125};
     std::mt19937 rng(777);
     std::uniform_real_distribution<double> U(-1.0, 1.0);
 
@@ -408,7 +408,7 @@ void bench_panel_section(double min_time) {
     std::printf("----------------------------------------\n");
 
     const int n = 24;
-    const int heights[] = {24, 32, 48, 64, 96, 128, 192, 256, 384, 512};
+    const int heights[] = {24, 30, 50, 75, 100, 150, 200, 300, 500};
     std::mt19937 rng(321);
     std::uniform_real_distribution<double> U(-1.0, 1.0);
 
@@ -469,7 +469,7 @@ void bench_schur_gemm_section(double min_time) {
     std::printf("%6s  %-18s  %10s\n", "n", "kernel", "GFLOP/s");
     std::printf("----------------------------------------\n");
 
-    const int sizes[] = {32, 48, 64, 96, 128, 160, 192, 256, 384, 512};
+    const int sizes[] = {30, 50, 75, 100, 150, 200, 300, 400, 500};
     std::mt19937 rng(555);
     std::uniform_real_distribution<double> U(-0.05, 0.05);
 

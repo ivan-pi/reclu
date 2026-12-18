@@ -21,8 +21,8 @@ program bench_idamax
         print_bench_header, report_bench_row
     implicit none
 
-    integer, parameter :: default_sizes(*) = [8, 12, 16, 24, 32, 48, 64, 96, &
-                                              128, 192, 256, 384, 512]
+    integer, parameter :: default_sizes(*) = [10, 15, 20, 30, 50, 75, &
+                                              100, 150, 200, 300, 500]
     integer, allocatable :: sizes(:)
     real(dp) :: min_time
     logical  :: tri_mode

@@ -52,7 +52,7 @@ program bench_dgetrs
         end subroutine solve_proc
     end interface
 
-    default_sizes = [8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256]
+    default_sizes = [10, 15, 20, 30, 50, 75, 100, 150, 200, 250]
     call parse_args(default_sizes, sizes, min_time)
     call configure_blas_threading()
 
