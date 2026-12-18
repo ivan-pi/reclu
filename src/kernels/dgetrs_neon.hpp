@@ -107,6 +107,7 @@ inline void dgetrs_swap_lanes(int n, const int * RECLU_RESTRICT ipiv, double * R
 // TRANS = 'N': x := U^{-1} * L^{-1} * P * b
 // ============================================================================
 
+// 4-column fused AXPY for 1 RHS: x[r0..r1-1] -= sum_{q=0..3} c_q[r0..r1-1] * x_q.
 inline void dgetrs_stream4_1rhs_neon(double * RECLU_RESTRICT x,
                                      const double * RECLU_RESTRICT c0,
                                      const double * RECLU_RESTRICT c1,
@@ -187,6 +188,12 @@ inline void dgetrs_solve_1_neon(int n, const double * RECLU_RESTRICT A, std::ptr
             x[k] = xk;
             const float64x2_t vx = vdupq_n_f64(xk);
             int i = 0;
+            for (; i + 8 <= k; i += 8) {
+                vst1q_f64(x + i + 0, vfmsq_f64(vld1q_f64(x + i + 0), vld1q_f64(ck + i + 0), vx));
+                vst1q_f64(x + i + 2, vfmsq_f64(vld1q_f64(x + i + 2), vld1q_f64(ck + i + 2), vx));
+                vst1q_f64(x + i + 4, vfmsq_f64(vld1q_f64(x + i + 4), vld1q_f64(ck + i + 4), vx));
+                vst1q_f64(x + i + 6, vfmsq_f64(vld1q_f64(x + i + 6), vld1q_f64(ck + i + 6), vx));
+            }
             for (; i + 2 <= k; i += 2) {
                 vst1q_f64(x + i, vfmsq_f64(vld1q_f64(x + i), vld1q_f64(ck + i), vx));
             }
@@ -207,6 +214,7 @@ inline void dgetrs_solve_1_neon(int n, const double * RECLU_RESTRICT A, std::ptr
     }
 }
 
+// 4-column fused AXPY for W = 2*G packed RHS: X[r0..r1-1, :] -= sum_{q=0..3} c_q * xk[q].
 template<int G>
 inline void dgetrs_stream4_lanes_neon(double * RECLU_RESTRICT X,
                                       const double * RECLU_RESTRICT c0,
@@ -361,6 +369,29 @@ inline void dgetrs_solve_lanes_neon(int n, const double * RECLU_RESTRICT A, std:
 // TRANS = 'T'/'C': x := P^T * L^{-T} * U^{-T} * b
 // ============================================================================
 
+// 1-column dot product for 1 RHS (n % 4 remainder): sum_{i=r0..r1-1} c[i] * x[i].
+inline double dgetrs_dot1_1rhs_neon(const double * RECLU_RESTRICT x,
+                                    const double * RECLU_RESTRICT c,
+                                    int r0, int r1)
+{
+    float64x2_t s0 = vdupq_n_f64(0.0), s1 = vdupq_n_f64(0.0);
+    float64x2_t s2 = vdupq_n_f64(0.0), s3 = vdupq_n_f64(0.0);
+    int i = r0;
+    for (; i + 8 <= r1; i += 8) {
+        s0 = vfmaq_f64(s0, vld1q_f64(c + i + 0), vld1q_f64(x + i + 0));
+        s1 = vfmaq_f64(s1, vld1q_f64(c + i + 2), vld1q_f64(x + i + 2));
+        s2 = vfmaq_f64(s2, vld1q_f64(c + i + 4), vld1q_f64(x + i + 4));
+        s3 = vfmaq_f64(s3, vld1q_f64(c + i + 6), vld1q_f64(x + i + 6));
+    }
+    for (; i + 2 <= r1; i += 2) {
+        s0 = vfmaq_f64(s0, vld1q_f64(c + i), vld1q_f64(x + i));
+    }
+    double sum = vaddvq_f64(vaddq_f64(vaddq_f64(s0, s1), vaddq_f64(s2, s3)));
+    if (i < r1) sum += c[i] * x[i];
+    return sum;
+}
+
+// 4-column fused dot product for 1 RHS: d_q = sum_{i=r0..r1-1} c_q[i] * x[i] (q = 0..3).
 inline void dgetrs_dot4_1rhs_neon(const double * RECLU_RESTRICT x,
                                   const double * RECLU_RESTRICT c0,
                                   const double * RECLU_RESTRICT c1,
@@ -422,9 +453,8 @@ inline void dgetrs_solve_1_t_neon(int n, const double * RECLU_RESTRICT A, std::p
     }
     for (int k = kb; k < n; ++k) {
         const double *ck = col(k);
-        double s = x[k];
-        for (int i = 0; i < k; ++i) s -= ck[i] * x[i];
-        x[k] = s * inv[k];
+        const double dot = (k > 0) ? dgetrs_dot1_1rhs_neon(x, ck, 0, k) : 0.0;
+        x[k] = (x[k] - dot) * inv[k];
     }
 
     // 2. Back substitution: L^T * z = y (4-pivot blocked)
@@ -459,6 +489,7 @@ inline void dgetrs_solve_1_t_neon(int n, const double * RECLU_RESTRICT A, std::p
     }
 }
 
+// 4-column fused dot product for W = 2*G packed RHS: acc[q] = sum_{i=r0..r1-1} c_q[i] * X[i, :].
 template<int G>
 inline void dgetrs_dot4_lanes_neon(const double * RECLU_RESTRICT X,
                                    const double * RECLU_RESTRICT c0,
